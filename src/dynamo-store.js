@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { GetCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, QueryCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
 import { DEFAULT_PROFILES, summarizeMemory } from './workspace-records.js';
 
 function fields(row) {
@@ -104,9 +104,9 @@ export class DynamoStore {
 
   remoteConnection(id) { return this.read(remoteKey(id)); }
 
-  async createRemoteConnection({ profileId, label }, tokenHash, now, expiresAt) {
+  async createRemoteConnection({ profileId, label, permission, authentication }, tokenHash, now, expiresAt) {
     const id = randomUUID();
-    const connection = { id, profileId, label, tokenHash, createdAt: now, expiresAt };
+    const connection = { id, profileId, label, permission, authentication, tokenHash, createdAt: now, expiresAt };
     return await this.transact([this.put(remoteKey(id), connection)]) ? connection : null;
   }
 
@@ -148,12 +148,47 @@ export class DynamoStore {
     return { items: matches.slice(offset, end).map(summarizeMemory), nextOffset: matches.length > end ? end : null };
   }
 
+  async exportPage(profileId, after) {
+    const { Items, LastEvaluatedKey } = await this.client.send(new QueryCommand({
+      TableName: this.table, ConsistentRead: true, Limit: 50,
+      KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
+      ExpressionAttributeValues: { ':pk': this.pk, ':prefix': memoryPrefix(profileId) },
+      ...(after ? { ExclusiveStartKey: this.key(memoryKey(profileId, after)) } : {}),
+    }));
+    return { items: Items.map(fields), next: LastEvaluatedKey?.sk.slice(memoryPrefix(profileId).length) ?? null };
+  }
+
   memory(profileId, id) { return this.read(memoryKey(profileId, id)); }
 
   async createMemory(profileId, input, source, sourceLabel, now) {
     const id = randomUUID();
     const memory = { ...input, id, source, sourceLabel, createdAt: now, updatedAt: now, version: 1 };
     return (await this.transact([this.put(memoryKey(profileId, id), memory)])) ? memory : null;
+  }
+
+  async writeRemoteMemory(connection, input, memoryId) {
+    const now = Date.now();
+    const check = { ConditionCheck: {
+      TableName: this.table, Key: this.key(remoteKey(connection.id)),
+      ConditionExpression: 'attribute_not_exists(revokedAt) AND expiresAt > :now AND #permission = :permission AND profileId = :profile',
+      ExpressionAttributeNames: { '#permission': 'permission' },
+      ExpressionAttributeValues: { ':now': now, ':permission': connection.permission, ':profile': connection.profileId },
+    } };
+    if (memoryId) {
+      if (connection.permission !== 'edit') return null;
+      const previous = await this.memory(connection.profileId, memoryId);
+      if (!previous || previous.version !== input.version) return null;
+      const memory = { ...previous, ...input, version: input.version + 1, updatedAt: now };
+      const put = this.put(memoryKey(connection.profileId, memoryId), memory);
+      put.Put.ConditionExpression = '#version = :version';
+      put.Put.ExpressionAttributeNames = { '#version': 'version' };
+      put.Put.ExpressionAttributeValues = { ':version': input.version };
+      return await this.transact([check, put]) ? memory : null;
+    }
+    if (!['write', 'edit'].includes(connection.permission)) return null;
+    const memory = { ...input, id: randomUUID(), source: 'agent', sourceLabel: connection.label,
+      createdAt: now, updatedAt: now, version: 1 };
+    return await this.transact([check, this.put(memoryKey(connection.profileId, memory.id), memory)]) ? memory : null;
   }
 
   async editMemory(profileId, id, { title, body, kind, version }, now) {

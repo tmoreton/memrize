@@ -11,7 +11,8 @@ import { authorizedRemoteConnection, publicConnection, remoteMcpPath, remoteMeta
 
 const root = new URL('../public/', import.meta.url);
 const assets = new Map([
-  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/app', ['index.html', 'text/html; charset=utf-8']],
+  ['/landing.css', ['landing.css', 'text/css; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
 ]);
@@ -126,7 +127,14 @@ function cookieFor(response, session) {
   response.setHeader('Set-Cookie', sessionCookie(session));
 }
 
-const signedOut = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Memory Workspace</title><main><h1>Memory Workspace</h1><p>Sign in with your invited account.</p><p><a href="/login">Sign in</a></p></main></html>';
+async function landing(response, hosted) {
+  const markup = await readFile(new URL('landing.html', root), 'utf8');
+  const signup = hosted?.publicSignup;
+  response.setHeader('Content-Type', 'text/html; charset=utf-8');
+  response.end(markup.replaceAll('{{startUrl}}', signup ? '/signup' : '/app')
+    .replaceAll('{{startLabel}}', signup ? 'Create free workspace' : 'Open workspace')
+    .replaceAll('{{downloadUrl}}', hosted ? '/download/memeriz.zip' : 'https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/download/memeriz.zip'));
+}
 
 async function serveDesktopApi(request, response, url, hosted) {
   const subject = await hosted.agentSubject(request);
@@ -157,7 +165,8 @@ async function serveDesktopApi(request, response, url, hosted) {
 }
 
 async function remoteMcp(request, response, hosted) {
-  const subject = await hosted.remote.subject(request);
+  const bearer = /^Bearer mz_([a-f0-9-]{36})\.([a-f0-9-]{36}\.[\w-]{43})$/iu.exec(request.headers.authorization ?? '');
+  const subject = bearer ? bearer[1] : await hosted.remote.subject(request);
   response.once('finish', () => console.info(JSON.stringify({
     event: 'remote_mcp_access', actor: subject, status: response.statusCode,
   })));
@@ -170,11 +179,14 @@ async function remoteMcp(request, response, hosted) {
     return send(response, 405);
   }
   const store = hosted.store(subject);
-  const connectionKey = request.headers['x-memory-connection'];
-  const canRead = () => authorizedRemoteConnection(store, connectionKey);
+  const connectionKey = bearer ? bearer[2] : request.headers['x-memory-connection'];
+  const canRead = async () => {
+    const connection = await authorizedRemoteConnection(store, connectionKey);
+    return connection && (connection.authentication ?? 'oauth') === (bearer ? 'token' : 'oauth') ? connection : null;
+  };
   const connection = await canRead();
   assert(connection, 403, 'Use an active connection from Agent connections in the workspace.');
-  return await serveHostedMcp(request, response, await readJson(request), store, connection.profileId, canRead);
+  return await serveHostedMcp(request, response, await readJson(request), store, connection, canRead);
 }
 
 async function remoteConnections(request, response, parts, store, user, remote, now) {
@@ -188,7 +200,7 @@ async function remoteConnections(request, response, parts, store, user, remote, 
     const connection = await store.createRemoteConnection(input, digest(key), now, now + GRANT_MS);
     assert(connection, 409, 'Try creating the connection again.');
     return send(response, 201, {
-      connection: publicConnection(connection), key: `${connection.id}.${key}`, setup: remote.setup,
+      connection: publicConnection(connection), key: `${input.authentication === 'token' ? 'mz_' + user.id + '.' : ''}${connection.id}.${key}`, setup: remote.setup,
     });
   }
   if (parts.length === 3 && request.method === 'DELETE') {
@@ -223,8 +235,28 @@ export function createApp(defaultStore, { hosted } = {}) {
       const now = Date.now();
       let store = defaultStore;
       let hostedUser;
+      if (hosted) response.setHeader('Strict-Transport-Security', 'max-age=31536000');
+      if (method === 'GET') {
+        if (path === '/welcome' || path === '/signed-out' || (hosted && path === '/')) {
+          if (path === '/' && await hosted.user(request)) {
+            response.writeHead(303, { Location: '/app' });
+            return response.end();
+          }
+          return await landing(response, hosted);
+        }
+        if (hosted && path === '/download/memeriz.zip') {
+          const body = await readFile(new URL('memeriz.zip', root));
+          response.setHeader('Content-Type', 'application/zip');
+          response.setHeader('Content-Disposition', 'attachment; filename="memeriz.zip"');
+          return response.end(body);
+        }
+        const asset = assets.get(!hosted && path === '/' ? '/app' : path);
+        if (asset && (!hosted || path !== '/app')) {
+          response.setHeader('Content-Type', asset[1]);
+          return response.end(await readFile(new URL(asset[0], root)));
+        }
+      }
       if (hosted) {
-        response.setHeader('Strict-Transport-Security', 'max-age=31536000');
         if (hosted.remote && method === 'GET' && path === remoteMetadataPath) {
           return send(response, 200, {
             resource: hosted.remote.resource, authorization_servers: [hosted.remote.issuer],
@@ -239,19 +271,15 @@ export function createApp(defaultStore, { hosted } = {}) {
         if (hosted.desktopEnabled && parts[0] === 'api' && parts[1] === 'agent') {
           return await serveDesktopApi(request, response, url, hosted);
         }
-        if (method === 'GET' && path === '/login') return hosted.signIn(response);
+        if (method === 'GET' && (path === '/login' || path === '/signup' && hosted.publicSignup)) return hosted.signIn(response, path === '/signup');
         if (method === 'GET' && path === '/auth/callback') return await hosted.finishSignIn(request, response, url);
-        if (method === 'GET' && path === '/signed-out') {
-          response.setHeader('Content-Type', 'text/html; charset=utf-8');
-          return response.end(signedOut);
-        }
         if (method === 'POST' && path === '/api/auth/logout') {
           parse(empty, await readJson(request));
           response.setHeader('Set-Cookie', hosted.clearSession);
           return send(response, 200, { logoutUrl: hosted.logoutUrl });
         }
         hostedUser = await hosted.user(request);
-        if (!hostedUser && method === 'GET' && path === '/') {
+        if (!hostedUser && method === 'GET' && path === '/app') {
           response.writeHead(303, { Location: '/login' });
           return response.end();
         }
@@ -297,7 +325,7 @@ export function createApp(defaultStore, { hosted } = {}) {
           return send(response, 200, { memory });
         }
         if (method === 'POST' && parts.length === 3) {
-          assert(grant.permission === 'write', 403, 'This connection has read access.');
+          assert(['write', 'edit'].includes(grant.permission), 403, 'This connection has read access.');
           const input = parse(memoryInput, await readJson(request));
           const memory = await store.createAgentMemory(hash, input);
           assertAgentAccess(response, memory);
@@ -388,6 +416,10 @@ export function createApp(defaultStore, { hosted } = {}) {
       if (parts[1] === 'profiles' && parts.length >= 4) {
         const profileId = parse(id, parts[2]);
         assert(await store.profile(user.id, profileId), 404, 'Profile not found.');
+        if (parts[3] === 'export' && parts.length === 4 && method === 'GET') {
+          const cursor = url.searchParams.get('after');
+          return send(response, 200, await store.exportPage(profileId, cursor && parse(id, cursor)));
+        }
         if (parts[3] === 'connections' && parts.length === 4 && method === 'POST') {
           const input = parse(grantInput, await readJson(request));
           const value = `mem_${token()}`;

@@ -18,6 +18,7 @@ export function createHostedWorkspace() {
   const cognito = new CognitoIdentityProviderClient({ region });
   return {
     ...hostedAuthentication({ origin, domain, clientId, userPoolId, desktopClientId, remoteClientId }),
+    publicSignup: process.env.MEMORY_PUBLIC_SIGNUP === 'true',
     store: userId => new DynamoStore(client, table, userId),
     async invite(address) {
       try {

@@ -14,8 +14,9 @@ export const kind = z.enum(['Note', 'Preference', 'Fact', 'Workflow']);
 export const memoryInput = z.strictObject({ title: text(120), body: text(4_000), kind });
 export const editInput = memoryInput.extend({ version: z.number().int().positive() });
 export const profileInput = z.strictObject({ name: text(40) });
-export const grantInput = z.strictObject({ label: text(60), permission: z.enum(['read', 'write']) });
-export const remoteConnectionInput = grantInput.pick({ label: true }).extend({ profileId: id });
+export const grantInput = z.strictObject({ label: text(60), permission: z.enum(['read', 'write', 'edit']) });
+export const remoteConnectionInput = grantInput.extend({ profileId: id, permission: grantInput.shape.permission.default('read'),
+  authentication: z.enum(['oauth', 'token']).default('oauth') });
 
 const fields = {
   id, title: z.string().min(1).max(120), kind, source: z.enum(['user', 'agent']),

@@ -6,7 +6,7 @@ import { DEFAULT_PROFILES, summarizeMemory } from './workspace-records.js';
 
 const memoryColumns = `m.id, m.title, m.body, m.kind, m.source, m.source_label AS sourceLabel,
   m.created_at AS createdAt, m.updated_at AS updatedAt, m.version`;
-const grantColumns = `g.id, g.profile_id AS profileId, g.label, g.permission, g.created_at AS createdAt,
+const grantColumns = `g.id, g.profile_id AS profileId, g.label, CASE WHEN g.can_edit = 1 THEN 'edit' ELSE g.permission END AS permission, g.created_at AS createdAt,
   g.expires_at AS expiresAt, g.revoked_at AS revokedAt`;
 
 export class Store {
@@ -62,6 +62,11 @@ export class Store {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS grants_by_profile ON grants(profile_id, created_at DESC);
     `);
+    this.transaction(() => {
+      if (!this.db.prepare("PRAGMA table_info(grants)").all().some(column => column.name === 'can_edit')) {
+        this.db.exec('ALTER TABLE grants ADD COLUMN can_edit INTEGER NOT NULL DEFAULT 0');
+      }
+    });
   }
 
   transaction(body) {
@@ -182,12 +187,26 @@ export class Store {
     return this.memory(profileId, id);
   }
 
+  exportPage(profileId, after) {
+    const rows = this.db.prepare(`SELECT ${memoryColumns} FROM memories m
+      WHERE m.profile_id = ? AND m.id > ? ORDER BY m.id LIMIT 51`).all(profileId, after || '');
+    const items = rows.slice(0, 50);
+    return { items, next: rows.length > items.length ? items.at(-1).id : null };
+  }
+
+  editAgentMemory(hash, id, input) {
+    return this.transaction(() => {
+      const grant = this.grant(hash, Date.now());
+      return grant?.permission === 'edit' ? this.editMemory(grant.profileId, id, input, Date.now()) : null;
+    });
+  }
+
   createAgentMemory(hash, input) {
     // Check the grant and insert under the same SQLite write lock.
     return this.transaction(() => {
       const now = Date.now();
       const grant = this.grant(hash, now);
-      if (grant?.permission !== 'write') return null;
+      if (!['write', 'edit'].includes(grant?.permission)) return null;
       return this.createMemory(grant.profileId, input, 'agent', grant.label, now);
     });
   }
@@ -204,8 +223,8 @@ export class Store {
 
   createGrant(profileId, { label, permission }, hash, now, expiresAt) {
     const id = randomUUID();
-    this.db.prepare(`INSERT INTO grants (id, profile_id, label, permission, token_hash, created_at, expires_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`).run(id, profileId, label, permission, hash, now, expiresAt);
+    this.db.prepare(`INSERT INTO grants (id, profile_id, label, permission, token_hash, created_at, expires_at, can_edit)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, profileId, label, permission === 'edit' ? 'write' : permission, hash, now, expiresAt, Number(permission === 'edit'));
     return { id, profileId, label, permission, createdAt: now, expiresAt, revokedAt: null };
   }
 

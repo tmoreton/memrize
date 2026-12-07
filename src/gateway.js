@@ -8,6 +8,7 @@ export function createGatewayHandler({ hosted, apiId, apiDomain }) {
     app: { handler: requestListener },
     eventSourceName: 'AWS_API_GATEWAY_V2',
     respondWithErrors: false,
+    binarySettings: { contentTypes: ['application/zip'] },
   });
   const host = new URL(hosted.origin).host;
 

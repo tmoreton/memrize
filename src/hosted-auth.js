@@ -84,7 +84,7 @@ export function hostedAuthentication({ origin, domain, clientId, userPoolId, des
     }
   }
 
-  function signIn(response) {
+  function signIn(response, signup = false) {
     const state = token();
     const nonce = token();
     const codeVerifier = token();
@@ -93,7 +93,7 @@ export function hostedAuthentication({ origin, domain, clientId, userPoolId, des
       client_id: clientId, response_type: 'code', redirect_uri: callback, scope: 'openid email',
       state, nonce, code_challenge_method: 'S256', code_challenge: challenge,
     });
-    redirect(response, `${domain}/oauth2/authorize?${params}`,
+    redirect(response, `${domain}/${signup ? 'signup' : 'oauth2/authorize'}?${params}`,
       setCookie(loginCookie, `${state}.${nonce}.${codeVerifier}`, flowLifetime));
   }
 
@@ -114,7 +114,7 @@ export function hostedAuthentication({ origin, domain, clientId, userPoolId, des
         const { id_token: idToken } = await result.json();
         const user = await identity(idToken);
         if (user && equal(user.nonce, nonce)) {
-          redirect(response, '/', [setCookie(loginCookie, '', 0), setCookie(sessionCookie, idToken, browserLifetime)]);
+          redirect(response, '/app', [setCookie(loginCookie, '', 0), setCookie(sessionCookie, idToken, browserLifetime)]);
           return;
         }
       }
