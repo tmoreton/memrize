@@ -516,7 +516,7 @@ $('#export').addEventListener('click', async () => {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    notice(`Downloaded ${memories.length} memories from ${profile.name}.`);
+    notice(`Downloaded ${memories.length} ${memories.length === 1 ? 'memory' : 'memories'} from ${profile.name}.`);
   } catch (error) { notice(error.message, true); }
   finally { control.disabled = false; }
 });
