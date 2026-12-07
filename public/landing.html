@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="A free, portable memory workspace for Codex, Claude Code and other MCP agents.">
+<title>Memeriz · A memory for every agent</title><link rel="stylesheet" href="/landing.css"></head>
+<body><header class="bar"><a class="brand" href="/welcome"><span class="mark" aria-hidden="true">m.</span>Memeriz</a>
+<nav aria-label="Main navigation"><a href="#local">Run locally</a><a class="sign" href="/app">Sign in <span aria-hidden="true">↗</span></a></nav></header>
+<main><section class="hero"><div><h1>Give your agents a shared <em>memory.</em></h1>
+<p class="intro">Keep the decisions, preferences, and workflows you want Codex, Claude Code, and your other agents to remember.</p>
+<div class="actions"><a class="primary" href="{{startUrl}}">{{startLabel}} <span aria-hidden="true">↗</span></a><a class="quiet" href="#local">Run on my computer <span aria-hidden="true">↓</span></a></div></div>
+<figure aria-label="Example memory profile"><div class="file"><div class="tab">Work profile</div><div class="cardhead"><span>Saved memories</span><span>3 items</span></div>
+<div class="note"><span class="type">Preference</span><strong>Use pnpm for this repo</strong><p>Keep the lockfile consistent across agents.</p></div>
+<div class="note"><span class="type rust">Workflow</span><strong>Run tests before opening a PR</strong></div>
+<div class="note"><span class="type blue">Fact</span><strong>Our staging region is us-east-2</strong></div></div>
+<figcaption>One profile shared with Codex and Claude Code</figcaption></figure></section>
+<section class="details" aria-label="Workspace features"><article><h2>Choose what’s shared</h2><p>Keep work and personal notes in separate profiles. Give each agent its own connection and revoke it anytime.</p></article><article><h2>Edit once, use everywhere</h2><p>Update a note in the dashboard or give an agent permission to edit. Connected agents see the change on their next read.</p></article><article><h2>Take your notes with you</h2><p>Download a profile as JSON with the full text, source, and timestamps of every memory.</p></article></section>
+<section id="local" class="local"><div><h2>Your machine. Your memories.</h2><p>Download the source and run Memeriz with Node.js 22.13+ and SQLite. No AWS account needed.</p><a class="quiet" href="{{downloadUrl}}">Download source ZIP <span aria-hidden="true">↓</span></a></div>
+<div class="terminal"><div>After extracting the ZIP</div><pre><code>cd memeriz
+npm ci
+npm run invite -- you@example.com
+npm start</code></pre><p>Open the one-time setup link printed in your terminal.</p></div></section></main>
+<footer><a class="brand" href="/welcome">Memeriz</a><span>Open source · Apache 2.0</span></footer></body></html>

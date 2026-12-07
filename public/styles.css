@@ -145,3 +145,5 @@ dialog::backdrop { background: var(--overlay); }
   .page-heading { flex-wrap: wrap; }
   .dialog-extra:not(:empty) { float: none; margin-bottom: 8px; }
 }
+.export { float: right; margin: 10px 0; }
+.memory-list { clear: both; }

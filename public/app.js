@@ -342,12 +342,12 @@ async function refreshConnections() {
     if (request !== connectionsRequest || app.page !== 'connections') return;
     $('#connection-list').replaceChildren(...(connections.length ? connections.map(connection => {
       const profileName = app.remote ? app.profiles.find(profile => profile.id === connection.profileId)?.name : connection.profileName;
-      const readOnly = app.remote || connection.permission === 'read';
+      const permission = connection.permission ?? 'read';
       const active = !connection.revokedAt && connection.expiresAt > Date.now();
       const status = connection.revokedAt ? 'Revoked' : active ? 'Active' : 'Expired';
       return element('article', { class: 'connection-row' }, element('div', { class: 'connection-details' },
         element('strong', {}, connection.label), element('div', { class: 'connection-info' },
-          element('span', {}, profileName ?? 'Profile'), element('span', {}, readOnly ? 'Read only' : 'Read and add'),
+          element('span', {}, profileName ?? 'Profile'), element('span', {}, permission === 'edit' ? 'Read, add and edit' : permission === 'write' ? 'Read and add' : 'Read only'),
           element('span', { class: active ? 'connection-status' : '' }, status),
           ...(active ? [element('span', {}, `Expires ${dateShort.format(connection.expiresAt)}`)] : []))),
       ...(active ? [button('Revoke', () => revokeConnection(connection, profileName), 'secondary delete-button', { 'aria-label': `Revoke ${connection.label}` })] : []));
@@ -382,7 +382,7 @@ function newConnection() {
   dialog({ title: 'New agent connection', description: 'Give one agent access to one profile for 30 days.',
     controls: [field('Connection name', input('label', '', { maxlength: '60', placeholder: 'e.g. Laptop agent' })),
       field('Profile', select('profileId', app.profiles.map(profile => [profile.id, profile.name]), app.profileId)),
-      field('Permission', select('permission', [['read', 'Read only'], ['write', 'Read and add']]))],
+      field('Permission', select('permission', [['read', 'Read only'], ['write', 'Read and add'], ['edit', 'Read, add and edit']]))],
     action: 'Create connection', submit: async ({ profileId, ...data }) => {
       const { mcpUrl, token } = await api(`/profiles/${profileId}/connections`, 'POST', data);
       dialog({ title: 'Connect your agent', description: 'Use Streamable HTTP for MCP. Copy the authorization header now.',
@@ -396,6 +396,13 @@ function newConnection() {
 function showRemoteSetup(client, { connection, key, setup }) {
   const name = `memory-${connection.id.replaceAll('-', '').slice(0, 16)}`;
   const headers = { 'X-Memory-Connection': key };
+  if (client === 'token') {
+    return dialog({ title: 'Connect an MCP agent', description: 'Save the token now. Set it as MEMERIZ_TOKEN in your agent’s environment.',
+      controls: [copyField('MCP URL', setup.url), copyField('Token', key),
+        copyField('Codex', `codex mcp add ${name} --url ${setup.url} --bearer-token-env-var MEMERIZ_TOKEN`),
+        copyField('Claude Code', `claude mcp add --transport http --scope user ${name} ${setup.url} --header "Authorization: Bearer \${MEMERIZ_TOKEN}"`),
+        copyField('Other clients', 'Streamable HTTP with Authorization: Bearer <your token>')] });
+  }
   if (client === 'claude') {
     const config = JSON.stringify({
       type: 'http', url: setup.url, headers,
@@ -424,12 +431,13 @@ function showRemoteSetup(client, { connection, key, setup }) {
 }
 
 function newRemoteConnection() {
-  dialog({ title: 'New agent connection', description: 'Give one agent read access to one profile for 30 days.',
+  dialog({ title: 'New agent connection', description: 'Choose what one agent can do in this profile for 30 days.',
     controls: [field('Connection name', input('label', '', { maxlength: '60', placeholder: 'e.g. Work laptop' })),
       field('Profile', select('profileId', app.profiles.map(({ id, name }) => [id, name]), app.profileId)),
-      field('App', select('client', [['codex', 'Codex'], ['claude', 'Claude Code']]))],
+      field('Permission', select('permission', [['read', 'Read only'], ['write', 'Read and add'], ['edit', 'Read, add and edit']])),
+      field('Sign-in method', select('client', [['token', 'Agent token · Codex, Claude Code, Stash or other'], ['codex', 'Codex OAuth'], ['claude', 'Claude Code OAuth']]))],
     action: 'Create connection', submit: async ({ client, ...data }) => {
-      showRemoteSetup(client, await api('/remote-connections', 'POST', data));
+      showRemoteSetup(client, await api('/remote-connections', 'POST', { ...data, authentication: client === 'token' ? 'token' : 'oauth' }));
       await refreshConnections();
     },
   });
@@ -488,6 +496,29 @@ document.addEventListener('keydown', event => {
     setMenu(false);
     $('#menu-toggle').focus();
   }
+});
+$('#export').addEventListener('click', async () => {
+  const profile = currentProfile();
+  const control = $('#export');
+  control.disabled = true;
+  try {
+    const memories = [];
+    let after = null;
+    do {
+      const page = await api(`/profiles/${profile.id}/export${after ? '?after=' + encodeURIComponent(after) : ''}`);
+      memories.push(...page.items);
+      after = page.next;
+    } while (after);
+    const file = new Blob([JSON.stringify({ format: 'memeriz.v1', profile, memories }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(file);
+    const link = element('a', { href: url, download: `memeriz-${profile.name.replace(/[^\p{L}\p{N}_-]/gu, '-')}.json` });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    notice(`Downloaded ${memories.length} memories from ${profile.name}.`);
+  } catch (error) { notice(error.message, true); }
+  finally { control.disabled = false; }
 });
 $('#new-profile').addEventListener('click', newProfile);
 $('#invite-nav').addEventListener('click', inviteUser);
