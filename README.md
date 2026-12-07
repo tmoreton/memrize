@@ -1,6 +1,14 @@
-# Memory Workspace
+# Memeriz
 
-Save, search, edit, and delete memories in Work, Personal, or custom profiles. Run it on your computer with SQLite, or host an invite-only workspace in your AWS account. Run the commands below from the directory containing `package.json`.
+Keep a private set of memories across Codex, Claude Code, Strands Stash, and other MCP agents. From the dashboard you can create, search, edit, delete, or download memories by profile. Choose which profile and permissions each agent gets.
+
+| Use Memeriz | Get started |
+| --- | --- |
+| Free hosted workspace | Choose **Create free workspace** on the hosted landing page and verify your email. |
+| Free local workspace | Download the source ZIP from the landing page, extract it, and follow the commands below. SQLite stores the memories on your computer. |
+| Your own AWS deployment | Run the deployment script below to get a generated HTTPS address with Cognito signup. |
+
+[Open Memeriz](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com) · [Download the local edition](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/download/memeriz.zip)
 
 ## Run locally
 
@@ -16,11 +24,28 @@ Open the **one-time URL printed by `npm run invite`** and choose a password. Sig
 
 The local server only listens on your computer and stores data in `.data/memory.sqlite`. To change the port or database path, set the same `PORT` or `MEMORY_DB` values for both `npm run invite` and `npm start`.
 
+Open a profile and use **Download profile JSON** to save all its full memory records, including notes outside the current search or visible page.
+
 For local agents, open **Agent connections → New connection**. Choose a profile and access level, then copy the Streamable HTTP URL and `Authorization` header into your MCP client. The default endpoint is `http://127.0.0.1:4317/mcp`. Keep `npm start` running. Revoke the connection from the dashboard when you’re done.
 
 ## Deploy to your AWS account
 
-For guided setup, open this project folder in Codex and enter `$memory-workspace-aws` in chat. The [included skill](.agents/skills/memory-workspace-aws/SKILL.md) walks through account checks, DNS, deployment, and the first sign-in.
+From the extracted source or repository, run this command with AWS CLI credentials that can provision CloudFormation, Lambda, API Gateway, Cognito, IAM, DynamoDB, S3, KMS, and CloudWatch Logs.
+
+```sh
+AWS_PROFILE=default AWS_REGION=us-east-2 sh scripts/deploy.sh
+```
+
+The script installs the locked dependencies, runs the tests, packages the application, and creates or updates the **Memeriz** stack. It prints the AWS-generated HTTPS address after checking the landing page, download, signup redirect, and private API gates. A domain purchase and DNS setup are optional. Set `MEMERIZ_STACK` for a separate installation. AWS usage is billed to the deploying account. Run this script on macOS, Linux, or AWS CloudShell with Node.js 22.13+, npm, AWS CLI v2, and zip. In CloudShell, omit `AWS_PROFILE` to use the signed-in console identity.
+
+Visitors choose **Create free workspace**, verify their email in Cognito, and sign in. Each account gets its own private profiles in DynamoDB. The deployment uses Cognito's default email delivery. For a public launch above the default daily email quota, configure Amazon SES and production sending access for the pool. [Cognito email delivery options](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-email.html)
+
+### Optional custom domain and private enrollment
+
+The following procedure uses two custom hostnames and an invitation-only Cognito pool. Use it for a separate private deployment. The stack retains existing enrollment settings on update unless you explicitly change `PublicSignup`.
+
+
+For guided setup from the repository, open this project folder in Codex and enter `$memory-workspace-aws` in chat. The [included skill](.agents/skills/memory-workspace-aws/SKILL.md) walks through account checks, DNS, deployment, and the first sign-in.
 
 You’ll need AWS CLI v2 with permissions to deploy CloudFormation resources in your account, Node.js 22.13 or later, `zip`, `shasum`, and two DNS names on a domain you control. Issue and validate ACM certificates for the workspace in `us-east-1` and for the API origin in `us-west-2`. Keep [S3 Block Public Access](https://docs.aws.amazon.com/AmazonS3/latest/userguide/configuring-block-public-access-account.html) enabled.
 
@@ -121,8 +146,21 @@ Open the printed workspace URL and sign in using the temporary password in your 
 ## Connect Codex or Claude Code to your AWS workspace
 
 1. Open **Agent connections → New connection**. Name the connection, pick the profile and app, and create it. Make a separate connection for each app or computer you want to revoke independently.
-2. Follow the setup and sign-in instructions shown in the dashboard. Use a current Codex release or Claude Code 2.1.327 or later. Keep the generated configuration in your user settings and outside project files. The connection key is shown once.
-3. Start a new session in the app and ask it to run `search_memory` for a known note. `get_memory` opens a full result. Both tools can read the selected profile.
+2. Choose **Agent token** for Codex, Claude Code, Strands Stash, or another client supporting Streamable HTTP and a bearer token. A token expires after 30 days and can be revoked independently. Set the token using a secret manager or a private environment variable named `MEMERIZ_TOKEN`. The dashboard gives you the HTTPS endpoint and client commands. **Read only** allows search and get. **Read and add** also exposes `remember`. **Read, add and edit** adds version-checked `edit_memory`.
+3. For a Stash mount, add this source to your mount configuration and make the token available in the daemon environment. Replace the URL with your workspace endpoint.
+
+   ```toml
+   [sources.memeriz]
+   kind = "mcp"
+   description = "My saved memories"
+   url = "https://YOUR-WORKSPACE/mcp"
+   auth = { bearer = { env = "MEMERIZ_TOKEN" } }
+   ```
+
+   Use `stash tool list <mount>` and `stash tool call <mount> memeriz/search_memory --input '{"query":"release"}'`. Memeriz stores the records and Stash calls the MCP tools. Existing Stash files and agent chat history are separate. [Stash MCP source documentation](https://strandsagents.com/docs/user-guide/stash/sources/mcp/)
+
+4. For OAuth, follow the setup and sign-in instructions shown in the dashboard. Use a current Codex release or Claude Code 2.1.327 or later. Keep the generated configuration in your user settings and outside project files. The connection key is shown once.
+5. Start a new session in the app and ask it to run `search_memory` for a known note. `get_memory` opens a full result. Both tools can read the selected profile.
 
 Revoke a connection from **Agent connections**. New requests using that key will be denied. Each connection expires 30 days after creation. Create a new connection when it expires or when you lose its key. OAuth tokens are separate from the connection key and the app can refresh them during that window.
 
