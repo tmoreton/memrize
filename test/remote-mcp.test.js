@@ -127,8 +127,19 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   const workConnection = await add('Office Codex', work);
   const personalConnection = await add('Home Claude', personal);
   assert.notEqual(workConnection.key, personalConnection.key);
+  const tokenGrant = await request(path, { method: 'POST', browser,
+    body: { profileId: work, label: 'Stash', permission: 'edit', authentication: 'token' } });
+  assert.equal(tokenGrant.status, 201);
+  const call = (token, connectionKey) => request('/mcp', { token, connectionKey, method: 'POST',
+    body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } });
+  const tokenTools = await call(tokenGrant.data.key);
+  assert.deepEqual(tokenTools.data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'remember', 'edit_memory']);
+  assert.equal((await call(`mz_${user.id}.${workConnection.key}`)).status, 403);
+  assert.equal((await call(tokenGrant.data.key.replace(user.id, other.id))).status, 403);
+  assert.equal((await request(`${path}/${tokenGrant.data.connection.id}`, { browser, method: 'DELETE' })).status, 204);
+  assert.equal((await call(tokenGrant.data.key)).status, 403);
   const listed = await request(path, { browser });
-  assert.equal(listed.data.connections.length, 2);
+  assert.equal(listed.data.connections.length, 3);
   assert.ok(listed.data.connections.every(connection => !('key' in connection) && !('tokenHash' in connection)));
   assert.deepEqual((await request(path, { browser: 'fixture=other' })).data.connections, []);
 

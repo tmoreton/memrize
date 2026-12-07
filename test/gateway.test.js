@@ -14,7 +14,7 @@ const auth = hostedAuthentication({
 });
 const handler = createGatewayHandler({
   apiId, apiDomain, hosted: {
-    ...auth,
+    ...auth, publicSignup: true,
     user: request => request.headers.cookie?.split('; ').includes(session) ? user : null,
     store: () => ({
       createProfile: (_userId, name) => ({ name }),
@@ -56,7 +56,13 @@ test('HTTP API requests preserve the workspace login gate and Cognito redirect',
   const config = await handler(event('/.well-known/memory-workspace'));
   assert.equal(config.statusCode, 200);
   assert.deepEqual(JSON.parse(config.body), { domain, clientId: 'desktop' });
-  assert.equal((await handler(event('/'))).headers.location, '/login');
+  const landing = await handler(event('/'));
+  assert.equal(landing.statusCode, 200);
+  assert.match(landing.body, /Create free workspace/u);
+  assert.equal((await handler(event('/app'))).headers.location, '/login');
+  const signup = new URL((await handler(event('/signup'))).headers.location);
+  assert.equal(signup.pathname, '/signup');
+  assert.equal(signup.searchParams.get('code_challenge_method'), 'S256');
 
   const login = await handler(event('/login'));
   const redirect = new URL(login.headers.location);

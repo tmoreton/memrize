@@ -141,6 +141,17 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   assert.equal((await api('/agent/memories?q=tea', { bearer: personalGrant.token })).data.items.length, 1);
   assert.equal((await api('/agent/memories', { bearer: laptopGrant.token, method: 'POST', body: original })).status, 403);
   assert.equal((await api(`/agent/memories/${record.id}`, { bearer: personalGrant.token })).status, 404);
+  const exportPath = `/profiles/${personal.id}/export`;
+  assert.equal((await api(exportPath)).status, 401);
+  assert.equal((await api(exportPath, { cookie: registered.cookie })).status, 404);
+  assert.equal((await api(exportPath, owner)).data.items[0].body, 'Order green tea.');
+  const editGrant = await api(`/profiles/${personal.id}/connections`, { ...owner, method: 'POST', body: { label: 'Editor', permission: 'edit' } });
+  const editor = await connect(base, editGrant.data.token, 'editor');
+  t.after(() => editor.close());
+  const edit = { id: remember.structuredContent.memory.id, version: 1, title: 'Tea', body: 'Green tea.', kind: 'Preference' };
+  assert.equal((await editor.callTool({ name: 'edit_memory', arguments: edit })).structuredContent.memory.version, 2);
+  assert.equal((await editor.callTool({ name: 'edit_memory', arguments: edit })).isError, true);
+  assert.ok(!(await personalAgent.listTools()).tools.some(tool => tool.name === 'edit_memory'));
   const savedByRest = await api('/agent/memories', { bearer: personalGrant.token, method: 'POST', body: original });
   assert.equal(savedByRest.status, 201);
   assert.equal(savedByRest.data.memory.sourceLabel, 'Personal agent');
