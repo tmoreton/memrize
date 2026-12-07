@@ -18,7 +18,8 @@ trap 'rm -rf -- "$staging"' EXIT
 cp "$project/package.json" "$project/package-lock.json" "$staging/"
 cp -R "$project/src" "$staging/src"
 mkdir "$staging/public"
-cp "$project/public/index.html" "$staging/public/"
+cp "$project"/public/*.html "$project"/public/*.css "$project"/public/*.js "$staging/public/"
+sh "$project/scripts/package-source.sh" "$staging/public/memeriz.zip"
 
 (
   cd "$staging"
@@ -26,4 +27,4 @@ cp "$project/public/index.html" "$staging/public/"
   zip -q -r release.zip package.json src public node_modules
 )
 mv "$staging/release.zip" "$destination"
-shasum -a 256 "$destination"
+echo "Packaged $destination"
