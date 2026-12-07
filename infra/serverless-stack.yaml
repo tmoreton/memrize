@@ -1,0 +1,582 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Memory Workspace with invite-only Cognito sign-in and private DynamoDB storage
+
+Parameters:
+  AssetsBucketName:
+    Type: String
+    AllowedPattern: '[a-z0-9][a-z0-9-]{1,61}[a-z0-9]'
+  WorkspaceDomain:
+    Type: String
+    AllowedPattern: '[a-z0-9][-a-z0-9.]*\.[a-z]{2,}'
+  GatewayDomain:
+    Type: String
+    AllowedPattern: '[a-z0-9][-a-z0-9.]*\.[a-z]{2,}'
+  CloudFrontCertificateArn:
+    Type: String
+    AllowedPattern: 'arn:aws:acm:us-east-1:[0-9]{12}:certificate/[a-f0-9-]+'
+  GatewayCertificateArn:
+    Type: String
+    AllowedPattern: 'arn:aws:acm:us-west-2:[0-9]{12}:certificate/[a-f0-9-]+'
+  CognitoDomainPrefix:
+    Type: String
+    AllowedPattern: '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+  CodexCallbackId:
+    Type: String
+    Default: ''
+    AllowedPattern: '(|[a-zA-Z0-9_-]{12})'
+  EdgeLogSourceName:
+    Type: String
+    Default: MemoryWorkspaceEdgeLogs
+    AllowedPattern: '[a-zA-Z0-9-]{1,60}'
+  ReleaseKey:
+    Type: String
+    Default: ''
+    AllowedPattern: '(|releases/[a-f0-9]{64}\.zip)'
+
+Conditions:
+  HasRelease: !Not [!Equals [!Ref ReleaseKey, '']]
+  HasRemoteMcp: !Not [!Equals [!Ref CodexCallbackId, '']]
+
+Resources:
+  EncryptionKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Memory Workspace table and deployment assets
+      # Rotate the key and allow CloudFront decryption for site objects only.
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnableAccountIAM
+            Effect: Allow
+            Principal: {AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'}
+            Action: 'kms:*'
+            Resource: '*'
+          - Sid: AllowCloudFrontSiteAssets
+            Effect: Allow
+            Principal: {Service: cloudfront.amazonaws.com}
+            Action: 'kms:Decrypt'
+            Resource: '*'
+            Condition:
+              ArnLike:
+                'aws:SourceArn': !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/*'
+              StringLike:
+                'kms:EncryptionContext:aws:s3:arn': !Sub 'arn:${AWS::Partition}:s3:::${AssetsBucketName}/site/*'
+
+  AccessLogs:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      # Block public access and keep access logs in a separate bucket.
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      BucketEncryption:
+        # S3 server access logging requires SSE-S3 for its destination bucket.
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      VersioningConfiguration: {Status: Enabled}
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireAccessLogs
+            Status: Enabled
+            ExpirationInDays: 90
+            NoncurrentVersionExpiration: {NoncurrentDays: 7}
+          - Id: RemoveExpiredDeleteMarkers
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
+
+  AccessLogsPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref AccessLogs
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt AccessLogs.Arn, !Sub '${AccessLogs.Arn}/*']
+            Condition: {Bool: {'aws:SecureTransport': 'false', 'aws:PrincipalIsAWSService': 'false'}}
+          - Sid: AllowS3ServerAccessLogs
+            Effect: Allow
+            Principal: {Service: logging.s3.amazonaws.com}
+            Action: 's3:PutObject'
+            Resource: !Sub '${AccessLogs.Arn}/logs/*'
+            Condition:
+              ArnEquals: {'aws:SourceArn': !Sub 'arn:${AWS::Partition}:s3:::${AssetsBucketName}'}
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+          - Sid: AllowCloudFrontLogDelivery
+            Effect: Allow
+            Principal: {Service: delivery.logs.amazonaws.com}
+            Action: 's3:PutObject'
+            Resource: !Sub '${AccessLogs.Arn}/AWSLogs/${AWS::AccountId}/CloudFront/*'
+            Condition:
+              ArnEquals:
+                'aws:SourceArn': !Sub 'arn:${AWS::Partition}:logs:us-east-1:${AWS::AccountId}:delivery-source:${EdgeLogSourceName}'
+              StringEquals:
+                'aws:SourceAccount': !Ref 'AWS::AccountId'
+                's3:x-amz-acl': bucket-owner-full-control
+          - Sid: AllowCloudFrontLogBucketCheck
+            Effect: Allow
+            Principal: {Service: delivery.logs.amazonaws.com}
+            Action: ['s3:GetBucketAcl', 's3:ListBucket']
+            Resource: !GetAtt AccessLogs.Arn
+            Condition:
+              ArnEquals:
+                'aws:SourceArn': !Sub 'arn:${AWS::Partition}:logs:us-east-1:${AWS::AccountId}:delivery-source:${EdgeLogSourceName}'
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+
+  Assets:
+    Type: AWS::S3::Bucket
+    DependsOn: AccessLogsPolicy
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Ref AssetsBucketName
+      # Keep static files and releases private, versioned, and KMS-encrypted.
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: 'aws:kms', KMSMasterKeyID: !GetAtt EncryptionKey.Arn}
+            BucketKeyEnabled: false
+      LoggingConfiguration: {DestinationBucketName: !Ref AccessLogs, LogFilePrefix: logs/}
+      VersioningConfiguration: {Status: Enabled}
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireReplacedAssets
+            Status: Enabled
+            NoncurrentVersionExpiration: {NoncurrentDays: 30}
+
+  AssetsPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Assets
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt Assets.Arn, !Sub '${Assets.Arn}/*']
+            Condition: {Bool: {'aws:SecureTransport': 'false', 'aws:PrincipalIsAWSService': 'false'}}
+          - !If
+            - HasRelease
+            - Sid: AllowCloudFrontAssets
+              Effect: Allow
+              Principal: {Service: cloudfront.amazonaws.com}
+              Action: 's3:GetObject'
+              Resource: [!Sub '${Assets.Arn}/site/app.js', !Sub '${Assets.Arn}/site/styles.css']
+              Condition:
+                StringEquals: {'aws:SourceArn': !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}'}
+            - !Ref 'AWS::NoValue'
+
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Ref 'AWS::StackName'
+      ProtocolType: HTTP
+      # Expose the API only through a TLS 1.2 custom domain.
+      DisableExecuteApiEndpoint: true
+
+  ApiDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Properties:
+      DomainName: !Ref GatewayDomain
+      DomainNameConfigurations:
+        - EndpointType: REGIONAL
+          CertificateArn: !Ref GatewayCertificateArn
+          SecurityPolicy: TLS_1_2
+
+  ApiMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Properties:
+      DomainName: !Ref ApiDomain
+      ApiId: !Ref Api
+      Stage: !Ref Stage
+
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref Api
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings: {ThrottlingBurstLimit: 500, ThrottlingRateLimit: 200}
+      AccessLogSettings:
+        DestinationArn: !GetAtt ApiLogs.Arn
+        Format: '{"requestId":"$context.requestId","method":"$context.httpMethod","status":"$context.status","latency":"$context.responseLatency"}'
+
+  ApiLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 90
+
+  RuntimeLogs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      # Keep structured production function logs for 10 years.
+      RetentionInDays: 3653
+
+  RuntimeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: 'sts:AssumeRole'
+
+  RuntimeAccess:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: WorkspaceRuntime
+      Roles: [!Ref RuntimeRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+            Resource: !GetAtt RuntimeLogs.Arn
+          - Effect: Allow
+            Action: ['dynamodb:GetItem', 'dynamodb:Query', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:ConditionCheckItem']
+            Resource: !GetAtt WorkspaceTable.Arn
+            Condition:
+              'ForAllValues:StringLike': {'dynamodb:LeadingKeys': 'USER#*'}
+              'Null': {'dynamodb:LeadingKeys': 'false'}
+          - Effect: Allow
+            Action: ['kms:Decrypt', 'kms:Encrypt', 'kms:ReEncryptFrom', 'kms:ReEncryptTo', 'kms:GenerateDataKey', 'kms:GenerateDataKeyWithoutPlaintext', 'kms:DescribeKey']
+            Resource: !GetAtt EncryptionKey.Arn
+            Condition:
+              StringEquals: {'kms:ViaService': !Sub 'dynamodb.${AWS::Region}.${AWS::URLSuffix}'}
+          - Effect: Allow
+            Action: 'cognito-idp:AdminCreateUser'
+            Resource: !GetAtt CognitoPool.Arn
+
+  WorkspaceTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Ref 'AWS::StackName'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: pk, AttributeType: S}
+        - {AttributeName: sk, AttributeType: S}
+      KeySchema:
+        - {AttributeName: pk, KeyType: HASH}
+        - {AttributeName: sk, KeyType: RANGE}
+      # Enable encryption, point-in-time recovery, and deletion protection.
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !GetAtt EncryptionKey.Arn
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      DeletionProtectionEnabled: true
+      ResourcePolicy:
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Deny
+              Principal: '*'
+              Action:
+                - 'dynamodb:GetItem'
+                - 'dynamodb:Query'
+                - 'dynamodb:PutItem'
+                - 'dynamodb:UpdateItem'
+                - 'dynamodb:DeleteItem'
+                - 'dynamodb:ConditionCheckItem'
+                - 'dynamodb:Scan'
+                - 'dynamodb:BatchGetItem'
+                - 'dynamodb:BatchWriteItem'
+                - 'dynamodb:PartiQLSelect'
+                - 'dynamodb:PartiQLInsert'
+                - 'dynamodb:PartiQLUpdate'
+                - 'dynamodb:PartiQLDelete'
+              Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}'
+              Condition:
+                ArnNotEquals: {'aws:PrincipalArn': !GetAtt RuntimeRole.Arn}
+
+  CognitoPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: !Ref 'AWS::StackName'
+      # Restrict enrollment to administrator invitations and enforce advanced security.
+      DeletionProtection: ACTIVE
+      UserPoolTier: PLUS
+      IssuerConfiguration: {Type: ORIGINAL}
+      UserPoolAddOns: {AdvancedSecurityMode: ENFORCED}
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+        InviteMessageTemplate:
+          EmailSubject: Your Memory Workspace invitation
+          EmailMessage: !Sub 'You were invited to Memory Workspace. Your username is {username}. Your temporary password is {####}. Open https://${WorkspaceDomain} to sign in and choose your password.'
+      UsernameAttributes: [email]
+      UsernameConfiguration: {CaseSensitive: false}
+      AutoVerifiedAttributes: [email]
+      AccountRecoverySetting:
+        RecoveryMechanisms: [{Name: verified_email, Priority: 1}]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          TemporaryPasswordValidityDays: 7
+
+  CognitoAdmins:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: workspace-admins
+      UserPoolId: !Ref CognitoPool
+
+  CognitoDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Ref CognitoDomainPrefix
+      UserPoolId: !Ref CognitoPool
+      ManagedLoginVersion: 2
+
+  BrowserClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: Memory Workspace Browser
+      UserPoolId: !Ref CognitoPool
+      GenerateSecret: false
+      SupportedIdentityProviders: [COGNITO]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email]
+      CallbackURLs: [!Sub 'https://${WorkspaceDomain}/auth/callback']
+      LogoutURLs: [!Sub 'https://${WorkspaceDomain}/signed-out']
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AccessTokenValidity: 1
+      IdTokenValidity: 1
+      RefreshTokenValidity: 30
+      TokenValidityUnits: {AccessToken: hours, IdToken: hours, RefreshToken: days}
+
+  DesktopClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: Memory Workspace Desktop
+      UserPoolId: !Ref CognitoPool
+      GenerateSecret: false
+      SupportedIdentityProviders: [COGNITO]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email]
+      CallbackURLs: ['http://localhost:4318/callback']
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AccessTokenValidity: 30
+      IdTokenValidity: 30
+      RefreshTokenValidity: 30
+      TokenValidityUnits: {AccessToken: minutes, IdToken: minutes, RefreshToken: days}
+
+  RemoteMcpClient:
+    Type: AWS::Cognito::UserPoolClient
+    Condition: HasRemoteMcp
+    Properties:
+      ClientName: Memory Workspace Remote MCP
+      UserPoolId: !Ref CognitoPool
+      GenerateSecret: false
+      SupportedIdentityProviders: [COGNITO]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid]
+      CallbackURLs:
+        - 'http://localhost:4318/callback'
+        - !Sub 'http://localhost:4319/callback/${CodexCallbackId}'
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AccessTokenValidity: 30
+      IdTokenValidity: 30
+      RefreshTokenValidity: 30
+      TokenValidityUnits: {AccessToken: minutes, IdToken: minutes, RefreshToken: days}
+
+  BrowserLogin:
+    Type: AWS::Cognito::ManagedLoginBranding
+    DependsOn: CognitoDomain
+    Properties:
+      ClientId: !Ref BrowserClient
+      UserPoolId: !Ref CognitoPool
+      UseCognitoProvidedValues: true
+
+  DesktopLogin:
+    Type: AWS::Cognito::ManagedLoginBranding
+    DependsOn: CognitoDomain
+    Properties:
+      ClientId: !Ref DesktopClient
+      UserPoolId: !Ref CognitoPool
+      UseCognitoProvidedValues: true
+
+  RemoteMcpLogin:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Condition: HasRemoteMcp
+    DependsOn: CognitoDomain
+    Properties:
+      ClientId: !Ref RemoteMcpClient
+      UserPoolId: !Ref CognitoPool
+      UseCognitoProvidedValues: true
+
+  Workspace:
+    Type: AWS::Lambda::Function
+    DependsOn: RuntimeAccess
+    Properties:
+      FunctionName: !Ref 'AWS::StackName'
+      Role: !GetAtt RuntimeRole.Arn
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 15
+      LoggingConfig:
+        LogFormat: JSON
+        ApplicationLogLevel: INFO
+        SystemLogLevel: INFO
+        LogGroup: !Ref RuntimeLogs
+      Handler: !If [HasRelease, src/serverless-start.handler, index.handler]
+      Code: !If
+        - HasRelease
+        - {S3Bucket: !Ref Assets, S3Key: !Ref ReleaseKey}
+        - ZipFile: |
+            exports.handler = async () => ({
+              statusCode: 503,
+              headers: { 'cache-control': 'no-store', 'content-type': 'application/json' },
+              body: JSON.stringify({ error: 'The workspace is not ready.' })
+            });
+      Environment:
+        Variables:
+          MEMORY_TABLE: !Ref WorkspaceTable
+          MEMORY_PUBLIC_ORIGIN: !Sub 'https://${WorkspaceDomain}'
+          MEMORY_GATEWAY_ID: !Ref Api
+          MEMORY_GATEWAY_DOMAIN: !Ref GatewayDomain
+          MEMORY_COGNITO_POOL: !Ref CognitoPool
+          MEMORY_COGNITO_DOMAIN: !Sub 'https://${CognitoDomain}.auth.${AWS::Region}.amazoncognito.com'
+          MEMORY_COGNITO_CLIENT: !Ref BrowserClient
+          MEMORY_COGNITO_DESKTOP_CLIENT: !Ref DesktopClient
+          MEMORY_COGNITO_MCP_CLIENT: !If [HasRemoteMcp, !Ref RemoteMcpClient, '']
+
+  InvokeFromApi:
+    Type: AWS::Lambda::Permission
+    Properties:
+      # Only the workspace API stage may invoke the function.
+      Action: 'lambda:InvokeFunction'
+      Principal: apigateway.amazonaws.com
+      FunctionName: !Ref Workspace
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/$default/*'
+
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt Workspace.Arn
+      IntegrationMethod: POST
+      PayloadFormatVersion: '2.0'
+
+  Route:
+    Type: AWS::ApiGatewayV2::Route
+    DependsOn: InvokeFromApi
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: $default
+      Target: !Sub 'integrations/${Integration}'
+
+  SiteAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Condition: HasRelease
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub '${AWS::StackName}-assets'
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Condition: HasRelease
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: Memory Workspace
+        Aliases: [!Ref WorkspaceDomain]
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        # Use an ACM certificate with TLS 1.2 or newer.
+        ViewerCertificate:
+          AcmCertificateArn: !Ref CloudFrontCertificateArn
+          MinimumProtocolVersion: TLSv1.2_2021
+          SslSupportMethod: sni-only
+        Origins:
+          - Id: workspace
+            DomainName: !Ref GatewayDomain
+            CustomOriginConfig: {OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2]}
+          - Id: assets
+            DomainName: !GetAtt Assets.RegionalDomainName
+            OriginPath: /site
+            OriginAccessControlId: !GetAtt SiteAccess.Id
+            S3OriginConfig: {OriginAccessIdentity: ''}
+        DefaultCacheBehavior:
+          TargetOriginId: workspace
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+          CachedMethods: [GET, HEAD]
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad  # CachingDisabled
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # AllViewerExceptHostHeader
+        CacheBehaviors:
+          - PathPattern: /app.js
+            TargetOriginId: assets
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6  # CachingOptimized
+          - PathPattern: /styles.css
+            TargetOriginId: assets
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6  # CachingOptimized
+
+Outputs:
+  WorkspaceUrl:
+    Value: !Sub 'https://${WorkspaceDomain}'
+  DistributionDomain:
+    Condition: HasRelease
+    Value: !GetAtt Distribution.DomainName
+  DistributionId:
+    Condition: HasRelease
+    Value: !Ref Distribution
+  DistributionArn:
+    Condition: HasRelease
+    Value: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
+  GatewayTarget:
+    Value: !GetAtt ApiDomain.RegionalDomainName
+  AssetsBucket:
+    Value: !Ref Assets
+  AccessLogsBucketArn:
+    Value: !GetAtt AccessLogs.Arn
+  CognitoUserPoolId:
+    Value: !Ref CognitoPool

@@ -1,0 +1,36 @@
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { AdminCreateUserCommand, CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
+import { DynamoStore } from './dynamo-store.js';
+import { hostedAuthentication } from './hosted-auth.js';
+
+export function createHostedWorkspace() {
+  const { AWS_REGION: region, MEMORY_TABLE: table, MEMORY_PUBLIC_ORIGIN: origin,
+    MEMORY_COGNITO_DOMAIN: domain, MEMORY_COGNITO_CLIENT: clientId, MEMORY_COGNITO_POOL: userPoolId,
+    MEMORY_COGNITO_DESKTOP_CLIENT: desktopClientId, MEMORY_COGNITO_MCP_CLIENT: remoteClientId } = process.env;
+  if (!region || !table || !clientId || !userPoolId || !origin?.startsWith('https://')
+      || new URL(origin).origin !== origin
+      || !/^https:\/\/[a-z0-9-]+\.auth\.[a-z0-9-]+\.amazoncognito\.com$/u.test(domain)) {
+    throw new Error('Memory Workspace requires its HTTPS origin, Cognito pool, and storage configuration.');
+  }
+
+  const client = DynamoDBDocumentClient.from(new DynamoDBClient({ region }));
+  const cognito = new CognitoIdentityProviderClient({ region });
+  return {
+    ...hostedAuthentication({ origin, domain, clientId, userPoolId, desktopClientId, remoteClientId }),
+    store: userId => new DynamoStore(client, table, userId),
+    async invite(address) {
+      try {
+        // Cognito delivers the temporary password only to the invited address.
+        await cognito.send(new AdminCreateUserCommand({
+          UserPoolId: userPoolId, Username: address, DesiredDeliveryMediums: ['EMAIL'],
+          UserAttributes: [{ Name: 'email', Value: address }, { Name: 'email_verified', Value: 'true' }],
+        }));
+        return true;
+      } catch (error) {
+        if (error.name === 'UsernameExistsException') return false;
+        throw error;
+      }
+    },
+  };
+}

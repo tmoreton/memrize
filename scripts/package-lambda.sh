@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 1 ]; then
+  printf 'Usage: sh scripts/package-lambda.sh /path/to/release.zip\n' >&2
+  exit 2
+fi
+
+project=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+destination=$(CDPATH='' cd -- "$(dirname -- "$1")" && pwd)/$(basename -- "$1")
+if [ -e "$destination" ]; then
+  printf 'Choose a new archive path.\n' >&2
+  exit 2
+fi
+
+staging=$(mktemp -d)
+trap 'rm -rf -- "$staging"' EXIT
+cp "$project/package.json" "$project/package-lock.json" "$staging/"
+cp -R "$project/src" "$staging/src"
+mkdir "$staging/public"
+cp "$project/public/index.html" "$staging/public/"
+
+(
+  cd "$staging"
+  npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+  zip -q -r release.zip package.json src public node_modules
+)
+mv "$staging/release.zip" "$destination"
+shasum -a 256 "$destination"

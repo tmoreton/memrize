@@ -1,0 +1,189 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { createApp } from '../src/http.js';
+import { Store } from '../src/store.js';
+import { digest, token, INVITE_MS } from '../src/security.js';
+
+const password = 'fixture-user-password';
+const original = { title: 'Release window', kind: 'Workflow', body: 'Deploy checkout on Wednesday after lunch.' };
+
+async function service(store) {
+  const server = createApp(store);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return { server, base };
+}
+
+async function request(base, path, { method = 'GET', body, cookie, bearer, origin } = {}) {
+  const headers = {};
+  if (cookie) headers.Cookie = cookie;
+  if (bearer) headers.Authorization = `Bearer ${bearer}`;
+  if (origin) headers.Origin = origin;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(base + path, { method, headers, body: JSON.stringify(body) });
+  const type = response.headers.get('content-type');
+  const data = type?.includes('application/json') ? await response.json() : await response.text();
+  return { status: response.status, data, cookie: response.headers.get('set-cookie')?.split(';')[0] };
+}
+
+async function connect(base, bearer, name) {
+  const client = new Client({ name, version: '1.0.0' });
+  const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+    requestInit: { headers: { Authorization: `Bearer ${bearer}` } },
+  });
+  await client.connect(transport);
+  return client;
+}
+
+const search = (client, query) => client.callTool({ name: 'search_memory', arguments: { query } });
+const get = (client, id) => client.callTool({ name: 'get_memory', arguments: { id } });
+
+function getInviteToken(url) { return new URLSearchParams(new URL(url).hash.slice(1)).get('invite'); }
+
+function afterServer(t, server, store) {
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    store.close();
+  });
+}
+
+test('two users, profile CRUD, independent agents, deletion and revocation', async t => {
+  const store = new Store(':memory:');
+  const { base, server } = await service(store);
+  afterServer(t, server, store);
+  const api = (path, options) => request(base, `/api${path}`, options);
+  const now = Date.now();
+  const ownerInvite = token();
+  assert.ok(store.initialInvite('owner@example.test', digest(ownerInvite), now, now + INVITE_MS));
+  assert.equal((await request(base, '/')).status, 200);
+  assert.equal((await api('/profiles')).status, 401);
+  assert.equal((await request(base, '/mcp', { method: 'POST' })).status, 401);
+  assert.equal((await api('/invitations/lookup', { method: 'POST', body: { token: ownerInvite }, origin: 'http://other.test' })).status, 403);
+
+  const joined = await api('/invitations/accept', { method: 'POST', body: { token: ownerInvite, password } });
+  assert.equal(joined.status, 201);
+  assert.equal(joined.data.user.role, 'admin');
+  const owner = { cookie: joined.cookie };
+  assert.equal((await api('/invitations/accept', { method: 'POST', body: { token: ownerInvite, password } })).status, 404);
+  const { profiles } = (await api('/profiles', owner)).data;
+  assert.deepEqual(profiles.map(p => p.name), ['Work', 'Personal']);
+  const [work, personal] = profiles;
+  const added = await api('/profiles', { ...owner, method: 'POST', body: { name: 'Research' } });
+  assert.equal(added.status, 201);
+  const duplicate = await api('/profiles', { ...owner, method: 'POST', body: { name: 'research' } });
+  assert.equal(duplicate.status, 409);
+
+  const invited = await api('/invitations', { ...owner, method: 'POST', body: { email: 'Reader@example.test' } });
+  assert.equal(invited.status, 201);
+  const secondToken = getInviteToken(invited.data.url);
+  const lookup = await api('/invitations/lookup', { method: 'POST', body: { token: secondToken } });
+  assert.equal(lookup.data.email, 'reader@example.test');
+  const registered = await api('/invitations/accept', { method: 'POST', body: { token: secondToken, password } });
+  assert.equal(registered.status, 201);
+  const member = { cookie: registered.cookie };
+  const memberWork = (await api('/profiles', member)).data.profiles[0];
+  assert.notEqual(memberWork.id, work.id);
+  const unauthorizedInvite = await api('/invitations', { ...member, method: 'POST', body: { email: 'unknown@example.test' } });
+  assert.equal(unauthorizedInvite.status, 403);
+
+  const workPath = `/profiles/${work.id}/memories`;
+  const created = await api(workPath, { ...owner, method: 'POST', body: original });
+  assert.equal(created.status, 201);
+  const record = created.data.memory;
+  const memoryPath = `${workPath}/${record.id}`;
+  assert.equal((await api(memoryPath, member)).status, 404);
+  assert.equal((await api(`/profiles/${memberWork.id}/memories`, owner)).status, 404);
+  assert.equal((await api(`/profiles/${personal.id}/memories/${record.id}`, owner)).status, 404);
+  const edited = await api(memoryPath, { ...owner, method: 'PATCH', body: { ...original, body: 'Deploy checkout on Thursday.', version: record.version } });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.data.memory.version, 2);
+  assert.equal((await api(memoryPath, { ...owner, method: 'PATCH', body: { ...original, version: record.version } })).status, 409);
+  assert.deepEqual((await api(`${workPath}?q=Wednesday`, owner)).data.items, []);
+  assert.equal((await api(`${workPath}?q=Thursday&kind=Workflow`, owner)).data.items[0].id, record.id);
+
+  async function grant(profile, permission, label) {
+    const response = await api(`/profiles/${profile.id}/connections`, { ...owner, method: 'POST', body: { label, permission } });
+    assert.equal(response.status, 201);
+    return response.data;
+  }
+  const laptopGrant = await grant(work, 'read', 'Laptop');
+  const desktopGrant = await grant(work, 'read', 'Desktop');
+  const personalGrant = await grant(personal, 'write', 'Personal agent');
+  const connections = (await api('/connections', owner)).data.connections;
+  assert.equal(connections.length, 3);
+  assert.ok(!JSON.stringify(connections).includes(laptopGrant.token));
+  assert.equal((await api(`/connections/${laptopGrant.connection.id}`, { ...member, method: 'DELETE' })).status, 404);
+
+  const laptop = await connect(base, laptopGrant.token, 'laptop');
+  const desktop = await connect(base, desktopGrant.token, 'desktop');
+  const personalAgent = await connect(base, personalGrant.token, 'personal');
+  t.after(() => Promise.all([laptop.close(), desktop.close(), personalAgent.close()]));
+  assert.deepEqual((await laptop.listTools()).tools.map(tool => tool.name), ['search_memory', 'get_memory']);
+  assert.ok((await personalAgent.listTools()).tools.some(tool => tool.name === 'remember'));
+  for (const agent of [laptop, desktop]) {
+    assert.equal((await search(agent, 'Thursday')).structuredContent.results[0].id, record.id);
+    assert.equal((await get(agent, record.id)).structuredContent.memory.body, 'Deploy checkout on Thursday.');
+  }
+  const scoped = await get(personalAgent, record.id);
+  assert.equal(scoped.isError, true);
+  assert.equal((await search(personalAgent, 'Thursday')).structuredContent.results.length, 0);
+  const injectedScope = await personalAgent.callTool({ name: 'get_memory', arguments: { id: record.id, profileId: work.id } });
+  assert.equal(injectedScope.isError, true);
+  const remember = await personalAgent.callTool({ name: 'remember', arguments: { title: 'Tea order', kind: 'Preference', body: 'Order green tea.' } });
+  assert.equal(remember.structuredContent.memory.sourceLabel, 'Personal agent');
+  assert.equal((await api('/agent/memories?q=tea', { bearer: personalGrant.token })).data.items.length, 1);
+  assert.equal((await api('/agent/memories', { bearer: laptopGrant.token, method: 'POST', body: original })).status, 403);
+  assert.equal((await api(`/agent/memories/${record.id}`, { bearer: personalGrant.token })).status, 404);
+  const savedByRest = await api('/agent/memories', { bearer: personalGrant.token, method: 'POST', body: original });
+  assert.equal(savedByRest.status, 201);
+  assert.equal(savedByRest.data.memory.sourceLabel, 'Personal agent');
+  assert.equal((await api(`/profiles/${personal.id}/memories/${savedByRest.data.memory.id}`, owner)).status, 200);
+  assert.equal((await api(`${workPath}/${savedByRest.data.memory.id}`, owner)).status, 404);
+
+  assert.equal((await api(memoryPath, { ...owner, method: 'DELETE' })).status, 204);
+  for (const agent of [laptop, desktop]) {
+    assert.equal((await search(agent, 'Thursday')).structuredContent.results.length, 0);
+    assert.equal((await get(agent, record.id)).isError, true);
+  }
+  assert.equal((await api(`/connections/${laptopGrant.connection.id}`, { ...owner, method: 'DELETE' })).status, 204);
+  assert.equal((await api('/agent/memories', { bearer: laptopGrant.token })).status, 401);
+  await assert.rejects(laptop.listTools(), { code: 401 });
+  assert.equal((await api('/agent/memories', { bearer: desktopGrant.token })).status, 200);
+  assert.equal((await api(`/connections/${personalGrant.connection.id}`, { ...owner, method: 'DELETE' })).status, 204);
+  assert.equal((await api('/agent/memories', { bearer: personalGrant.token, method: 'POST', body: original })).status, 401);
+  await assert.rejects(personalAgent.callTool({ name: 'remember', arguments: original }), { code: 401 });
+
+  assert.equal((await api('/auth/logout', { ...owner, method: 'POST', body: {} })).status, 204);
+  assert.equal((await api('/profiles', owner)).status, 401);
+  const loggedIn = await api('/auth/login', { method: 'POST', body: { email: 'owner@example.test', password } });
+  assert.equal(loggedIn.status, 200);
+  assert.notEqual(loggedIn.cookie, joined.cookie);
+});
+
+test('file-backed records and keyword index survive a restart', async t => {
+  const temp = await mkdtemp(join(tmpdir(), 'memory-workspace-'));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const db = join(temp, 'memory.sqlite');
+  let store = new Store(db);
+  const now = Date.now();
+  const hash = digest(token());
+  assert.ok(store.initialInvite('owner@example.test', hash, now, now + INVITE_MS));
+  const owner = store.acceptInvite(hash, 'unused-in-storage-test', digest(token()), now, now + 5000);
+  const { id } = store.profiles(owner.id)[0];
+  const record = store.createMemory(id, original, 'user', owner.email, now);
+  store.close();
+  store = new Store(db);
+  try {
+    assert.equal(store.memory(id, record.id).body, original.body);
+    assert.equal(store.listMemories(id, { query: 'release', offset: 0, limit: 10 }).items[0].id, record.id);
+  } finally {
+    store.close();
+  }
+});

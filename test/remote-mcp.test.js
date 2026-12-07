@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { test } from 'node:test';
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { SimpleJwksCache } from 'aws-jwt-verify/jwk';
+import { DynamoStore } from '../src/dynamo-store.js';
+import { createGatewayHandler } from '../src/gateway.js';
+import { hostedAuthentication } from '../src/hosted-auth.js';
+import { codexCallbackId } from '../src/remote-connection.js';
+
+const origin = 'https://memory.example.test';
+const domain = 'https://memory.auth.us-west-2.amazoncognito.com';
+const apiDomain = 'origin.memory.example.test';
+const userPoolId = 'us-west-2_fixture';
+const issuer = `https://cognito-idp.us-west-2.amazonaws.com/${userPoolId}`;
+const resource = `${origin}/mcp`;
+const user = { id: 'a9b8ac11-6dd3-4dde-8c8f-90e1fb9f6bc8', email: 'owner@example.test', role: 'member' };
+const other = { id: '05780e3f-d5bd-4901-98c2-0f3d1b3d0787', email: 'other@example.test', role: 'member' };
+const work = '51c9173e-0e5a-4cb9-80c5-a4aaed2f70c1';
+const personal = '7f699bf6-254a-4eb8-8b91-02f6a7359273';
+const workNote = 'f8df9436-bf30-4523-9bd3-27b6e8400551';
+const personalNote = '1c57cf00-546f-44e2-8134-f1485d9736c8';
+const otherProfile = '25e999b7-72b3-4aea-b844-5ec80e89e141';
+
+function authFixture() {
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwksCache = new SimpleJwksCache({ fetcher: { fetch: () => assert.fail('Unexpected JWKS request') } });
+  jwksCache.addJwks(`${issuer}/.well-known/jwks.json`, { keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'fixture', alg: 'RS256' }] });
+  const auth = hostedAuthentication({ origin, domain, userPoolId, clientId: 'browser', desktopClientId: 'desktop',
+    remoteClientId: 'remote' }, { jwksCache });
+  const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+  function jwt(overrides = {}) {
+    const claims = { iss: issuer, sub: user.id, aud: resource, token_use: 'access',
+      scope: 'openid', client_id: 'remote', exp: Math.floor(Date.now() / 1000) + 300, ...overrides };
+    const payload = `${encode({ alg: 'RS256', kid: 'fixture' })}.${encode(claims)}`;
+    return `${payload}.${sign('RSA-SHA256', Buffer.from(payload), privateKey).toString('base64url')}`;
+  }
+  return { auth, jwt };
+}
+
+function tableFixture() {
+  const client = DynamoDBDocumentClient.from(new DynamoDBClient({ region: 'us-west-2' }));
+  const rows = new Map();
+  const key = (pk, sk) => `${pk}/${sk}`;
+  function save(row) { rows.set(key(row.pk, row.sk), row); }
+  function profile(owner, id, name) { save({ pk: `USER#${owner.id}`, sk: `PROFILE#${id}`, id, name, createdAt: 1 }); }
+  function note(profileId, id, title) {
+    save({ pk: `USER#${user.id}`, sk: `MEMORY#${profileId}#${id}`, id, title, kind: 'Note', body: 'Example note',
+      source: 'user', sourceLabel: user.email, version: 1, createdAt: 1, updatedAt: 1 });
+  }
+  profile(user, work, 'Work');
+  profile(user, personal, 'Personal');
+  profile(other, otherProfile, 'Other');
+  note(work, workNote, 'Work example');
+  note(personal, personalNote, 'Personal example');
+  client.send = async command => {
+    const { Key, ExpressionAttributeValues: values, TransactItems } = command.input;
+    if (command instanceof GetCommand) {
+      assert.equal(command.input.ConsistentRead, true);
+      return { Item: rows.get(key(Key.pk, Key.sk)) };
+    }
+    if (command instanceof QueryCommand) return { Items: [...rows.values()]
+      .filter(row => row.pk === values[':pk'] && row.sk.startsWith(values[':prefix'])) };
+    if (command instanceof TransactWriteCommand) {
+      assert.equal(TransactItems.length, 1);
+      const { Put } = TransactItems[0];
+      assert.equal(Put.ConditionExpression, 'attribute_not_exists(sk)');
+      assert.match(Put.Item.tokenHash, /^[a-f0-9]{64}$/u);
+      save(Put.Item);
+      return {};
+    }
+    if (command instanceof UpdateCommand) {
+      const row = rows.get(key(Key.pk, Key.sk));
+      assert.equal(command.input.ConditionExpression, 'attribute_exists(sk)');
+      if (!row) throw Object.assign(new Error('Missing record'), { name: 'ConditionalCheckFailedException' });
+      row.revokedAt ??= values[':now'];
+      return {};
+    }
+    assert.fail('Unexpected DynamoDB command');
+  };
+  return { client, rows };
+}
+
+function endpoint(handler) {
+  return async (rawPath, { method = 'GET', browser, token, connectionKey, body } = {}) => {
+    const headers = { host: apiDomain, accept: 'application/json, text/event-stream' };
+    if (body) headers['content-type'] = 'application/json';
+    if (token) headers.authorization = `Bearer ${token}`;
+    if (connectionKey) headers['x-memory-connection'] = connectionKey;
+    const raw = await handler({
+      version: '2.0', rawPath, rawQueryString: '', headers, cookies: browser ? [browser] : undefined,
+      requestContext: { apiId: 'workspace', domainName: apiDomain, stage: '$default', http: { method, sourceIp: '192.0.2.1' } },
+      body: body && JSON.stringify(body), isBase64Encoded: false,
+    });
+    return { status: raw.statusCode, headers: raw.headers, data: raw.body && JSON.parse(raw.body) };
+  };
+}
+
+test('hosted MCP verifies Cognito and limits each revocable connection to its profile', async () => {
+  const { auth, jwt } = authFixture();
+  const { client, rows } = tableFixture();
+  const request = endpoint(createGatewayHandler({ apiId: 'workspace', apiDomain,
+    hosted: { ...auth, store: subject => new DynamoStore(client, 'fixture', subject),
+      user: req => ({ 'fixture=owner': user, 'fixture=other': other })[req.headers.cookie] ?? null },
+  }));
+  const browser = 'fixture=owner';
+  const path = '/api/remote-connections';
+  assert.equal((await request(path)).status, 401);
+  const anonymous = await request('/mcp');
+  assert.equal(anonymous.status, 401);
+  assert.match(anonymous.headers['www-authenticate'], /^Bearer resource_metadata=/u);
+  const metadata = await request('/.well-known/oauth-protected-resource/mcp');
+  assert.deepEqual(metadata.data, { resource, authorization_servers: [issuer],
+    scopes_supported: ['openid'], bearer_methods_supported: ['header'] });
+  assert.equal((await request(path, { method: 'POST', browser, body: { label: 'Wrong', profileId: otherProfile } })).status, 404);
+
+  async function add(label, profileId) {
+    const result = await request(path, { method: 'POST', browser, body: { label, profileId } });
+    assert.equal(result.status, 201);
+    assert.equal(result.data.setup.codexCallback, `http://localhost:4319/callback/${codexCallbackId(origin)}`);
+    assert.equal(result.data.setup.claudeCallbackPort, 4318);
+    assert.equal(result.data.connection.profileId, profileId);
+    assert.equal(result.data.connection.tokenHash, undefined);
+    return result.data;
+  }
+  const workConnection = await add('Office Codex', work);
+  const personalConnection = await add('Home Claude', personal);
+  assert.notEqual(workConnection.key, personalConnection.key);
+  const listed = await request(path, { browser });
+  assert.equal(listed.data.connections.length, 2);
+  assert.ok(listed.data.connections.every(connection => !('key' in connection) && !('tokenHash' in connection)));
+  assert.deepEqual((await request(path, { browser: 'fixture=other' })).data.connections, []);
+
+  const rpc = (connectionKey, method, params, token = jwt()) => request('/mcp', {
+    connectionKey, token, method: 'POST', body: { jsonrpc: '2.0', id: 1, method, params },
+  });
+  const initialize = await rpc(workConnection.key, 'initialize', {
+    protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'fixture', version: '1' },
+  });
+  assert.equal(initialize.status, 200);
+  assert.equal(initialize.data.result.protocolVersion, '2025-11-25');
+  const tools = await rpc(workConnection.key, 'tools/list', {});
+  assert.deepEqual(tools.data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory']);
+  const search = key => rpc(key, 'tools/call', { name: 'search_memory', arguments: { query: 'example' } });
+  assert.deepEqual((await search(workConnection.key)).data.result.structuredContent.results,
+    [{ id: workNote, title: 'Work example', kind: 'Note', preview: 'Example note' }]);
+  assert.equal((await search(personalConnection.key)).data.result.structuredContent.results[0].id, personalNote);
+  assert.equal((await rpc(workConnection.key, 'tools/call', { name: 'get_memory', arguments: { id: personalNote } }))
+    .data.result.isError, true);
+  for (const claims of [{ aud: origin }, { aud: undefined }, { client_id: 'desktop' },
+    { scope: 'email' }, { token_use: 'id' }, { exp: 1 }]) {
+    assert.equal((await rpc(workConnection.key, 'tools/list', {}, jwt(claims))).status, 401);
+  }
+  assert.equal((await rpc(workConnection.key, 'tools/list', {}, jwt({ sub: other.id }))).status, 403);
+  assert.equal((await rpc(undefined, 'tools/list', {})).status, 403);
+  assert.equal((await rpc(`${workConnection.connection.id}.${'x'.repeat(43)}`, 'tools/list', {})).status, 403);
+  assert.equal((await request(`${path}/${workConnection.connection.id}`, { method: 'DELETE', browser: 'fixture=other' })).status, 404);
+  assert.equal((await request(`${path}/${workConnection.connection.id}`, { method: 'DELETE', browser })).status, 204);
+  assert.equal((await search(workConnection.key)).status, 403);
+  assert.equal((await search(personalConnection.key)).status, 200);
+  const personalRow = rows.get(`USER#${user.id}/REMOTE_CONNECTION#${personalConnection.connection.id}`);
+  personalRow.expiresAt = Date.now() - 1;
+  assert.equal((await search(personalConnection.key)).status, 403);
+});

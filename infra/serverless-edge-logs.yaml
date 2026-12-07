@@ -1,0 +1,32 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: CloudFront standard access log delivery for Memory Workspace (us-east-1)
+
+Parameters:
+  DistributionArn:
+    Type: String
+  AccessLogsBucketArn:
+    Type: String
+
+Resources:
+  EdgeSource:
+    Type: AWS::Logs::DeliverySource
+    Properties:
+      Name: !Ref 'AWS::StackName'
+      ResourceArn: !Ref DistributionArn
+      LogType: ACCESS_LOGS
+
+  EdgeDestination:
+    Type: AWS::Logs::DeliveryDestination
+    Properties:
+      Name: !Ref 'AWS::StackName'
+      DestinationResourceArn: !Ref AccessLogsBucketArn
+      OutputFormat: json
+
+  EdgeDelivery:
+    Type: AWS::Logs::Delivery
+    Properties:
+      DeliverySourceName: !Ref 'AWS::StackName'
+      DeliveryDestinationArn: !GetAtt EdgeDestination.Arn
+      # Exclude query strings, cookies, usernames, and page paths.
+      RecordFields: [date, time, cs-method, sc-status, x-edge-request-id, time-taken]
+    DependsOn: EdgeSource

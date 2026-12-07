@@ -1,0 +1,226 @@
+import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DEFAULT_PROFILES, summarizeMemory } from './workspace-records.js';
+
+const memoryColumns = `m.id, m.title, m.body, m.kind, m.source, m.source_label AS sourceLabel,
+  m.created_at AS createdAt, m.updated_at AS updatedAt, m.version`;
+const grantColumns = `g.id, g.profile_id AS profileId, g.label, g.permission, g.created_at AS createdAt,
+  g.expires_at AS expiresAt, g.revoked_at AS revokedAt`;
+
+export class Store {
+  constructor(path) {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    this.db = new DatabaseSync(path);
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA busy_timeout = 5000;
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('admin', 'member'))
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS invitations (
+        token_hash TEXT PRIMARY KEY, email TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('admin', 'member')),
+        expires_at INTEGER NOT NULL, used_at INTEGER
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS invitations_email ON invitations(email);
+      CREATE TABLE IF NOT EXISTS sessions (
+        token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS profiles (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT COLLATE NOCASE NOT NULL, created_at INTEGER NOT NULL, UNIQUE (user_id, name)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS memories (
+        id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        title TEXT NOT NULL, body TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('Note', 'Preference', 'Fact', 'Workflow')),
+        source TEXT NOT NULL CHECK (source IN ('user', 'agent')), source_label TEXT NOT NULL,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 1
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS memories_by_profile ON memories(profile_id, updated_at DESC, id DESC);
+      CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(title, body, content='memories', content_rowid='rowid');
+      CREATE TRIGGER IF NOT EXISTS memory_insert AFTER INSERT ON memories BEGIN
+        INSERT INTO memory_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
+      END;
+      CREATE TRIGGER IF NOT EXISTS memory_update AFTER UPDATE OF title, body ON memories BEGIN
+        INSERT INTO memory_fts(memory_fts, rowid, title, body) VALUES('delete', old.rowid, old.title, old.body);
+        INSERT INTO memory_fts(rowid, title, body) VALUES(new.rowid, new.title, new.body);
+      END;
+      CREATE TRIGGER IF NOT EXISTS memory_delete AFTER DELETE ON memories BEGIN
+        INSERT INTO memory_fts(memory_fts, rowid, title, body) VALUES('delete', old.rowid, old.title, old.body);
+      END;
+      CREATE TABLE IF NOT EXISTS grants (
+        id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        label TEXT NOT NULL, permission TEXT NOT NULL CHECK (permission IN ('read', 'write')),
+        token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+        revoked_at INTEGER
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS grants_by_profile ON grants(profile_id, created_at DESC);
+    `);
+  }
+
+  transaction(body) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = body();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  close() { this.db.close(); }
+
+  userByEmail(email) {
+    return this.db.prepare('SELECT id, email, role, password_hash AS passwordHash FROM users WHERE email = ?').get(email);
+  }
+
+  initialInvite(email, hash, now, expiresAt) {
+    return this.transaction(() => {
+      if (this.db.prepare('SELECT 1 FROM users LIMIT 1').get()) return false;
+      this.db.prepare("UPDATE invitations SET used_at = ? WHERE role = 'admin' AND used_at IS NULL").run(now);
+      this.insertInvite(email, hash, 'admin', expiresAt);
+      return true;
+    });
+  }
+
+  insertInvite(email, hash, role, expiresAt) {
+    this.db.prepare('INSERT INTO invitations (token_hash, email, role, expires_at) VALUES (?, ?, ?, ?)')
+      .run(hash, email, role, expiresAt);
+  }
+
+  invite(email, hash, now, expiresAt) {
+    return this.transaction(() => {
+      if (this.userByEmail(email)) return false;
+      this.db.prepare('UPDATE invitations SET used_at = ? WHERE email = ? AND used_at IS NULL').run(now, email);
+      this.insertInvite(email, hash, 'member', expiresAt);
+      return true;
+    });
+  }
+
+  lookupInvite(hash, now) {
+    return this.db.prepare(`SELECT email, role FROM invitations
+      WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?`).get(hash, now);
+  }
+
+  acceptInvite(hash, passwordHash, sessionHash, now, sessionExpires) {
+    return this.transaction(() => {
+      const invitation = this.lookupInvite(hash, now);
+      if (!invitation || this.userByEmail(invitation.email)) return null;
+      const user = { id: randomUUID(), email: invitation.email, role: invitation.role };
+      this.db.prepare('INSERT INTO users (id, email, role, password_hash) VALUES (?, ?, ?, ?)')
+        .run(user.id, user.email, user.role, passwordHash);
+      for (const name of DEFAULT_PROFILES) this.createProfile(user.id, name, now);
+      this.addSession(user.id, sessionHash, sessionExpires);
+      this.db.prepare('UPDATE invitations SET used_at = ? WHERE token_hash = ?').run(now, hash);
+      return user;
+    });
+  }
+
+  addSession(userId, hash, expiresAt) {
+    this.db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
+      .run(hash, userId, expiresAt);
+  }
+
+  session(hash, now) {
+    return this.db.prepare(`SELECT u.id, u.email, u.role FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.token_hash = ? AND s.expires_at > ?`).get(hash, now);
+  }
+
+  deleteSession(hash) {
+    this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hash);
+  }
+
+  profiles(userId) {
+    return this.db.prepare(`SELECT id, name FROM profiles WHERE user_id = ? ORDER BY created_at, rowid`).all(userId);
+  }
+
+  profile(userId, profileId) {
+    return this.db.prepare('SELECT id, name FROM profiles WHERE user_id = ? AND id = ?').get(userId, profileId);
+  }
+
+  createProfile(userId, name, now) {
+    const id = randomUUID();
+    const result = this.db.prepare(`INSERT INTO profiles (id, user_id, name, created_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT (user_id, name) DO NOTHING`).run(id, userId, name, now);
+    return result.changes ? { id, name } : null;
+  }
+
+  listMemories(profileId, { query, kind, limit, offset }) {
+    const parameters = [profileId];
+    let where = 'WHERE m.profile_id = ?';
+    if (query) {
+      const terms = query.match(/[\p{L}\p{N}\p{M}]+/gu).slice(0, 12);
+      where += ' AND m.rowid IN (SELECT rowid FROM memory_fts WHERE memory_fts MATCH ?)';
+      parameters.push(terms.map(term => `"${term}"*`).join(' AND '));
+    }
+    if (kind) {
+      where += ' AND m.kind = ?';
+      parameters.push(kind);
+    }
+    const rows = this.db.prepare(`SELECT ${memoryColumns} FROM memories m ${where}
+      ORDER BY m.updated_at DESC, m.id DESC LIMIT ? OFFSET ?`).all(...parameters, limit + 1, offset);
+    return { items: rows.slice(0, limit).map(summarizeMemory), nextOffset: rows.length > limit ? offset + limit : null };
+  }
+
+  memory(profileId, id) {
+    return this.db.prepare(`SELECT ${memoryColumns} FROM memories m WHERE m.profile_id = ? AND m.id = ?`)
+      .get(profileId, id);
+  }
+
+  createMemory(profileId, input, source, sourceLabel, now) {
+    const id = randomUUID();
+    this.db.prepare(`INSERT INTO memories (id, profile_id, title, body, kind, source, source_label, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, profileId, input.title, input.body, input.kind, source, sourceLabel, now, now);
+    return this.memory(profileId, id);
+  }
+
+  createAgentMemory(hash, input) {
+    // Check the grant and insert under the same SQLite write lock.
+    return this.transaction(() => {
+      const now = Date.now();
+      const grant = this.grant(hash, now);
+      if (grant?.permission !== 'write') return null;
+      return this.createMemory(grant.profileId, input, 'agent', grant.label, now);
+    });
+  }
+
+  editMemory(profileId, id, input, now) {
+    const result = this.db.prepare(`UPDATE memories SET title = ?, body = ?, kind = ?, updated_at = ?, version = version + 1
+      WHERE profile_id = ? AND id = ? AND version = ?`).run(input.title, input.body, input.kind, now, profileId, id, input.version);
+    return result.changes ? this.memory(profileId, id) : null;
+  }
+
+  deleteMemory(profileId, id) {
+    return this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ?').run(profileId, id).changes > 0;
+  }
+
+  createGrant(profileId, { label, permission }, hash, now, expiresAt) {
+    const id = randomUUID();
+    this.db.prepare(`INSERT INTO grants (id, profile_id, label, permission, token_hash, created_at, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`).run(id, profileId, label, permission, hash, now, expiresAt);
+    return { id, profileId, label, permission, createdAt: now, expiresAt, revokedAt: null };
+  }
+
+  grants(userId) {
+    return this.db.prepare(`SELECT ${grantColumns}, p.name AS profileName FROM grants g
+      JOIN profiles p ON p.id = g.profile_id WHERE p.user_id = ? ORDER BY g.created_at DESC, g.rowid DESC LIMIT 100`).all(userId);
+  }
+
+  grant(hash, now) {
+    return this.db.prepare(`SELECT ${grantColumns}, p.user_id AS userId FROM grants g JOIN profiles p ON p.id = g.profile_id
+      WHERE g.token_hash = ? AND g.revoked_at IS NULL AND g.expires_at > ?`).get(hash, now);
+  }
+
+  revokeGrant(userId, id, now) {
+    return this.db.prepare(`UPDATE grants SET revoked_at = COALESCE(revoked_at, ?)
+      WHERE id = ? AND profile_id IN (SELECT id FROM profiles WHERE user_id = ?)`).run(now, id, userId).changes > 0;
+  }
+}

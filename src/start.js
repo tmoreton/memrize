@@ -1,0 +1,23 @@
+import { once } from 'node:events';
+import { createApp } from './http.js';
+import { LOCAL_HOST, databasePath, localPort } from './local-config.js';
+import { Store } from './store.js';
+
+process.umask(0o077);
+const port = localPort();
+if (port === null) throw new Error('Use an integer PORT from 1024 to 65535.');
+
+const store = new Store(databasePath());
+const server = createApp(store);
+server.listen(port, LOCAL_HOST);
+try {
+  await once(server, 'listening');
+} catch (error) {
+  store.close();
+  console.error(`Could not listen on ${LOCAL_HOST}:${port} (${error.code ?? error.name}).`);
+  process.exit(1);
+}
+console.log(`Memory Workspace is running at http://${LOCAL_HOST}:${port}/`);
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => server.close(() => store.close()));
+}

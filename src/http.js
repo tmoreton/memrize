@@ -1,0 +1,432 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { z } from 'zod';
+import { email, password, secret, id, query, kind, profileInput, memoryInput, editInput, grantInput,
+  desktopMemory, desktopSearch, desktopProfile, searchInput, remoteConnectionInput } from './contracts.js';
+import { LOCAL_HOST } from './local-config.js';
+import { token, digest, verifyPassword, hashPassword, browserToken, agentToken, sessionCookie,
+  SESSION_SECONDS, INVITE_MS, GRANT_MS } from './security.js';
+import { serveHostedMcp, serveMcp } from './mcp.js';
+import { authorizedRemoteConnection, publicConnection, remoteMcpPath, remoteMetadataPath } from './remote-connection.js';
+
+const root = new URL('../public/', import.meta.url);
+const assets = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
+  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+]);
+const maxBytes = 32 * 1024;
+const loginInput = z.strictObject({ email, password });
+const invitePassword = z.strictObject({ token: secret, password });
+const invitationInput = z.strictObject({ email });
+const invitationToken = z.strictObject({ token: secret });
+const desktopSettings = z.strictObject({ profileId: id.nullable() });
+const desktopQuery = searchInput.extend({ limit: z.coerce.number().int().min(1).max(20).default(10) });
+const empty = z.object({});
+const listOptions = z.object({
+  q: query.optional(),
+  kind: kind.optional(),
+  offset: z.coerce.number().int().min(0).max(100_000).default(0),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function assert(condition, status, message) {
+  if (!condition) throw new HttpError(status, message);
+}
+
+function parse(schema, value) {
+  const result = schema.safeParse(value);
+  if (result.success) return result.data;
+  const issue = result.error.issues[0];
+  const field = issue.path[0];
+  throw new HttpError(400, field ? `Check ${String(field)}. ${issue.message}` : 'Check the request fields.');
+}
+
+async function readJson(request) {
+  assert(request.headers['content-type']?.split(';')[0].trim() === 'application/json', 415, 'Use application/json.');
+  assert(Number(request.headers['content-length'] ?? 0) <= maxBytes, 413, 'The request is too large.');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    assert(size <= maxBytes, 413, 'The request is too large.');
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  } catch {
+    throw new HttpError(400, 'The request needs valid UTF-8 JSON.');
+  }
+}
+
+function send(response, status, data) {
+  response.statusCode = status;
+  if (data === undefined) return response.end();
+  response.setHeader('Content-Type', 'application/json; charset=utf-8');
+  response.end(JSON.stringify(data));
+}
+
+function setHeaders(response) {
+  response.setHeader('Cache-Control', 'no-store');
+  response.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  response.setHeader('X-Content-Type-Options', 'nosniff');
+  response.setHeader('Referrer-Policy', 'no-referrer');
+}
+
+function validatedHost(request, server, hosted) {
+  assert(request.url.startsWith('/') && !request.url.startsWith('//'), 400, 'Invalid request path.');
+  const origin = request.headers.origin;
+  if (hosted) {
+    assert(request.headers.host === new URL(hosted.origin).host
+      && request.headers['x-forwarded-proto'] === 'https', 403, 'Use the workspace HTTPS address.');
+    assert(!origin || origin === hosted.origin, 403, 'Request origin is not allowed.');
+    return hosted.origin;
+  }
+  // Bind loopback and reject other Host and Origin values, including DNS rebindings.
+  const { port } = server.address();
+  const allowed = new Set([`${LOCAL_HOST}:${port}`, `localhost:${port}`]);
+  const host = request.headers.host;
+  assert(allowed.has(host), 403, 'This preview runs on localhost.');
+  const expected = `http://${host}`;
+  assert(!origin || origin === expected, 403, 'Request origin is not allowed.');
+  return expected;
+}
+
+function assertAgentAccess(response, access) {
+  if (!access) response.setHeader('WWW-Authenticate', 'Bearer realm="memory-dashboard"');
+  assert(access, 401, 'A valid agent connection token is required.');
+}
+
+async function requireAgentAccess(request, response, store) {
+  const value = agentToken(request);
+  const hash = value && digest(value);
+  const grant = hash && await store.grant(hash, Date.now());
+  assertAgentAccess(response, grant);
+  return { grant, hash };
+}
+
+function queryOptions(url) {
+  const { q, ...options } = parse(listOptions, Object.fromEntries(url.searchParams));
+  return { ...options, query: q };
+}
+
+function browserSession(store, request) {
+  const value = browserToken(request);
+  return value ? store.session(digest(value), Date.now()) : null;
+}
+
+function cookieFor(response, session) {
+  response.setHeader('Set-Cookie', sessionCookie(session));
+}
+
+const signedOut = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Memory Workspace</title><main><h1>Memory Workspace</h1><p>Sign in with your invited account.</p><p><a href="/login">Sign in</a></p></main></html>';
+
+async function serveDesktopApi(request, response, url, hosted) {
+  const subject = await hosted.agentSubject(request);
+  const operation = url.pathname === '/api/agent/profile' ? 'profile'
+    : url.pathname === '/api/agent/memories' ? 'search' : 'get';
+  // record the scope and outcome without logging memory contents.
+  response.once('finish', () => console.info(JSON.stringify({
+    event: 'desktop_memory_access', actor: subject, operation, status: response.statusCode,
+  })));
+  if (!subject) response.setHeader('WWW-Authenticate', 'Bearer realm="Memory Workspace Desktop"');
+  assert(subject, 401, 'Sign in using the Memory Workspace desktop helper.');
+  assert(request.method === 'GET', 405, 'The desktop connection is read-only.');
+  const store = hosted.store(subject);
+  // resolve the owner and profile on the server for every call.
+  const profile = await store.agentProfile();
+  assert(profile, 403, 'Share a profile from Agent connections in the workspace first.');
+  if (operation === 'profile') return send(response, 200, { profile: desktopProfile.parse(profile) });
+  if (operation === 'search') {
+    const options = parse(desktopQuery, Object.fromEntries(url.searchParams));
+    const page = await store.listMemories(profile.id, { ...options, offset: 0 });
+    return send(response, 200, desktopSearch.parse({ results: page.items }));
+  }
+  const memoryPath = /^\/api\/agent\/memories\/([^/]+)$/u.exec(url.pathname);
+  assert(memoryPath, 404, 'Route not found.');
+  const memory = await store.memory(profile.id, parse(id, memoryPath[1]));
+  assert(memory, 404, 'Memory not found in the shared profile.');
+  return send(response, 200, { memory: desktopMemory.parse(memory) });
+}
+
+async function remoteMcp(request, response, hosted) {
+  const subject = await hosted.remote.subject(request);
+  response.once('finish', () => console.info(JSON.stringify({
+    event: 'remote_mcp_access', actor: subject, status: response.statusCode,
+  })));
+  if (!subject) {
+    response.setHeader('WWW-Authenticate', `Bearer resource_metadata="${hosted.origin}${remoteMetadataPath}", scope="openid"`);
+  }
+  assert(subject, 401, 'Sign in to the workspace through your MCP client.');
+  if (request.method !== 'POST') {
+    response.setHeader('Allow', 'POST');
+    return send(response, 405);
+  }
+  const store = hosted.store(subject);
+  const connectionKey = request.headers['x-memory-connection'];
+  const canRead = () => authorizedRemoteConnection(store, connectionKey);
+  const connection = await canRead();
+  assert(connection, 403, 'Use an active connection from Agent connections in the workspace.');
+  return await serveHostedMcp(request, response, await readJson(request), store, connection.profileId, canRead);
+}
+
+async function remoteConnections(request, response, parts, store, user, remote, now) {
+  if (parts.length === 2 && request.method === 'GET') {
+    return send(response, 200, { connections: (await store.remoteConnections()).map(publicConnection) });
+  }
+  if (parts.length === 2 && request.method === 'POST') {
+    const input = parse(remoteConnectionInput, await readJson(request));
+    assert(await store.profile(user.id, input.profileId), 404, 'Profile not found.');
+    const key = token();
+    const connection = await store.createRemoteConnection(input, digest(key), now, now + GRANT_MS);
+    assert(connection, 409, 'Try creating the connection again.');
+    return send(response, 201, {
+      connection: publicConnection(connection), key: `${connection.id}.${key}`, setup: remote.setup,
+    });
+  }
+  if (parts.length === 3 && request.method === 'DELETE') {
+    assert(await store.revokeRemoteConnection(parse(id, parts[2]), now), 404, 'Connection not found.');
+    return send(response, 204);
+  }
+  throw new HttpError(404, 'Connection route not found.');
+}
+
+export function createApp(defaultStore, { hosted } = {}) {
+  let authWindow = 0;
+  let authAttempts = 0;
+  function limitAuth() {
+    const now = Date.now();
+    if (now >= authWindow) {
+      authWindow = now + 120_000;
+      authAttempts = 0;
+    }
+    authAttempts += 1;
+    assert(authAttempts <= 25, 429, 'Too many sign-in attempts. Try again in two minutes.');
+  }
+
+  const server = createServer(async (request, response) => {
+    setHeaders(response);
+    try {
+      if (hosted && request.method === 'GET' && request.url === '/health') return send(response, 200, { status: 'ok' });
+      const origin = validatedHost(request, server, hosted);
+      const url = new URL(request.url, origin);
+      const path = url.pathname;
+      const parts = path.split('/').slice(1);
+      const method = request.method;
+      const now = Date.now();
+      let store = defaultStore;
+      let hostedUser;
+      if (hosted) {
+        response.setHeader('Strict-Transport-Security', 'max-age=31536000');
+        if (hosted.remote && method === 'GET' && path === remoteMetadataPath) {
+          return send(response, 200, {
+            resource: hosted.remote.resource, authorization_servers: [hosted.remote.issuer],
+            scopes_supported: ['openid'], bearer_methods_supported: ['header'],
+          });
+        }
+        if (hosted.remote && path === remoteMcpPath) return await remoteMcp(request, response, hosted);
+        if (method === 'GET' && path === '/.well-known/memory-workspace') {
+          assert(hosted.desktopSignIn, 404, 'Desktop sign-in is unavailable.');
+          return send(response, 200, hosted.desktopSignIn);
+        }
+        if (hosted.desktopEnabled && parts[0] === 'api' && parts[1] === 'agent') {
+          return await serveDesktopApi(request, response, url, hosted);
+        }
+        if (method === 'GET' && path === '/login') return hosted.signIn(response);
+        if (method === 'GET' && path === '/auth/callback') return await hosted.finishSignIn(request, response, url);
+        if (method === 'GET' && path === '/signed-out') {
+          response.setHeader('Content-Type', 'text/html; charset=utf-8');
+          return response.end(signedOut);
+        }
+        if (method === 'POST' && path === '/api/auth/logout') {
+          parse(empty, await readJson(request));
+          response.setHeader('Set-Cookie', hosted.clearSession);
+          return send(response, 200, { logoutUrl: hosted.logoutUrl });
+        }
+        hostedUser = await hosted.user(request);
+        if (!hostedUser && method === 'GET' && path === '/') {
+          response.writeHead(303, { Location: '/login' });
+          return response.end();
+        }
+        if (!hostedUser) response.setHeader('WWW-Authenticate', 'Workspace realm="Memory Workspace"');
+        assert(hostedUser, 401, 'Sign in to continue.');
+        if (method === 'POST' && path === '/api/invitations') {
+          assert(hostedUser.role === 'admin', 403, 'An administrator can invite users.');
+          const input = parse(invitationInput, await readJson(request));
+          assert(await hosted.invite(input.email), 409, 'This account already exists.');
+          return send(response, 201, { invited: true });
+        }
+        assert(path !== '/mcp' && parts[1] !== 'agent' && parts[1] !== 'invitations'
+          && !parts.includes('connections'), 404, 'Route not found.');
+        store = hosted.store(hostedUser.id);
+      }
+      if (method === 'GET' && assets.has(path)) {
+        const [file, type] = assets.get(path);
+        const body = await readFile(new URL(file, root));
+        response.setHeader('Content-Type', type);
+        return response.end(body);
+      }
+      if (method === 'GET' && path === '/health') return send(response, 200, { status: 'ok' });
+      if (method === 'GET' && path === '/api/config') return send(response, 200, {
+        hosted: Boolean(hosted), desktop: Boolean(hosted?.desktopEnabled), remote: Boolean(hosted?.remote),
+      });
+      if (path === '/mcp') {
+        const { grant, hash } = await requireAgentAccess(request, response, store);
+        if (method !== 'POST') {
+          response.setHeader('Allow', 'POST');
+          return send(response, 405);
+        }
+        const payload = await readJson(request);
+        return await serveMcp(request, response, payload, store, grant, hash);
+      }
+      if (parts[0] === 'api' && parts[1] === 'agent' && parts[2] === 'memories') {
+        const { grant, hash } = await requireAgentAccess(request, response, store);
+        if (method === 'GET' && parts.length === 3) {
+          return send(response, 200, await store.listMemories(grant.profileId, queryOptions(url)));
+        }
+        if (method === 'GET' && parts.length === 4) {
+          const memory = await store.memory(grant.profileId, parse(id, parts[3]));
+          assert(memory, 404, 'Memory not found.');
+          return send(response, 200, { memory });
+        }
+        if (method === 'POST' && parts.length === 3) {
+          assert(grant.permission === 'write', 403, 'This connection has read access.');
+          const input = parse(memoryInput, await readJson(request));
+          const memory = await store.createAgentMemory(hash, input);
+          assertAgentAccess(response, memory);
+          return send(response, 201, { memory });
+        }
+        throw new HttpError(404, 'This agent route does not exist.');
+      }
+      if (!hosted && method === 'POST' && path === '/api/invitations/lookup') {
+        const input = parse(invitationToken, await readJson(request));
+        const found = store.lookupInvite(digest(input.token), now);
+        assert(found, 404, 'This invitation is invalid, expired, or already used.');
+        return send(response, 200, { email: found.email });
+      }
+      if (!hosted && method === 'POST' && path === '/api/invitations/accept') {
+        limitAuth();
+        const input = parse(invitePassword, await readJson(request));
+        const hash = digest(input.token);
+        assert(store.lookupInvite(hash, now), 404, 'This invitation is invalid, expired, or already used.');
+        const session = token();
+        const passwordHash = await hashPassword(input.password);
+        const acceptedAt = Date.now();
+        const user = store.acceptInvite(hash, passwordHash, digest(session), acceptedAt, acceptedAt + SESSION_SECONDS * 1000);
+        assert(user, 409, 'This invitation is invalid, expired, or already used.');
+        const prior = browserToken(request);
+        if (prior) store.deleteSession(digest(prior));
+        cookieFor(response, session);
+        return send(response, 201, { user });
+      }
+      if (!hosted && method === 'POST' && path === '/api/auth/login') {
+        limitAuth();
+        const input = parse(loginInput, await readJson(request));
+        const account = store.userByEmail(input.email);
+        assert(await verifyPassword(input.password, account?.passwordHash), 401, 'Email or password is incorrect.');
+        const session = token();
+        const prior = browserToken(request);
+        if (prior) store.deleteSession(digest(prior));
+        const { id, email, role } = account;
+        store.addSession(id, digest(session), Date.now() + SESSION_SECONDS * 1000);
+        cookieFor(response, session);
+        return send(response, 200, { user: { id, email, role } });
+      }
+      if (!hosted && method === 'POST' && path === '/api/auth/logout') {
+        parse(empty, await readJson(request));
+        const session = browserToken(request);
+        if (session) store.deleteSession(digest(session));
+        response.setHeader('Set-Cookie', sessionCookie('', 0));
+        return send(response, 204);
+      }
+      assert(parts[0] === 'api', 404, 'Page not found.');
+      const user = hosted ? hostedUser : browserSession(store, request);
+      assert(user, 401, 'Sign in to continue.');
+      if (hosted?.remote && parts[1] === 'remote-connections') {
+        return await remoteConnections(request, response, parts, store, user, hosted.remote, now);
+      }
+      if (hosted?.desktopEnabled && path === '/api/desktop') {
+        if (method === 'GET') return send(response, 200, { profile: await store.agentProfile() });
+        if (method === 'PUT') {
+          const { profileId } = parse(desktopSettings, await readJson(request));
+          if (profileId) assert(await store.profile(user.id, profileId), 404, 'Profile not found.');
+          await store.setAgentProfile(profileId);
+          return send(response, 204);
+        }
+      }
+      if (method === 'GET' && path === '/api/session') return send(response, 200, { user });
+      if (method === 'GET' && path === '/api/profiles') {
+        if (hosted) await store.ensureProfiles();
+        return send(response, 200, { profiles: await store.profiles(user.id) });
+      }
+      if (method === 'POST' && path === '/api/profiles') {
+        const { name } = parse(profileInput, await readJson(request));
+        const profile = await store.createProfile(user.id, name, now);
+        assert(profile, 409, 'A profile with that name already exists.');
+        return send(response, 201, { profile });
+      }
+      if (!hosted && method === 'POST' && path === '/api/invitations') {
+        assert(user.role === 'admin', 403, 'An administrator can invite users.');
+        const { email } = parse(invitationInput, await readJson(request));
+        const value = token();
+        const expiresAt = now + INVITE_MS;
+        assert(store.invite(email, digest(value), now, expiresAt), 409, 'This account already exists.');
+        return send(response, 201, { url: `${origin}/#invite=${value}`, expiresAt });
+      }
+      if (method === 'GET' && path === '/api/connections') return send(response, 200, { connections: await store.grants(user.id) });
+      if (method === 'DELETE' && parts[1] === 'connections' && parts.length === 3) {
+        assert(await store.revokeGrant(user.id, parse(id, parts[2]), now), 404, 'Connection not found.');
+        return send(response, 204);
+      }
+      if (parts[1] === 'profiles' && parts.length >= 4) {
+        const profileId = parse(id, parts[2]);
+        assert(await store.profile(user.id, profileId), 404, 'Profile not found.');
+        if (parts[3] === 'connections' && parts.length === 4 && method === 'POST') {
+          const input = parse(grantInput, await readJson(request));
+          const value = `mem_${token()}`;
+          const grant = await store.createGrant(profileId, input, digest(value), now, now + GRANT_MS);
+          return send(response, 201, { connection: grant, token: value, mcpUrl: `${origin}/mcp` });
+        }
+        if (parts[3] === 'memories' && parts.length === 4) {
+          if (method === 'GET') return send(response, 200, await store.listMemories(profileId, queryOptions(url)));
+          if (method === 'POST') {
+            const input = parse(memoryInput, await readJson(request));
+            return send(response, 201, { memory: await store.createMemory(profileId, input, 'user', user.email, now) });
+          }
+        }
+        if (parts[3] === 'memories' && parts.length === 5) {
+          const memoryId = parse(id, parts[4]);
+          const memory = await store.memory(profileId, memoryId);
+          assert(memory, 404, 'Memory not found.');
+          if (method === 'GET') return send(response, 200, { memory });
+          if (method === 'PATCH') {
+            const edited = await store.editMemory(profileId, memoryId, parse(editInput, await readJson(request)), now);
+            assert(edited, 409, 'This memory changed. Reopen it before saving.');
+            return send(response, 200, { memory: edited });
+          }
+          if (method === 'DELETE') {
+            assert(await store.deleteMemory(profileId, memoryId), 404, 'Memory not found.');
+            return send(response, 204);
+          }
+        }
+      }
+      throw new HttpError(404, 'Route not found.');
+    } catch (error) {
+      if (response.headersSent) return response.end();
+      if (error instanceof HttpError) return send(response, error.status, { error: error.message });
+      // Log the exception type without parameters, credentials, or memory text.
+      console.error(`Request failed (${error.name})`);
+      return send(response, 500, { error: 'Something went wrong. Try again.' });
+    }
+  });
+  server.requestTimeout = 15_000;
+  server.headersTimeout = 10_000;
+  return server;
+}
