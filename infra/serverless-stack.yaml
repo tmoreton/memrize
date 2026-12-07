@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: Memory Workspace with invite-only Cognito sign-in and private DynamoDB storage
+Description: Memeriz workspace with Cognito sign-in and private DynamoDB storage
 
 Parameters:
   AssetsBucketName:
@@ -7,19 +7,27 @@ Parameters:
     AllowedPattern: '[a-z0-9][a-z0-9-]{1,61}[a-z0-9]'
   WorkspaceDomain:
     Type: String
-    AllowedPattern: '[a-z0-9][-a-z0-9.]*\.[a-z]{2,}'
+    Default: ''
+    AllowedPattern: '(|[a-z0-9][-a-z0-9.]*\.[a-z]{2,})'
   GatewayDomain:
     Type: String
-    AllowedPattern: '[a-z0-9][-a-z0-9.]*\.[a-z]{2,}'
+    Default: ''
+    AllowedPattern: '(|[a-z0-9][-a-z0-9.]*\.[a-z]{2,})'
   CloudFrontCertificateArn:
     Type: String
-    AllowedPattern: 'arn:aws:acm:us-east-1:[0-9]{12}:certificate/[a-f0-9-]+'
+    Default: ''
+    AllowedPattern: '(|arn:aws:acm:us-east-1:[0-9]{12}:certificate/[a-f0-9-]+)'
   GatewayCertificateArn:
     Type: String
-    AllowedPattern: 'arn:aws:acm:us-west-2:[0-9]{12}:certificate/[a-f0-9-]+'
+    Default: ''
+    AllowedPattern: '(|arn:aws:acm:us-west-2:[0-9]{12}:certificate/[a-f0-9-]+)'
   CognitoDomainPrefix:
     Type: String
     AllowedPattern: '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+  PublicSignup:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
   CodexCallbackId:
     Type: String
     Default: ''
@@ -34,6 +42,9 @@ Parameters:
     AllowedPattern: '(|releases/[a-f0-9]{64}\.zip)'
 
 Conditions:
+  CustomDomain: !Not [!Equals [!Ref WorkspaceDomain, '']]
+  UseEdge: !And [!Condition CustomDomain, !Not [!Equals [!Ref ReleaseKey, '']]]
+  OpenSignup: !Equals [!Ref PublicSignup, 'true']
   HasRelease: !Not [!Equals [!Ref ReleaseKey, '']]
   HasRemoteMcp: !Not [!Equals [!Ref CodexCallbackId, '']]
 
@@ -174,7 +185,7 @@ Resources:
             Resource: [!GetAtt Assets.Arn, !Sub '${Assets.Arn}/*']
             Condition: {Bool: {'aws:SecureTransport': 'false', 'aws:PrincipalIsAWSService': 'false'}}
           - !If
-            - HasRelease
+            - UseEdge
             - Sid: AllowCloudFrontAssets
               Effect: Allow
               Principal: {Service: cloudfront.amazonaws.com}
@@ -189,10 +200,11 @@ Resources:
     Properties:
       Name: !Ref 'AWS::StackName'
       ProtocolType: HTTP
-      # Expose the API only through a TLS 1.2 custom domain.
-      DisableExecuteApiEndpoint: true
+      # Serve the generated HTTPS endpoint until a custom origin is configured.
+      DisableExecuteApiEndpoint: !If [CustomDomain, true, false]
 
   ApiDomain:
+    Condition: CustomDomain
     Type: AWS::ApiGatewayV2::DomainName
     Properties:
       DomainName: !Ref GatewayDomain
@@ -202,6 +214,7 @@ Resources:
           SecurityPolicy: TLS_1_2
 
   ApiMapping:
+    Condition: CustomDomain
     Type: AWS::ApiGatewayV2::ApiMapping
     Properties:
       DomainName: !Ref ApiDomain
@@ -318,16 +331,16 @@ Resources:
     UpdateReplacePolicy: Retain
     Properties:
       UserPoolName: !Ref 'AWS::StackName'
-      # Restrict enrollment to administrator invitations and enforce advanced security.
+      # Existing private installations retain invitation-only enrollment.
       DeletionProtection: ACTIVE
       UserPoolTier: PLUS
       IssuerConfiguration: {Type: ORIGINAL}
       UserPoolAddOns: {AdvancedSecurityMode: ENFORCED}
       AdminCreateUserConfig:
-        AllowAdminCreateUserOnly: true
+        AllowAdminCreateUserOnly: !If [OpenSignup, false, true]
         InviteMessageTemplate:
           EmailSubject: Your Memory Workspace invitation
-          EmailMessage: !Sub 'You were invited to Memory Workspace. Your username is {username}. Your temporary password is {####}. Open https://${WorkspaceDomain} to sign in and choose your password.'
+          EmailMessage: !Sub 'You were invited to Memory Workspace. Your username is {username}. Your temporary password is {####}. Sign in to your workspace to choose your password.'
       UsernameAttributes: [email]
       UsernameConfiguration: {CaseSensitive: false}
       AutoVerifiedAttributes: [email]
@@ -365,8 +378,8 @@ Resources:
       AllowedOAuthFlowsUserPoolClient: true
       AllowedOAuthFlows: [code]
       AllowedOAuthScopes: [openid, email]
-      CallbackURLs: [!Sub 'https://${WorkspaceDomain}/auth/callback']
-      LogoutURLs: [!Sub 'https://${WorkspaceDomain}/signed-out']
+      CallbackURLs: [!If [CustomDomain, !Sub 'https://${WorkspaceDomain}/auth/callback', !Sub '${Api.ApiEndpoint}/auth/callback']]
+      LogoutURLs: [!If [CustomDomain, !Sub 'https://${WorkspaceDomain}/signed-out', !Sub '${Api.ApiEndpoint}/signed-out']]
       ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
       PreventUserExistenceErrors: ENABLED
       EnableTokenRevocation: true
@@ -469,9 +482,10 @@ Resources:
       Environment:
         Variables:
           MEMORY_TABLE: !Ref WorkspaceTable
-          MEMORY_PUBLIC_ORIGIN: !Sub 'https://${WorkspaceDomain}'
+          MEMORY_PUBLIC_ORIGIN: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
+          MEMORY_PUBLIC_SIGNUP: !Ref PublicSignup
           MEMORY_GATEWAY_ID: !Ref Api
-          MEMORY_GATEWAY_DOMAIN: !Ref GatewayDomain
+          MEMORY_GATEWAY_DOMAIN: !If [CustomDomain, !Ref GatewayDomain, !Sub '${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}']
           MEMORY_COGNITO_POOL: !Ref CognitoPool
           MEMORY_COGNITO_DOMAIN: !Sub 'https://${CognitoDomain}.auth.${AWS::Region}.amazoncognito.com'
           MEMORY_COGNITO_CLIENT: !Ref BrowserClient
@@ -506,7 +520,7 @@ Resources:
 
   SiteAccess:
     Type: AWS::CloudFront::OriginAccessControl
-    Condition: HasRelease
+    Condition: UseEdge
     Properties:
       OriginAccessControlConfig:
         Name: !Sub '${AWS::StackName}-assets'
@@ -516,7 +530,7 @@ Resources:
 
   Distribution:
     Type: AWS::CloudFront::Distribution
-    Condition: HasRelease
+    Condition: UseEdge
     Properties:
       DistributionConfig:
         Enabled: true
@@ -562,17 +576,18 @@ Resources:
 
 Outputs:
   WorkspaceUrl:
-    Value: !Sub 'https://${WorkspaceDomain}'
+    Value: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
   DistributionDomain:
-    Condition: HasRelease
+    Condition: UseEdge
     Value: !GetAtt Distribution.DomainName
   DistributionId:
-    Condition: HasRelease
+    Condition: UseEdge
     Value: !Ref Distribution
   DistributionArn:
-    Condition: HasRelease
+    Condition: UseEdge
     Value: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
   GatewayTarget:
+    Condition: CustomDomain
     Value: !GetAtt ApiDomain.RegionalDomainName
   AssetsBucket:
     Value: !Ref Assets
