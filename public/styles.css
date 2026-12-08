@@ -203,3 +203,11 @@ dialog::backdrop { background: var(--overlay); }
 
 .pairing-code { display: block; font: 600 30px/1.4 ui-monospace, monospace; letter-spacing: .1em; }
 .copy-field textarea[readonly] { min-height: 76px; }
+
+#page-description .text-button { margin-inline-start: 6px; }
+.file-actions { display: flex; align-items: center; gap: 3px; }
+.version-entry { border-top: 1px solid var(--edge); padding-top: 10px; }
+.version-entry summary { cursor: pointer; font-weight: 600; }
+.version-entry summary .meta { display: block; font-size: 12px; font-weight: 400; margin: 3px 0 0 15px; }
+.version-body { display: grid; gap: 8px; padding: 12px 0 0 15px; overflow-wrap: anywhere; }
+.version-body .button { justify-self: start; }

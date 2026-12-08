@@ -126,6 +126,22 @@ function showPage() {
   $('#memories-page').hidden = !memories;
   $('#connections-page').hidden = app.page !== 'connections';
   renderNavigation();
+  if (memories) void renderProfileAccess();
+}
+
+async function renderProfileAccess() {
+  const profile = currentProfile();
+  if (!profile || (app.hosted && !app.remote && !app.desktop)) return;
+  const heading = $('#page-description');
+  try {
+    const { connections } = await api(`/profiles/${profile.id}/agent-access`);
+    if (app.page !== 'memories' || app.profileId !== profile.id) return;
+    const labels = [...new Set(connections.map(c => c.label))];
+    const connect = button('Connect an agent', app.desktop && !app.remote ? manageDesktopAccess : newConnection, 'text-button');
+    heading.replaceChildren(element('span', {}, labels.length ? 'Agent access · ' + labels.join(', ') : 'No agents connected'), connect);
+  } catch {
+    if (app.page === 'memories' && app.profileId === profile.id) heading.textContent = 'Agent access could not be loaded.';
+  }
 }
 
 function setMenu(open) {
@@ -201,9 +217,76 @@ function showMemory(memory) {
     controls: [element('div', { class: 'memory-details' },
       element('p', { class: 'memory-body' }, memory.body),
       element('p', { class: 'meta' }, `Saved by ${memory.sourceLabel} · Updated ${dateLong.format(memory.updatedAt)}`))],
-    extra: [button('Edit', () => memoryEditor(memory)),
+    extra: [button('Edit', () => memoryEditor(memory)), button('History', () => showHistory(memory.id)),
+      ...(!app.hosted || app.remote || app.desktop ? [button('Test recall', () => testRecall(memory))] : []),
       button('Delete', () => deleteMemory(memory), 'secondary delete-button')],
   });
+}
+
+async function showHistory(id) {
+  const path = `${memoriesPath()}/${id}/history`;
+  const dialogAtStart = activeDialog;
+  try {
+    const { versions } = await api(path);
+    if (activeDialog !== dialogAtStart || !$('#dialog').open) return;
+    const current = versions[0];
+    const entries = versions.map((version, index) => {
+      const older = versions[index + 1];
+      const changes = older && ['title', 'body', 'kind'].filter(key => version[key] !== older[key])
+        .map(key => ({ title: 'title', body: 'text', kind: 'type' })[key]);
+      const entry = element('details', { class: 'version-entry' },
+        element('summary', {}, `Version ${version.version}${index === 0 ? ' · Current' : ''}`,
+          element('span', { class: 'meta' }, [version.editor ?? 'Earlier editor unknown', dateLong.format(version.updatedAt)].join(' · '))),
+        element('div', { class: 'version-body' },
+          element('p', { class: 'meta' }, version.kind + (changes?.length ? ' · Changed ' + changes.join(', ') : '')),
+          element('strong', {}, version.title), element('p', { class: 'memory-body' }, version.body)));
+      if (index > 0) entry.lastElementChild.append(button('Restore this version', () => {
+        dialog({ title: `Restore version ${version.version}?`, description: 'Your current version will stay in history.',
+          controls: [element('p', { class: 'memory-body' }, version.body)], action: 'Restore',
+          submit: async () => {
+            const { memory } = await api(path, 'POST', { version: current.version, restore: version.version });
+            await refreshList();
+            showMemory(memory);
+            notice('Version restored.');
+          } });
+      }));
+      return entry;
+    });
+    dialog({ title: 'Version history', description: 'Current version and up to 10 earlier edits.', controls: entries });
+  } catch (error) { notice(error.message, true); }
+}
+
+async function testRecall(memory) {
+  const profile = currentProfile();
+  const path = `/profiles/${profile.id}/agent-access`;
+  const dialogAtStart = activeDialog;
+  try {
+    const { connections } = await api(path);
+    if (activeDialog !== dialogAtStart || !$('#dialog').open) return;
+    if (!connections.length) {
+      dialog({ title: 'Test agent recall', description: `Connect an agent to ${profile.name} to test this memory.`,
+        extra: [button('Connect an agent', app.desktop && !app.remote ? manageDesktopAccess : newConnection)] });
+      return;
+    }
+    const prompt = `Use Memeriz get_memory with ID ${memory.id} in the ${profile.name} profile. Tell me what the saved memory says.`;
+    const baseline = new Map(connections.map(c => [c.id, c.lastLookupAt ?? 0]));
+    const status = element('p', { role: 'status', class: 'muted' }, 'Waiting for the agent to open this memory.');
+    dialog({ title: 'Test agent recall', description: `Paste the prompt into an agent connected to ${profile.name}, then check the result here.`,
+      controls: [copyField('Test prompt', prompt, true, 'Copy test prompt'), status],
+      extra: [button('Check result', async () => {
+        try {
+          const result = await api(path);
+          const verified = result.connections.find(c => c.lastLookupId === memory.id && c.lastLookupAt > (baseline.get(c.id) ?? 0));
+          status.textContent = verified ? `Verified · ${verified.label} opened this memory in ${profile.name}.` : 'No new lookup for this memory yet.';
+        } catch (error) { status.textContent = error.message; }
+      })] });
+  } catch (error) { notice(error.message, true); }
+}
+
+function pickRecallMemory(profileId) {
+  $('#dialog').close();
+  changeProfile(profileId);
+  notice('Open a saved memory and choose Test recall. If this profile is empty, add a memory first.');
 }
 
 async function loadMemory(memoryId) {
@@ -373,7 +456,8 @@ async function refreshConnections() {
           element('div', { class: 'connection-details' }, element('strong', {}, 'Local MCP'),
             element('div', { class: 'connection-info' },
               element('span', {}, profile ? profile.name : 'Access off'),
-              ...(profile ? [element('span', { class: 'connection-status' }, 'Read only')] : [])))),
+              ...(profile ? [element('span', { class: 'connection-status' }, 'Read only'), element('span', {}, profile.lastSearchAt ? 'Last search ' + dateLong.format(profile.lastSearchAt) : 'No recorded search')] : []))),
+          ...(profile ? [button('Test recall', () => pickRecallMemory(profile.id))] : [])),
         element('p', { class: 'muted' }, 'After sharing, sign in through the Memory Workspace MCP helper in your terminal.'));
       return;
     }
@@ -388,9 +472,11 @@ async function refreshConnections() {
         element('strong', {}, connection.label), element('div', { class: 'connection-info' },
           element('span', {}, profileName ?? 'Profile'), element('span', {}, permission === 'edit' ? 'Read, add and edit' : permission === 'write' ? 'Read and add' : 'Read only'),
           element('span', { class: active ? 'connection-status' : '' }, status),
+          element('span', {}, connection.lastSearchAt ? 'Last search ' + dateLong.format(connection.lastSearchAt) : 'No recorded search'),
           ...(active ? [element('span', {}, `Expires ${dateShort.format(connection.expiresAt)}`)] : []))),
       ...(active ? [element('div', { class: 'connection-actions' },
-        ...(app.remote ? [button('Set up', () => reopenSetup(connection))] : []),
+        ...(app.remote && connection.authentication !== 'token' ? [button('Set up', () => reopenSetup(connection))] : []),
+        button('Test recall', () => pickRecallMemory(connection.profileId)),
         button('Revoke', () => revokeConnection(connection, profileName), 'secondary delete-button', { 'aria-label': `Revoke ${connection.label}` }))] : []));
     }) : [empty('No agent connections yet', 'Create a connection to give an agent access to one profile.')]));
     if (app.remote && app.desktop) {
@@ -501,7 +587,8 @@ async function checkPairing() {
         element('p', { class: 'muted' }, [connection.label, profile, permissions[connection.permission], 'Expires ' + dateShort.format(connection.expiresAt)].join(' · '))],
       action: 'Approve connection', submit: async () => {
         await api(`/remote-connections/${id}/devices`, 'POST', { hash, deadline });
-        dialog({ title: 'Connection approved', description: 'Return to your terminal. The installer will verify the memory tools.' });
+        dialog({ title: 'Connection approved', description: 'After your terminal confirms setup, test recall in a new agent chat.',
+          extra: [button('Choose a test memory', () => pickRecallMemory(connection.profileId))] });
       } });
   } catch (error) { notice(error.message, true); }
 }
@@ -595,6 +682,67 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && $('#workspace').hasAttribute('data-menu-open') && !$('#dialog').open) {
     setMenu(false);
     $('#menu-toggle').focus();
+  }
+});
+let importDestination;
+$('#import').addEventListener('click', () => {
+  importDestination = currentProfile();
+  $('#import-file').value = '';
+  $('#import-file').click();
+});
+
+$('#import-file').addEventListener('change', async event => {
+  const profile = importDestination;
+  const file = event.target.files[0];
+  if (!file || !profile) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (data?.format !== 'memeriz.v1' || !Array.isArray(data.memories)) throw new Error('Choose a Memeriz profile JSON export.');
+    const unique = new Map();
+    for (const [index, record] of data.memories.entries()) {
+      if (typeof record?.title !== 'string' || typeof record.body !== 'string' || !kinds.includes(record.kind)) {
+        throw new Error(`Memory ${index + 1} is invalid. Choose a valid Memeriz export.`);
+      }
+      const item = { title: record.title.normalize('NFC').trim(), body: record.body.normalize('NFC').trim(), kind: record.kind };
+      unique.set(JSON.stringify(item), item);
+    }
+    const items = [...unique.values()];
+    const path = `/profiles/${profile.id}/import`;
+    async function run(preview, progress) {
+      let added = 0;
+      for (let start = 0; start < items.length; start += 25) {
+        const result = await api(path, 'POST', { preview, memories: items.slice(start, start + 25) });
+        added += result.added;
+        if (progress && !progress(added, Math.min(start + 25, items.length))) break;
+      }
+      return added;
+    }
+    notice('Checking import…');
+    const expected = await run(true);
+    if (app.profileId !== profile.id || app.page !== 'memories') return;
+    notice('');
+    const progress = element('p', { class: 'muted', role: 'status' },
+      `${expected} to add · ${data.memories.length - expected} duplicates to skip`);
+    dialog({ title: 'Import memories', description: `Destination · ${profile.name}`, controls: [progress],
+      action: 'Import', submit: expected ? async () => {
+        let completed = 0;
+        const report = (added, processed) => {
+          completed = processed;
+          progress.textContent = `Checked ${processed} of ${items.length} · ${added} added`;
+          return progress.isConnected;
+        };
+        try {
+          const added = await run(false, report);
+          if (app.profileId === profile.id) await refreshList();
+          notice(completed === items.length ? `Imported ${added} into ${profile.name}. Skipped ${data.memories.length - added} duplicates.`
+            : `Import stopped. ${added} added. Reopen the file to finish.`);
+        } catch (error) {
+          if (app.profileId === profile.id) await refreshList();
+          throw new Error(`${error.message} Retry the import to continue. Saved copies will be skipped.`);
+        }
+      } : undefined });
+  } catch (error) {
+    notice(error instanceof SyntaxError ? 'The file could not be read as JSON.' : error.message, true);
   }
 });
 $('#export').addEventListener('click', async () => {
