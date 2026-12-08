@@ -185,3 +185,25 @@ test('browser session is issued only for a verified browser-client ID token', as
     assert.equal(await auth.sessionCookieFor(jwt({ ...claims, ...change })), null);
   }
 });
+
+test('simultaneous first visits recover when DynamoDB cancels a default profile transaction', async () => {
+  const store = new DynamoStore(null, 'fixture', user.id);
+  const conflict = Object.assign(new Error('Transaction conflict'), { name: 'TransactionCanceledException' });
+  let writes = 0;
+  store.createProfile = async () => {
+    writes++;
+    if (writes === 1) throw conflict;
+    return { id: work, name: 'Work' };
+  };
+  store.read = async key => {
+    assert.equal(key, 'NAME#work');
+    return null;
+  };
+  await store.ensureDefaultProfile('Work');
+  assert.equal(writes, 2);
+  store.createProfile = async () => { throw conflict; };
+  store.read = async () => ({ id: personal });
+  await store.ensureDefaultProfile('Personal');
+  store.createProfile = async () => { throw new Error('Database unavailable'); };
+  await assert.rejects(store.ensureDefaultProfile('Work'), /Database unavailable/u);
+});
