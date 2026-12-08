@@ -137,7 +137,13 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   }
   const scoped = await get(personalAgent, record.id);
   assert.equal(scoped.isError, true);
-  assert.equal((await search(personalAgent, 'Thursday')).structuredContent.results.length, 0);
+  const miss = (await search(personalAgent, 'Thursday')).structuredContent;
+  assert.deepEqual(miss, { profile: personal, results: [] });
+  const accessPath = `/profiles/${work.id}/agent-access`;
+  assert.equal((await api(accessPath, member)).status, 404);
+  const access = (await api(accessPath, owner)).data.connections;
+  assert.deepEqual(access.map(g => g.label).sort(), ['Desktop', 'Laptop']);
+  assert.ok(access.every(g => g.lastSearchAt && g.lastLookupAt && g.lastLookupId === record.id));
   const injectedScope = await personalAgent.callTool({ name: 'get_memory', arguments: { id: record.id, profileId: work.id } });
   assert.equal(injectedScope.isError, true);
   const remember = await personalAgent.callTool({ name: 'remember', arguments: { title: 'Tea order', kind: 'Preference', body: 'Order green tea.' } });
@@ -156,6 +162,22 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   assert.equal((await editor.callTool({ name: 'edit_memory', arguments: edit })).structuredContent.memory.version, 2);
   assert.equal((await editor.callTool({ name: 'edit_memory', arguments: edit })).isError, true);
   assert.ok(!(await personalAgent.listTools()).tools.some(tool => tool.name === 'edit_memory'));
+  const historyPath = `/profiles/${personal.id}/memories/${edit.id}/history`;
+  assert.equal((await api(historyPath, member)).status, 404);
+  const versions = (await api(historyPath, owner)).data.versions;
+  assert.deepEqual(versions.map(v => [v.version, v.editor]), [[2, 'Editor'], [1, 'Personal agent']]);
+  const restore = (version) => api(historyPath, { ...owner, method: 'POST', body: { restore: 1, version } });
+  assert.equal((await restore(1)).status, 409);
+  assert.equal((await restore(2)).data.memory.body, 'Order green tea.');
+  assert.deepEqual((await api(historyPath, owner)).data.versions.map(v => v.version), [3, 2, 1]);
+
+  const importPath = `/profiles/${work.id}/import`;
+  const batch = { preview: true, memories: [original, original] };
+  assert.equal((await api(importPath, { ...member, method: 'POST', body: batch })).status, 404);
+  const importBatch = preview => api(importPath, { ...owner, method: 'POST', body: { ...batch, preview } });
+  assert.deepEqual((await importBatch(true)).data, { added: 1, skipped: 1 });
+  assert.deepEqual((await importBatch(false)).data, { added: 1, skipped: 1 });
+  assert.deepEqual((await importBatch(false)).data, { added: 0, skipped: 2 });
   const savedByRest = await api('/agent/memories', { bearer: personalGrant.token, method: 'POST', body: original });
   assert.equal(savedByRest.status, 201);
   assert.equal(savedByRest.data.memory.sourceLabel, 'Personal agent');

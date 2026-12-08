@@ -76,6 +76,13 @@ function tableFixture() {
     }
     if (command instanceof UpdateCommand) {
       const row = rows.get(key(Key.pk, Key.sk));
+      if (command.input.UpdateExpression.startsWith('SET last')) {
+        assert.equal(row.profileId, values[':profile']);
+        assert.ok(!row.revokedAt && row.expiresAt > values[':now']);
+        if (values[':id']) Object.assign(row, { lastLookupAt: values[':now'], lastLookupId: values[':id'] });
+        else row.lastSearchAt = values[':now'];
+        return {};
+      }
       if (command.input.UpdateExpression === 'ADD deviceHashes :device') {
         assert.ok(row && !row.revokedAt && row.expiresAt > values[':now']);
         row.deviceHashes ??= new Set();
