@@ -1,0 +1,35 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Route a workspace domain and its www alias to an existing regional HTTP API
+Parameters:
+  ApiId:
+    Type: String
+  Domain:
+    Type: String
+  CertificateArn:
+    Type: String
+Resources:
+  Apex:
+    Type: AWS::ApiGatewayV2::DomainName
+    Properties:
+      DomainName: !Ref Domain
+      DomainNameConfigurations:
+        - EndpointType: REGIONAL
+          SecurityPolicy: TLS_1_2
+          CertificateArn: !Ref CertificateArn
+  Www:
+    Type: AWS::ApiGatewayV2::DomainName
+    Properties:
+      DomainName: !Sub 'www.${Domain}'
+      DomainNameConfigurations:
+        - EndpointType: REGIONAL
+          SecurityPolicy: TLS_1_2
+          CertificateArn: !Ref CertificateArn
+  ApexMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Properties: {ApiId: !Ref ApiId, DomainName: !Ref Apex, Stage: '$default'}
+  WwwMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    Properties: {ApiId: !Ref ApiId, DomainName: !Ref Www, Stage: '$default'}
+Outputs:
+  ApexTarget: {Value: !GetAtt Apex.RegionalDomainName}
+  WwwTarget: {Value: !GetAtt Www.RegionalDomainName}

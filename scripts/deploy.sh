@@ -37,7 +37,10 @@ else
   deploy
 fi
 origin=$(output WorkspaceUrl)
-callback=$(node --input-type=module -e 'import {codexCallbackId} from "./src/remote-connection.js"; console.log(codexCallbackId(process.argv[1]))' "$origin")
+# The original resource server and loopback callback stay available to installed clients.
+api_id=$(aws cloudformation describe-stack-resource --region "$region" --stack-name "$stack" --logical-resource-id Api --query 'StackResourceDetail.PhysicalResourceId' --output text)
+api_origin="https://$api_id.execute-api.$region.amazonaws.com"
+callback=$(node --input-type=module -e 'import {codexCallbackId} from "./src/remote-connection.js"; console.log(codexCallbackId(process.argv[1]))' "$api_origin")
 digest=$(node --input-type=module -e 'import {readFileSync} from "node:fs"; import {createHash} from "node:crypto"; console.log(createHash("sha256").update(readFileSync(process.argv[1])).digest("hex"))' "$release/workspace.zip")
 key="releases/$digest.zip"
 aws s3 cp "$release/workspace.zip" "s3://$bucket/$key" --region "$region" --only-show-errors

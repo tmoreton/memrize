@@ -8,13 +8,13 @@ Keep a private set of memories across Codex, Claude Code, Strands Stash, and oth
 | Free local workspace | Choose **Copy local setup prompt** on the landing page, or download the ZIP for manual installation. SQLite stores the memories on your computer. |
 | Your own AWS deployment | Run the deployment script below to get a generated HTTPS address with Cognito signup. |
 
-[Open memrize.ai](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com) · [Download the local edition](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/download/memeriz.zip)
+[Open memrize.ai](https://memrize.ai) · [Download the local edition](https://memrize.ai/download/memeriz.zip)
 
 ## Use the setup prompt in ChatGPT, Codex, or Claude Code
 
 On the first workspace screen, choose your agent. For ChatGPT desktop, copy the prompt into your chat. For Codex, Claude Code, or another MCP client, choose access to connect directly. Direct connections work from any folder. Optional project hooks are under **Advanced**.
 
-In **ChatGPT desktop**, the prompt opens [ChatGPT setup](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/chatgpt) in the built-in browser. Sign in there, choose a profile and select **Share in this tab**. Ask “Which memrize.ai profile is connected?” and then ask about a saved note. **Read only** enables search and recall. **Read and propose changes** also lets ChatGPT draft a new note or an edit. Review it in the tab and choose **Save memory** to apply it. Sharing ends when you stop it, reload, or close the tab. This works in ChatGPT desktop modes that support [site tools](https://help.openai.com/en/articles/20001423-using-site-tools-in-the-chatgpt-desktop-app).
+In **ChatGPT desktop**, the prompt opens [ChatGPT setup](https://memrize.ai/chatgpt) in the built-in browser. Sign in there, choose a profile and select **Share in this tab**. Ask “Which memrize.ai profile is connected?” and then ask about a saved note. **Read only** enables search and recall. **Read and propose changes** also lets ChatGPT draft a new note or an edit. Review it in the tab and choose **Save memory** to apply it. Sharing ends when you stop it, reload, or close the tab. This works in ChatGPT desktop modes that support [site tools](https://help.openai.com/en/articles/20001423-using-site-tools-in-the-chatgpt-desktop-app).
 
 In a **text-only chat**, open a memory in your workspace, choose **Copy for chat**, and paste it into the conversation. This shares a copy of that one note. For a larger snapshot, use the profile’s Markdown export.
 
@@ -40,7 +40,7 @@ Project lookups send search words from short, single-line prompts to the selecte
 
 ## Run locally
 
-On the [homepage](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/welcome#local), choose **Copy local setup prompt** and paste it into a coding agent with terminal access on your computer. The prompt walks the agent through installing memrize.ai and opening your workspace.
+On the [homepage](https://memrize.ai/welcome#local), choose **Copy local setup prompt** and paste it into a coding agent with terminal access on your computer. The prompt walks the agent through installing memrize.ai and opening your workspace.
 
 For manual setup, install Node.js 22.13 or later, then run the following commands. Use an email address you’ll remember for local sign-in.
 
@@ -78,6 +78,18 @@ On the hosted service, enter your email and paste the emailed code into the sign
 
 To enable email links on your own deployment, set `MEMRIZE_EMAIL_SENDER` to your sending email address and `MEMRIZE_SES_IDENTITY_ARN` to its verified SES identity ARN before running the deployment script. Set `MEMRIZE_EMAIL_CONFIGURATION_SET` to an SES configuration set with click and open tracking disabled for authentication mail. Use an SES region supported by your Cognito pool and request production sending access for public signup. With email links enabled, existing password recovery is administrator-managed. Users can request another email link themselves. Installations without these parameters use Cognito’s email-and-password screens. Local SQLite sign-in uses its own credentials. [Cognito email delivery regions](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-email.html)
 
+
+### Regional domain with existing agent connections
+
+The hosted workspace uses [memrize.ai](https://memrize.ai). The original AWS address keeps serving existing agent connections. Both use the same accounts and memories. Sign in once when you first visit the new address.
+
+To attach a domain to a generated-endpoint installation, issue a DNS-validated ACM certificate for the domain and its `www` name in the API's region. Deploy `infra/regional-domain.yaml` with the existing HTTP API ID, domain, and certificate ARN. Point the apex ALIAS and the `www` CNAME to the stack’s respective `ApexTarget` and `WwwTarget`. Keep the certificate validation records for renewal.
+
+Set `RegionalWorkspaceDomain` on the workspace stack. Set `RegionalCodexCallbackId` to the value from the command below and keep the original `CodexCallbackId` for installed clients. The public domain serves the app and new sign-in links. Its `www` alias redirects to the same path on the apex.
+
+```sh
+node --input-type=module -e 'import {codexCallbackId} from "./src/remote-connection.js"; console.log(codexCallbackId(process.argv[1]))' https://memrize.ai
+```
 
 ### Optional custom domain and private enrollment
 

@@ -109,3 +109,27 @@ test('browser session handoff requires same-origin JSON and a valid ID token', a
   assert.equal((await handler(event('/api/auth/session', { ...post, headers: { 'content-type': 'application/json' } }))).statusCode, 403);
   assert.equal((await handler(event('/api/auth/session', { ...post, headers: { origin, 'content-type': 'text/plain' } }))).statusCode, 415);
 });
+
+test('regional domain serves its own setup and discovery while existing clients keep their original audience', async () => {
+  const regional = 'https://memory.test';
+  const setup = address => hostedAuthentication({ origin: address, domain, clientId: 'browser', userPoolId: 'us-west-2_fixture', remoteClientId: 'remote' });
+  const serve = createGatewayHandler({ apiDomain, apiId, hosted: setup(origin), publicWorkspace: setup(regional) });
+  function at(host, path) {
+    const request = event(path, { headers: { host: 'spoofed.test' } });
+    request.requestContext.domainName = host;
+    return serve(request);
+  }
+  for (const [host, address] of [[apiDomain, origin], ['memory.test', regional]]) {
+    const discovery = await at(host, '/.well-known/oauth-protected-resource/mcp');
+    assert.equal(JSON.parse(discovery.body).resource, address + '/mcp');
+    const login = await at(host, '/auth/managed');
+    assert.equal(new URL(login.headers.location).searchParams.get('redirect_uri'), address + '/auth/callback');
+    const installer = await at(host, '/connect.py');
+    assert.ok(installer.body.includes('ORIGIN = ' + JSON.stringify(address)));
+    assert.equal((await at(host, '/mcp')).statusCode, 401);
+  }
+  const www = await at('www.memory.test', '/app?next=example');
+  assert.equal(www.statusCode, 308);
+  assert.equal(www.headers.location, regional + '/app?next=example');
+  assert.equal((await at('unknown.test', '/health')).statusCode, 403);
+});

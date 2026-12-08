@@ -9,6 +9,14 @@ Parameters:
     Type: String
     Default: ''
     AllowedPattern: '(|[a-z0-9][-a-z0-9.]*\.[a-z]{2,})'
+  RegionalWorkspaceDomain:
+    Type: String
+    Default: ''
+    AllowedPattern: '(|[a-z0-9][-a-z0-9.]*\.[a-z]{2,})'
+  RegionalCodexCallbackId:
+    Type: String
+    Default: ''
+    AllowedPattern: '(|[a-zA-Z0-9_-]{12})'
   GatewayDomain:
     Type: String
     Default: ''
@@ -54,6 +62,12 @@ Parameters:
     AllowedPattern: '(|releases/[a-f0-9]{64}\.zip)'
 
 Rules:
+  RegionalDomainSettings:
+    Assertions:
+      - Assert: !Or [!Equals [!Ref RegionalWorkspaceDomain, ''], !Equals [!Ref WorkspaceDomain, '']]
+        AssertDescription: Choose one custom domain deployment mode.
+      - Assert: !Or [!Equals [!Ref RegionalWorkspaceDomain, ''], !Equals [!Ref CodexCallbackId, ''], !Not [!Equals [!Ref RegionalCodexCallbackId, '']]]
+        AssertDescription: Provide the regional domain callback when remote OAuth is enabled.
   EmailSenderPair:
     Assertions:
       - Assert: !Or
@@ -64,6 +78,8 @@ Rules:
 Conditions:
   HasEmailConfigurationSet: !Not [!Equals [!Ref EmailConfigurationSet, '']]
   MagicLinks: !Not [!Equals [!Ref EmailSenderIdentityArn, '']]
+  RegionalDomain: !Not [!Equals [!Ref RegionalWorkspaceDomain, '']]
+  RegionalMcp: !And [!Condition RegionalDomain, !Condition HasRemoteMcp]
   CustomDomain: !Not [!Equals [!Ref WorkspaceDomain, '']]
   UseEdge: !And [!Condition CustomDomain, !Not [!Equals [!Ref ReleaseKey, '']]]
   OpenSignup: !Equals [!Ref PublicSignup, 'true']
@@ -391,7 +407,7 @@ Resources:
       Code: {S3Bucket: !Ref Assets, S3Key: !Ref ReleaseKey}
       Environment:
         Variables:
-          MEMORY_PUBLIC_ORIGIN: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
+          MEMORY_PUBLIC_ORIGIN: !If [RegionalDomain, !Sub 'https://${RegionalWorkspaceDomain}', !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]]
 
   InvokeSignInMessage:
     Type: AWS::Lambda::Permission
@@ -442,7 +458,7 @@ Resources:
             <div style="padding:16px;background:#f5f5f5;border:1px solid #dddddd;border-radius:8px;color:#171717;font:600 30px/1.3 monospace;letter-spacing:4px">{####}</div>
             <p style="margin:26px 0 0;padding-top:18px;border-top:1px solid #e5e5e5;font:13px/1.5 Arial,sans-serif;color:#626262">If you didn’t request this code, you can ignore this email.</p>
             </td></tr></table></td></tr></table></body></html>
-          - WorkspaceUrl: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
+          - WorkspaceUrl: !If [RegionalDomain, !Sub 'https://${RegionalWorkspaceDomain}', !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]]
       AdminCreateUserConfig:
         AllowAdminCreateUserOnly: !If [MagicLinks, true, !If [OpenSignup, false, true]]
         InviteMessageTemplate: !If
@@ -450,7 +466,7 @@ Resources:
           - EmailSubject: Your memrize.ai workspace invitation
             EmailMessage: !Sub
               - '<p>You have been invited to memrize.ai as {username}.</p><p><a href="${WorkspaceUrl}/login">Open your workspace</a> and request your sign-in link.</p>'
-              - WorkspaceUrl: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
+              - WorkspaceUrl: !If [RegionalDomain, !Sub 'https://${RegionalWorkspaceDomain}', !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]]
           - EmailSubject: Your memrize.ai workspace invitation
             EmailMessage: !Sub
               - >-
@@ -464,7 +480,7 @@ Resources:
                 <p style="margin:0 0 8px;font:14px Arial,sans-serif;color:#525252">Username</p><p style="margin:0 0 22px;font:16px Arial,sans-serif;overflow-wrap:anywhere">{username}</p><p style="margin:0 0 8px;font:14px Arial,sans-serif;color:#525252">Temporary password</p><div style="padding:16px;background:#f5f5f5;border:1px solid #dddddd;border-radius:8px;color:#171717;font:600 19px/1.5 monospace;overflow-wrap:anywhere">{####}</div>
                 <p style="margin:28px 0 0"><a href="${WorkspaceUrl}/login" style="display:inline-block;padding:12px 22px;border-radius:24px;background:#171717;color:#ffffff;text-decoration:none;font:bold 15px Arial,sans-serif">Open workspace</a></p><p style="margin:26px 0 0;padding-top:18px;border-top:1px solid #e5e5e5;font:13px/1.5 Arial,sans-serif;color:#626262">If you weren’t expecting an invitation, you can ignore this email.</p>
                 </td></tr></table></td></tr></table></body></html>
-              - WorkspaceUrl: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
+              - WorkspaceUrl: !If [RegionalDomain, !Sub 'https://${RegionalWorkspaceDomain}', !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]]
       UsernameAttributes: [email]
       UsernameConfiguration: {CaseSensitive: false}
       AutoVerifiedAttributes: [email]
@@ -503,8 +519,12 @@ Resources:
       AllowedOAuthFlowsUserPoolClient: true
       AllowedOAuthFlows: [code]
       AllowedOAuthScopes: [openid, email]
-      CallbackURLs: [!If [CustomDomain, !Sub 'https://${WorkspaceDomain}/auth/callback', !Sub '${Api.ApiEndpoint}/auth/callback']]
-      LogoutURLs: [!If [CustomDomain, !Sub 'https://${WorkspaceDomain}/signed-out', !Sub '${Api.ApiEndpoint}/signed-out']]
+      CallbackURLs:
+        - !If [CustomDomain, !Sub 'https://${WorkspaceDomain}/auth/callback', !Sub '${Api.ApiEndpoint}/auth/callback']
+        - !If [RegionalDomain, !Sub 'https://${RegionalWorkspaceDomain}/auth/callback', !Ref 'AWS::NoValue']
+      LogoutURLs:
+        - !If [CustomDomain, !Sub 'https://${WorkspaceDomain}/signed-out', !Sub '${Api.ApiEndpoint}/signed-out']
+        - !If [RegionalDomain, !Sub 'https://${RegionalWorkspaceDomain}/signed-out', !Ref 'AWS::NoValue']
       AuthSessionValidity: !If [MagicLinks, 15, 3]
       ExplicitAuthFlows: !If [MagicLinks, [ALLOW_USER_AUTH, ALLOW_REFRESH_TOKEN_AUTH], [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]]
       PreventUserExistenceErrors: ENABLED
@@ -542,6 +562,15 @@ Resources:
       Name: Memeriz MCP
       Scopes: [{ScopeName: connect, ScopeDescription: Connect an agent to a shared Memeriz profile}]
 
+  RegionalMcpResource:
+    Type: AWS::Cognito::UserPoolResourceServer
+    Condition: RegionalMcp
+    Properties:
+      UserPoolId: !Ref CognitoPool
+      Identifier: !Sub 'https://${RegionalWorkspaceDomain}/mcp'
+      Name: memrize.ai regional MCP
+      Scopes: [{ScopeName: connect, ScopeDescription: Connect an agent to a shared profile}]
+
   RemoteMcpClient:
     Type: AWS::Cognito::UserPoolClient
     Condition: HasRemoteMcp
@@ -552,10 +581,14 @@ Resources:
       SupportedIdentityProviders: [COGNITO]
       AllowedOAuthFlowsUserPoolClient: true
       AllowedOAuthFlows: [code]
-      AllowedOAuthScopes: [openid, !Sub '${RemoteMcpResource}/connect']
+      AllowedOAuthScopes:
+        - openid
+        - !Sub '${RemoteMcpResource}/connect'
+        - !If [RegionalMcp, !Sub '${RegionalMcpResource}/connect', !Ref 'AWS::NoValue']
       CallbackURLs:
         - 'http://localhost:4318/callback'
         - !Sub 'http://localhost:4319/callback/${CodexCallbackId}'
+        - !If [RegionalMcp, !Sub 'http://localhost:4319/callback/${RegionalCodexCallbackId}', !Ref 'AWS::NoValue']
       ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
       PreventUserExistenceErrors: ENABLED
       EnableTokenRevocation: true
@@ -619,6 +652,7 @@ Resources:
           MEMORY_EMAIL_LINK_TABLE: !If [MagicLinks, !Ref EmailChallenges, !Ref 'AWS::NoValue']
           MEMORY_TABLE: !Ref WorkspaceTable
           MEMORY_PUBLIC_ORIGIN: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
+          MEMORY_REGIONAL_DOMAIN: !If [RegionalDomain, !Ref RegionalWorkspaceDomain, !Ref 'AWS::NoValue']
           MEMORY_PUBLIC_SIGNUP: !Ref PublicSignup
           MEMORY_GATEWAY_ID: !Ref Api
           MEMORY_GATEWAY_DOMAIN: !If [CustomDomain, !Ref GatewayDomain, !Sub '${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}']
@@ -712,7 +746,7 @@ Resources:
 
 Outputs:
   WorkspaceUrl:
-    Value: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
+    Value: !If [RegionalDomain, !Sub 'https://${RegionalWorkspaceDomain}', !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]]
   DistributionDomain:
     Condition: UseEdge
     Value: !GetAtt Distribution.DomainName

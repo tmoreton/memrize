@@ -5,8 +5,8 @@ import { emailLinks } from './email-links.js';
 import { DynamoStore } from './dynamo-store.js';
 import { hostedAuthentication } from './hosted-auth.js';
 
-export function createHostedWorkspace() {
-  const { AWS_REGION: region, MEMORY_TABLE: table, MEMORY_PUBLIC_ORIGIN: origin,
+export function createHostedWorkspace(origin = process.env.MEMORY_PUBLIC_ORIGIN) {
+  const { AWS_REGION: region, MEMORY_TABLE: table,
     MEMORY_COGNITO_DOMAIN: domain, MEMORY_COGNITO_CLIENT: clientId, MEMORY_COGNITO_POOL: userPoolId,
     MEMORY_COGNITO_DESKTOP_CLIENT: desktopClientId, MEMORY_COGNITO_MCP_CLIENT: remoteClientId } = process.env;
   if (!region || !table || !clientId || !userPoolId || !origin?.startsWith('https://')
