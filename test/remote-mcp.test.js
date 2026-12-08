@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { test } from 'node:test';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
@@ -76,6 +76,12 @@ function tableFixture() {
     }
     if (command instanceof UpdateCommand) {
       const row = rows.get(key(Key.pk, Key.sk));
+      if (command.input.UpdateExpression === 'ADD deviceHashes :device') {
+        assert.ok(row && !row.revokedAt && row.expiresAt > values[':now']);
+        row.deviceHashes ??= new Set();
+        row.deviceHashes.add(values[':hash']);
+        return {};
+      }
       assert.equal(command.input.ConditionExpression, 'attribute_exists(sk)');
       if (!row) throw Object.assign(new Error('Missing record'), { name: 'ConditionalCheckFailedException' });
       row.revokedAt ??= values[':now'];
@@ -87,9 +93,10 @@ function tableFixture() {
 }
 
 function endpoint(handler) {
-  return async (rawPath, { method = 'GET', browser, token, connectionKey, body } = {}) => {
+  return async (rawPath, { method = 'GET', browser, token, connectionKey, body, requestOrigin } = {}) => {
     const headers = { host: apiDomain, accept: 'application/json, text/event-stream' };
     if (body) headers['content-type'] = 'application/json';
+    if (requestOrigin) headers.origin = requestOrigin;
     if (token) headers.authorization = `Bearer ${token}`;
     if (connectionKey) headers['x-memory-connection'] = connectionKey;
     const raw = await handler({
@@ -129,6 +136,22 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
     return result.data;
   }
   const workConnection = await add('Office Codex', work);
+  const deviceSecret = 's'.repeat(43);
+  const deviceKey = `mzd_${user.id}.${workConnection.connection.id}.${deviceSecret}`;
+  const devicePath = `${path}/${workConnection.connection.id}/devices`;
+  const approve = { method: 'POST', browser, requestOrigin: origin,
+    body: { hash: createHash('sha256').update(deviceSecret).digest('hex'), deadline: Date.now() + 60_000 } };
+  const deviceTools = token => request('/mcp/device', { method: 'POST', token,
+    body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } });
+  assert.equal((await deviceTools(deviceKey)).status, 403);
+  assert.equal((await request(devicePath, { ...approve, browser: undefined })).status, 401);
+  assert.equal((await request(devicePath, { ...approve, browser: 'fixture=other' })).status, 404);
+  assert.equal((await request(devicePath, { ...approve, requestOrigin: undefined })).status, 403);
+  assert.equal((await request(devicePath, { ...approve, body: { ...approve.body, deadline: 1 } })).status, 410);
+  assert.equal((await request(devicePath, approve)).status, 204);
+  assert.equal((await request(devicePath, approve)).status, 204);
+  assert.deepEqual((await deviceTools(deviceKey)).data.result.tools.map(t => t.name), ['search_memory', 'get_memory']);
+  assert.equal((await deviceTools(deviceKey.replace(user.id, other.id))).status, 403);
   const personalConnection = await add('Home Claude', personal);
   assert.notEqual(workConnection.key, personalConnection.key);
   const tokenGrant = await request(path, { method: 'POST', browser,
@@ -187,6 +210,8 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   assert.equal((await rpc(`${workConnection.connection.id}.${'x'.repeat(43)}`, 'tools/list', {})).status, 403);
   assert.equal((await request(`${path}/${workConnection.connection.id}`, { method: 'DELETE', browser: 'fixture=other' })).status, 404);
   assert.equal((await request(`${path}/${workConnection.connection.id}`, { method: 'DELETE', browser })).status, 204);
+  assert.equal((await deviceTools(deviceKey)).status, 403);
+  assert.equal((await request(devicePath, approve)).status, 404);
   assert.equal((await search(workConnection.key)).status, 403);
   assert.equal((await search(personalConnection.key)).status, 200);
   const personalRow = rows.get(`USER#${user.id}/REMOTE_CONNECTION#${personalConnection.connection.id}`);
