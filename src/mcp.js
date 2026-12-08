@@ -1,3 +1,4 @@
+import { skillName, skillVersion } from './skills.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { sampleResult } from './workspace-records.js';
@@ -44,6 +45,23 @@ function memoryReaders(store, connection, getProfile, canRead, resultSchema, mem
     if (!await store.recordRead(connection.id, profileId, id)) return unavailable;
     return toolResult(memorySchema, { memory });
   });
+  if (store.skills) {
+    const owner = store.userId ?? connection.userId;
+    server.registerTool('list_skills', { description: 'List published skill names and pinned versions in this profile.',
+      inputSchema: z.strictObject({}), annotations: { readOnlyHint: true } }, async () => {
+      if (!await canRead()) return unavailable;
+      const skills = await store.skills.list(owner, profileId);
+      return await canRead() ? { content: [{ type: 'text', text: JSON.stringify(skills) }] } : unavailable;
+    });
+    server.registerTool('get_skill', { description: 'Download the files of one specific skill version for installation.',
+      inputSchema: z.strictObject({ name: skillName, version: skillVersion }), annotations: { readOnlyHint: true } }, async ({ name, version }) => {
+      if (!await canRead()) return unavailable;
+      const bundle = await store.skills.get(owner, profileId, name, version);
+      if (!await canRead()) return unavailable;
+      return bundle ? { content: [{ type: 'text', text: JSON.stringify(bundle) }] }
+        : { isError: true, content: [{ type: 'text', text: 'Skill version not found.' }] };
+    });
+  }
   return server;
 }
 

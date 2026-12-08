@@ -1,10 +1,8 @@
 # memrize.ai
 
-memrize.ai stores private profiles in SQLite locally and DynamoDB when hosted. Each MCP connection grants access to one profile. Users can export and import profile memories, verify agent lookups, and restore earlier edits from the dashboard.
+The local release uses native Strands Stash notes. The hosted release uses AgentCore Memory for current bodies and semantic retrieval. The dashboard retains profile-scoped access, versioned edits, import and export. Skills use the same bundle format locally and on S3. See [storage and costs](docs/storage.md) and [agent setup](docs/agents.md).
 
-Strands Stash can attach memrize.ai as an MCP source and call its search and memory tools. The [setup guide](docs/agents.md#connect-codex-or-claude-code-to-your-aws-workspace) includes a mount configuration.
+## Rollout
 
-## Future work
-
-- Add a hosted keyword index as search volumes grow.
-- Evaluate projecting selected memories into a local Stash mount and document how downloaded copies behave after revocation.
+- Validate a hosted pilot with the new release, including publication lag, semantic recall, and recovery from a retried write.
+- Export each existing profile and verify its record count, history, and agent permissions before retiring its previous release.

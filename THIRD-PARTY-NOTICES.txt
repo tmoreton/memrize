@@ -1,3 +1,8 @@
+Strands Stash
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+Apache License 2.0. The platform npm package contains the upstream NOTICE, LICENSE and THIRD_PARTY_LICENSES.
+https://github.com/strands-agents/stash
+
 GitHub mark from Primer Octicons
 https://github.com/primer/octicons
 

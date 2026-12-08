@@ -5,13 +5,15 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, candidateTerms, searchTerms, rankMemories } from './workspace-records.js';
 
-const memoryColumns = `m.id, m.title, m.body, m.kind, m.source, m.source_label AS sourceLabel,
+const memoryColumns = `m.id, m.title, memory_body(m.profile_id, m.stash_ref, m.body) AS body, m.kind, m.source, m.source_label AS sourceLabel,
   m.created_at AS createdAt, m.updated_at AS updatedAt, m.version`;
 const grantColumns = `g.id, g.profile_id AS profileId, g.label, g.auto_save AS autoSave, CASE WHEN g.can_edit = 1 THEN 'edit' ELSE g.permission END AS permission, g.created_at AS createdAt,
   g.expires_at AS expiresAt, g.revoked_at AS revokedAt, g.last_search AS lastSearchAt, g.last_lookup AS lastLookupAt, g.last_memory AS lastLookupId, g.sample_search AS sampleSearchAt, g.sample_id AS sampleSearchId`;
 
 export class Store {
-  constructor(path) {
+  constructor(path, notes = null) {
+    this.notes = notes;
+    this.inTransaction = false;
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path);
     this.db.exec(`
@@ -68,6 +70,9 @@ export class Store {
       CREATE INDEX IF NOT EXISTS grants_by_profile ON grants(profile_id, created_at DESC);
     `);
     this.transaction(() => {
+      if (!this.db.prepare('PRAGMA table_info(memories)').all().some(c => c.name === 'stash_ref')) {
+        this.db.exec('ALTER TABLE memories ADD COLUMN stash_ref TEXT');
+      }
       if (!this.db.prepare('PRAGMA table_info(users)').all().some(column => column.name === 'agent_setup_pending')) {
         this.db.exec('ALTER TABLE users ADD COLUMN agent_setup_pending INTEGER NOT NULL DEFAULT 0');
       }
@@ -90,10 +95,39 @@ export class Store {
         this.db.exec("ALTER TABLE memories ADD COLUMN history TEXT NOT NULL DEFAULT '[]'; ALTER TABLE memories ADD COLUMN edited_by TEXT;");
       }
     });
+    this.db.function('memory_body', (profile, ref, body) => {
+      if (!ref) return body;
+      if (!this.notes) throw new Error('Open this workspace with its Stash backend.');
+      return this.notes.read(profile, ref);
+    });
+    if (notes) this.upgradeNotes();
+  }
+
+  upgradeNotes() {
+    // One revision per transaction. A failed save leaves its original row intact.
+    const rows = this.db.prepare('SELECT id FROM memories WHERE stash_ref IS NULL').all();
+    for (const { id } of rows) this.transaction(() => {
+      const row = this.db.prepare('SELECT profile_id, body, title FROM memories WHERE id = ? AND stash_ref IS NULL').get(id);
+      if (row) this.db.prepare("UPDATE memories SET body = '', stash_ref = ? WHERE id = ?").run(this.notes.save(row.profile_id, row.body, row.title), id);
+    });
+    for (const { id } of this.db.prepare('SELECT id FROM profiles').all()) this.collectNotes(id);
+  }
+
+  collectNotes(profile) {
+    if (!this.notes) return;
+    this.transaction(() => {
+      const live = new Set();
+      for (const row of this.db.prepare('SELECT stash_ref, history FROM memories WHERE profile_id = ?').iterate(profile)) {
+        live.add(row.stash_ref);
+        for (const version of JSON.parse(row.history)) if (version.stashRef) live.add(version.stashRef);
+      }
+      this.notes.sweep(profile, live);
+    });
   }
 
   transaction(body) {
     this.db.exec('BEGIN IMMEDIATE');
+    this.inTransaction = true;
     try {
       const result = body();
       this.db.exec('COMMIT');
@@ -101,7 +135,7 @@ export class Store {
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
-    }
+    } finally { this.inTransaction = false; }
   }
 
   close() { this.db.close(); }
@@ -220,7 +254,7 @@ export class Store {
     if (query) {
       const terms = searchTerms(query);
       if (!terms.length) return { items: [], nextOffset: null };
-      const candidates = this.db.prepare(`SELECT ${columns} FROM memories m ${where}
+      const candidates = this.notes ? this.db.prepare(`SELECT ${columns} FROM memories m ${where}`).all(...parameters) : this.db.prepare(`SELECT ${columns} FROM memories m ${where}
         AND m.rowid IN (SELECT rowid FROM memory_fts WHERE memory_fts MATCH ?)`)
         .all(...parameters, candidateTerms(terms).map(term => `"${term}"*`).join(' OR '));
       rows = rankMemories(candidates, terms).slice(offset, offset + limit + 1);
@@ -237,9 +271,13 @@ export class Store {
   }
 
   createMemory(profileId, input, source, sourceLabel, now, id = randomUUID()) {
-    this.db.prepare(`INSERT INTO memories (id, profile_id, title, body, kind, source, source_label, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, profileId, input.title, input.body, input.kind, source, sourceLabel, now, now);
-    return this.memory(profileId, id);
+    const save = () => {
+      const ref = this.notes?.save(profileId, input.body, input.title) ?? null;
+      this.db.prepare(`INSERT INTO memories (id, profile_id, title, body, kind, source, source_label, created_at, updated_at, stash_ref)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, profileId, input.title, ref ? '' : input.body, input.kind, source, sourceLabel, now, now, ref);
+      return this.memory(profileId, id);
+    };
+    return this.inTransaction ? save() : this.transaction(save);
   }
 
   exportPage(profileId, after) {
@@ -272,21 +310,30 @@ export class Store {
   history(profileId, id) {
     const row = this.db.prepare(`SELECT ${memoryColumns}, m.history, m.edited_by AS editor FROM memories m
       WHERE m.profile_id = ? AND m.id = ?`).get(profileId, id);
-    return row && [snapshot(row, row.editor), ...JSON.parse(row.history)];
+    return row && [snapshot(row, row.editor), ...JSON.parse(row.history).map(version => {
+      const { stashRef, ...prior } = version;
+      return stashRef ? { ...prior, body: this.notes.read(profileId, stashRef) } : prior;
+    })];
   }
 
   editMemory(profileId, id, input, now, editor) {
-    const [previous, ...older] = this.history(profileId, id) ?? [];
-    if (!previous || previous.version !== input.version) return null;
-    const result = this.db.prepare(`UPDATE memories SET title = ?, body = ?, kind = ?, updated_at = ?, version = version + 1,
-      history = ?, edited_by = ? WHERE profile_id = ? AND id = ? AND version = ?`)
-      .run(input.title, input.body, input.kind, now, JSON.stringify(priorVersions(older, previous)), editor ?? null, profileId, id, input.version);
-    return result.changes ? this.memory(profileId, id) : null;
+    const save = () => {
+      const row = this.db.prepare('SELECT * FROM memories WHERE profile_id = ? AND id = ? AND version = ?').get(profileId, id, input.version);
+      if (!row) return null;
+      const previous = snapshot({ ...row, sourceLabel: row.source_label, updatedAt: row.updated_at }, row.edited_by);
+      if (row.stash_ref) { delete previous.body; previous.stashRef = row.stash_ref; }
+      const ref = this.notes?.save(profileId, input.body, input.title) ?? null;
+      this.db.prepare(`UPDATE memories SET title = ?, body = ?, kind = ?, updated_at = ?, version = version + 1,
+        history = ?, edited_by = ?, stash_ref = ? WHERE profile_id = ? AND id = ?`)
+        .run(input.title, ref ? '' : input.body, input.kind, now, JSON.stringify(priorVersions(JSON.parse(row.history), previous)), editor ?? null, ref, profileId, id);
+      return this.memory(profileId, id);
+    };
+    return this.inTransaction ? save() : this.transaction(save);
   }
 
   importMemories(profileId, items, preview, actor, now) {
     return this.transaction(() => {
-      const exists = this.db.prepare('SELECT 1 FROM memories WHERE profile_id = ? AND kind = ? AND title = ? AND body = ? LIMIT 1');
+      const exists = this.db.prepare('SELECT 1 FROM memories WHERE profile_id = ? AND kind = ? AND title = ? AND memory_body(profile_id, stash_ref, body) = ? LIMIT 1');
       let added = 0;
       for (const item of items) {
         if (exists.get(profileId, item.kind, item.title, item.body)) continue;
@@ -326,7 +373,7 @@ export class Store {
       const entry = candidate(statement);
       if (!entry) return { status: 'skipped' };
       const id = captureId(profileId, entry);
-      const rows = this.db.prepare('SELECT id, body FROM memories WHERE profile_id = ?').iterate(profileId);
+      const rows = this.db.prepare('SELECT id, memory_body(profile_id, stash_ref, body) AS body FROM memories WHERE profile_id = ?').iterate(profileId);
       const prior = priorCapture(entry, rows, id);
       if (prior) return prior;
       const receipt = randomUUID();
@@ -337,12 +384,16 @@ export class Store {
   }
 
   undoCapture(profileId, id, receipt) {
-    return this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ? AND version = 1 AND auto_receipt = ?')
+    const deleted = this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ? AND version = 1 AND auto_receipt = ?')
       .run(profileId, id, receipt).changes > 0;
+    if (deleted) this.collectNotes(profileId);
+    return deleted;
   }
 
   deleteMemory(profileId, id) {
-    return this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ?').run(profileId, id).changes > 0;
+    const deleted = this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ?').run(profileId, id).changes > 0;
+    if (deleted) this.collectNotes(profileId);
+    return deleted;
   }
 
   createGrant(profileId, { label, permission, autoSave: requested }, hash, now, expiresAt) {

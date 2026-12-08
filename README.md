@@ -6,7 +6,7 @@ Keep preferences, project decisions, and notes in a workspace you can share acro
 
 ## Run locally
 
-Install Node.js 22.13 or later. From a terminal, clone the repository and install its dependencies.
+Install Node.js 22.13 or later on Apple silicon macOS or x64/ARM64 Linux with glibc. The npm install includes the upstream Strands Stash binary for these platforms. From a terminal, clone the repository and install its dependencies.
 
 ```sh
 git clone https://github.com/tmoreton/memrize.git
@@ -18,7 +18,7 @@ npm start
 
 Use your own email address in the invite command. Open the one-time URL printed in your terminal and choose a local password. Later, sign in at [127.0.0.1:4317](http://127.0.0.1:4317).
 
-The local server listens on the loopback interface and stores your workspace in `.data/memory.sqlite`. To change the port or database location, set the same `PORT` or `MEMORY_DB` for both the invite and start commands. You can also [download the source ZIP](https://memrize.ai/download/memeriz.zip) or [copy a local setup prompt](https://memrize.ai/welcome#local).
+The local server listens on the loopback interface and stores memory bodies as native Strands Stash notes under `.data/memory.sqlite.stash/`. SQLite keeps accounts, profile membership, edit versions and the index linking each memory to its note. Skills live in the adjacent `.skills/` folder. Back up the SQLite file and both sibling folders together with the server stopped. On upgrade the server verifies each legacy note in Stash before clearing that row’s old body. To change the port or database location, set the same `PORT` or `MEMORY_DB` for both the invite and start commands. You can also [download the source ZIP](https://memrize.ai/download/memeriz.zip) or [copy a local setup prompt](https://memrize.ai/welcome#local).
 
 ## Connect an agent
 
@@ -42,7 +42,7 @@ Open a profile to search, edit, or review previous versions of a memory. Export 
 Run `npm ci` and `npm test` from the repository root. The project-hook tests use Git and Python 3 on macOS or Linux. The tests create disposable workspaces and run locally without AWS credentials.
 
 - `public/` contains the browser UI and downloadable agent setup scripts.
-- `src/` contains the HTTP and MCP servers, authentication, and SQLite and DynamoDB storage.
+- `src/` contains the HTTP and MCP servers, authentication, the Stash note adapter, and the AgentCore Memory publisher.
 - `infra/` and `scripts/` contain AWS templates, packaging, and deployment tools.
 
 To contribute, open an issue or a pull request with a description of the change and how you tested it. Use example data in reports and test fixtures.
@@ -53,7 +53,7 @@ To contribute, open an issue or a pull request with a description of the change 
 
 ## Deploy to your AWS account
 
-From the extracted source or repository, run this command with AWS CLI credentials that can provision CloudFormation, Lambda, API Gateway, Cognito, IAM, DynamoDB, S3, KMS, and CloudWatch Logs.
+From the extracted source or repository, run this command with AWS CLI credentials that can provision CloudFormation, Lambda, API Gateway, Cognito, IAM, Bedrock AgentCore Memory, DynamoDB, S3, KMS, and CloudWatch Logs.
 
 ```sh
 AWS_PROFILE=default AWS_REGION=us-east-2 sh scripts/deploy.sh
@@ -61,7 +61,7 @@ AWS_PROFILE=default AWS_REGION=us-east-2 sh scripts/deploy.sh
 
 The script installs the locked dependencies, runs the tests, packages the application, and creates or updates the **Memeriz** CloudFormation stack. It prints the AWS-generated HTTPS address after checking the landing page, download, account screens, and private API gates. A domain purchase and DNS setup are optional. Set `MEMERIZ_STACK` for a separate installation. AWS usage is billed to the deploying account. Run this script on macOS, Linux, or AWS CloudShell with Node.js 22.13+, npm, AWS CLI v2, and zip. In CloudShell, omit `AWS_PROFILE` to use the signed-in console identity.
 
-On the hosted service, enter your email and paste the emailed code into the sign-in tab. This keeps ChatGPT desktop in its built-in browser. You can also open **Sign in to memrize.ai** in the email. Clicking the link signs you in and opens your workspace automatically, including on a different browser or device. The same flow creates a new account or opens an existing one. Links last 15 minutes and work once. Each account has its own private profiles in DynamoDB.
+On the hosted service, enter your email and paste the emailed code into the sign-in tab. This keeps ChatGPT desktop in its built-in browser. You can also open **Sign in to memrize.ai** in the email. Clicking the link signs you in and opens your workspace automatically, including on a different browser or device. The same flow creates a new account or opens an existing one. Links last 15 minutes and work once. Each profile has a private AgentCore Memory namespace. DynamoDB handles grants, history, and pending writes. See the [backend and cost guide](docs/storage.md).
 
 To enable email links on your own deployment, set `MEMRIZE_EMAIL_SENDER` to your sending email address and `MEMRIZE_SES_IDENTITY_ARN` to its verified SES identity ARN before running the deployment script. Set `MEMRIZE_EMAIL_CONFIGURATION_SET` to an SES configuration set with click and open tracking disabled for authentication mail. Use an SES region supported by your Cognito pool and request production sending access for public signup. With email links enabled, existing password recovery is administrator-managed. Users can request another email link themselves. Installations without these parameters use Cognito’s email-and-password screens. Local SQLite sign-in uses its own credentials. [Cognito email delivery regions](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-email.html)
 
@@ -89,7 +89,7 @@ For guided setup from the repository, open this project folder in Codex and ente
 
 You’ll need AWS CLI v2 with permissions to deploy CloudFormation resources in your account, Node.js 22.13 or later, `zip`, `shasum`, and two DNS names on a domain you control. Issue and validate ACM certificates for the workspace in `us-east-1` and for the API origin in `us-west-2`. Keep [S3 Block Public Access](https://docs.aws.amazon.com/AmazonS3/latest/userguide/configuring-block-public-access-account.html) enabled.
 
-The stack creates its own Cognito user pool, DynamoDB table, API Gateway, Lambda function, and private S3 buckets. CloudFront serves the workspace and its static assets. Cognito Plus enforces advanced security. AWS usage charges apply.
+The stack creates its own Cognito user pool, DynamoDB table, AgentCore Memory resource, API Gateway, Lambda functions, and private S3 buckets. CloudFront serves the workspace and its static assets. Cognito Plus enforces advanced security. AWS usage charges apply.
 
 ### 1. Create the AWS resources
 
@@ -193,4 +193,4 @@ Follow the [agent guide](docs/agents.md#connect-codex-or-claude-code-to-your-aws
 
 Run `npm test` for local tests covering memory operations, account isolation, MCP permissions, and API Gateway request handling.
 
-To retire your own deployment, delete the edge logging stack first, then the main stack, and remove both DNS records. CloudFormation retains the Cognito user pool, DynamoDB table, KMS key, S3 buckets, and function logs. Review those resources separately if you intend to erase data or stop their storage charges.
+To retire your own deployment, delete the edge logging stack first, then the main stack, and remove both DNS records. CloudFormation retains the Cognito user pool, DynamoDB table, AgentCore Memory resource, KMS key, S3 buckets, and function logs. Review those resources separately if you intend to erase data or stop their storage charges.

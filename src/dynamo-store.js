@@ -10,11 +10,13 @@ function fields(row) {
   return record;
 }
 
-function visibleMemory(record, includeEditor = false) {
+export function visibleMemory(record, includeEditor = false) {
   if (!record) return null;
-  const { history, editor, autoReceipt, ...memory } = record;
+  const { history, editor, autoReceipt, publicationId, agentCoreId, publishedAt, contentDigest, captureSubject, ...memory } = record;
   return includeEditor ? { ...memory, ...(autoReceipt && { autoReceipt }), lastEditor: editor ?? null } : memory;
 }
+
+export const contentDigest = item => createHash('sha256').update(contentKey(item)).digest('hex');
 
 function importedId(key, attempt) {
   const bytes = createHash('sha256').update(JSON.stringify([key, attempt])).digest().subarray(0, 16);
@@ -209,6 +211,12 @@ export class DynamoStore {
       ExpressionAttributeValues: { ':enabled': enabled, ':now': now, ':w': 'write', ':e': 'edit' } } }]);
   }
 
+  captureCandidates(profileId) {
+    return this.readPrefix(memoryPrefix(profileId), {
+      ProjectionExpression: '#id, #body', ExpressionAttributeNames: { '#id': 'id', '#body': 'body' },
+    });
+  }
+
   async autoSave(profileId, statement, label, connection) {
     const checks = connection ? [{ ConditionCheck: { TableName: this.table, Key: this.key(remoteKey(connection.id)),
       ConditionExpression: 'profileId = :p AND autoSave = :yes AND attribute_not_exists(revokedAt) AND expiresAt > :now AND #permission IN (:w, :e)',
@@ -218,9 +226,7 @@ export class DynamoStore {
     if (!entry) return { status: 'skipped' };
     const id = captureId(profileId, entry);
     const existing = await this.memory(profileId, id);
-    const rows = existing ? [existing] : await this.readPrefix(memoryPrefix(profileId), {
-      ProjectionExpression: '#id, #body', ExpressionAttributeNames: { '#id': 'id', '#body': 'body' },
-    });
+    const rows = existing ? [existing] : await this.captureCandidates(profileId, entry.subject);
     const prior = priorCapture(entry, rows, id);
     if (prior) return !checks.length || await this.transact(checks) ? prior : null;
     const receipt = randomUUID(), now = Date.now();
@@ -286,8 +292,11 @@ export class DynamoStore {
       ExpressionAttributeValues: { ':pk': this.pk, ':prefix': memoryPrefix(profileId) },
       ...(after ? { ExclusiveStartKey: this.key(memoryKey(profileId, after)) } : {}),
     }));
-    return { items: Items.map(row => visibleMemory(fields(row))), next: LastEvaluatedKey?.sk.slice(memoryPrefix(profileId).length) ?? null };
+    const items = await Promise.all(Items.map(async row => visibleMemory(await this.hydrate(profileId, fields(row)))));
+    return { items: items.filter(Boolean), next: LastEvaluatedKey?.sk.slice(memoryPrefix(profileId).length) ?? null };
   }
+
+  hydrate(_profileId, row) { return row; }
 
   async memory(profileId, id, includeEditor = false) { return visibleMemory(await this.read(memoryKey(profileId, id)), includeEditor); }
 
@@ -319,23 +328,26 @@ export class DynamoStore {
     } catch (error) { if (canceled(error)) return false; throw error; }
   }
 
+  importIndex(profileId) {
+    return this.readPrefix(memoryPrefix(profileId), { ProjectionExpression: 'id, #kind, #title, #body',
+      ExpressionAttributeNames: { '#kind': 'kind', '#title': 'title', '#body': 'body' } });
+  }
+
   async importMemories(profileId, items, preview, actor, now) {
     for (let retry = 0; retry < 4; retry++) {
-      const rows = await this.readPrefix(memoryPrefix(profileId), {
-        ProjectionExpression: 'id, #kind, #title, #body',
-        ExpressionAttributeNames: { '#kind': 'kind', '#title': 'title', '#body': 'body' },
-      });
-      const contents = new Set(rows.map(contentKey));
+      const rows = await this.importIndex(profileId);
+      const contents = new Set(rows.map(row => row.contentDigest ?? contentDigest(row)));
       const ids = new Set(rows.map(row => row.id));
       const writes = [];
       for (const item of items) {
         const key = contentKey(item);
-        if (contents.has(key)) continue;
+        const fingerprint = contentDigest(item);
+        if (contents.has(fingerprint)) continue;
         let attempt = 0;
         let id = importedId(key, attempt);
         while (ids.has(id)) id = importedId(key, ++attempt);
         ids.add(id);
-        contents.add(key);
+        contents.add(fingerprint);
         writes.push(this.put(memoryKey(profileId, id), { ...item, id, source: 'user', sourceLabel: actor, createdAt: now, updatedAt: now, version: 1 }));
       }
       if (preview || !writes.length) return writes.length;

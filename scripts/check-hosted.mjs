@@ -70,7 +70,9 @@ try {
   }
   const { client: reader, revoke, id: readerId } = await agent('read');
   const { client: writer, id: writerId } = await agent('edit');
-  assert.deepEqual((await reader.listTools()).tools.map(t => t.name), ['search_memory', 'get_memory']);
+  const config = await api('/config');
+  const readerTools = ['search_memory', 'get_memory', ...(config.skills ? ['list_skills', 'get_skill'] : [])];
+  assert.deepEqual((await reader.listTools()).tools.map(t => t.name).sort(), readerTools.sort());
   const input = { title: 'My dogs name is Jack', body: 'Initial content.', kind: 'Fact' };
   const added = await writer.callTool({ name: 'remember', arguments: input });
   const { id, version } = added.structuredContent.memory;
@@ -82,6 +84,18 @@ try {
   const found = await search(reader, 'What’s my dog’s name?');
   assert.equal(found.structuredContent.results[0].id, id);
   const { client: other } = await agent('read', profiles.find(p => p.name === 'Personal').id);
+  if (config.skills) {
+    const bundle = { name: 'smoke-skill', files: [{ path: 'SKILL.md', data: Buffer.from('# Synthetic skill').toString('base64') }] };
+    const pinned = await api(path + '/skills', 'POST', bundle);
+    assert.deepEqual(await api(path + '/skills', 'POST', bundle), pinned);
+    assert.deepEqual(await api(path + '/skills/' + pinned.name + '/' + pinned.version), bundle);
+    assert.deepEqual(JSON.parse((await reader.callTool({ name: 'list_skills', arguments: {} })).content[0].text), [pinned]);
+    assert.deepEqual(JSON.parse((await reader.callTool({ name: 'get_skill', arguments: pinned })).content[0].text), bundle);
+    assert.equal((await other.callTool({ name: 'get_skill', arguments: pinned })).isError, true);
+    const { user } = await api('/session');
+    console.log('Verified skill bundle for test cleanup', 'skills/' +
+      createHash('sha256').update(JSON.stringify([user.id, work.id])).digest('hex') + '/' + pinned.name + '/' + pinned.version);
+  }
   assert.deepEqual((await search(other, 'whats my dogs name')).structuredContent.results, []);
   const list = await api(path + '/memories');
   assert.equal(list.items.find(m => m.id === id).lastEditor, 'Smoke edit');

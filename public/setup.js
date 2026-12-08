@@ -20,7 +20,7 @@ export function hostedSetup(client, id, owner, origin) {
 }
 
 export function localInstallPrompt(downloadUrl) {
-  return `Set up memrize.ai locally on this computer. If I already have a memrize.ai installation, use its directory and existing database. Otherwise download ${downloadUrl} and extract it into a new folder.\n\nCheck that Node.js is version 22.13 or later. From the memeriz folder, run npm ci. For a new installation, ask which email I want for my local account, then run npm run invite -- with that email as the single argument. Keep the one-time invitation private and open it in my browser once the server is ready. I’ll choose my password there.\n\nStart the server with npm start if it isn’t already running, keep it running locally, and verify http://127.0.0.1:4317/health (use the configured port if different). Open the workspace in my browser. Tell me where it was installed and how to restart it.`;
+  return `Set up memrize.ai locally on this computer. If I already have a memrize.ai installation, use its directory and preserve its database and adjacent Stash folder. Otherwise download ${downloadUrl} and extract it into a new folder.\n\nUse Apple silicon macOS or glibc Linux on x64 or ARM64, with Node.js 22.13 or later. From the memeriz folder, run npm ci. For a new installation, ask which email I want for my local account, then run npm run invite -- with that email as the single argument. Keep the one-time invitation private and open it in my browser once the server is ready. I’ll choose my password there.\n\nStart the server with npm start if it isn’t already running, keep it running locally, and verify http://127.0.0.1:4317/health (use the configured port if different). Open the workspace in my browser. Tell me where it was installed and how to restart it.`;
 }
 
 export function privateFilePrompt(client, name, filename) {
@@ -28,7 +28,7 @@ export function privateFilePrompt(client, name, filename) {
     ? `Merge an entry named ${name} into the Codex user config. Set its url to the file’s url and its http_headers.Authorization to "Bearer " followed by the token. Preserve other settings.`
     : client === 'claude'
       ? `Configure Claude Code at user scope. In the local script, construct {type: "http", url, headers: {Authorization: "Bearer " + token}} from the file. Invoke claude with the arguments ["mcp", "add-json", "${name}", JSON.stringify(config), "--scope", "user"] using a child process with shell expansion disabled. Reuse an existing matching entry.`
-      : `Configure the current MCP client with the file’s url using Streamable HTTP and a bearer token in its private credential settings. For Strands Stash, use an MCP source on the intended mount and make the token available through a private environment variable.`;
+      : `Configure the current MCP client with the file’s url using Streamable HTTP and a bearer token in its private credential settings. For Strands Stash, if the Memrize source is installed, run npm run stash:connect -- with the private file path and the selected project directory as separate arguments. This attaches the profile using Stash and verifies search_memory.`;
   return `Connect my agent to memrize.ai on this computer using the private file ${filename} that I just downloaded. Look in Downloads or ask me for its location. Read its JSON fields url and token within a local script, keeping the token out of chat, command output and project files. ${config} Verify that the server offers search_memory, and tell me if I need to restart the client.`;
 }
 

@@ -1,13 +1,16 @@
 import { once } from 'node:events';
 import { createApp } from './http.js';
 import { LOCAL_HOST, databasePath, localPort } from './local-config.js';
+import { LocalSkills } from './skills.js';
+import { StashNotes } from './stash-notes.js';
 import { Store } from './store.js';
 
 process.umask(0o077);
 const port = localPort();
 if (port === null) throw new Error('Use an integer PORT from 1024 to 65535.');
 
-const store = new Store(databasePath());
+const store = new Store(databasePath(), new StashNotes(databasePath() + '.stash'));
+store.skills = new LocalSkills(databasePath() + '.skills');
 const server = createApp(store);
 server.listen(port, LOCAL_HOST);
 try {

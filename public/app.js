@@ -1028,6 +1028,36 @@ async function exportProfile(format) {
   } catch (error) { notice(error.message, true); }
   finally { app.exporting = false; }
 }
+$('#skills').addEventListener('click', async () => {
+  const profile = currentProfile();
+  const path = '/profiles/' + profile.id + '/skills';
+  try {
+    const { skills } = await api(path);
+    if (profile.id !== app.profileId) return;
+    const input = element('input', { type: 'file', webkitdirectory: '', multiple: '', required: '' });
+    const published = skills.map(({ name, version }) => button(name + ' · ' + version.slice(0, 8), async () => {
+      try { downloadJSON(name + '-' + version.slice(0, 8) + '.json', await api(path + '/' + name + '/' + version)); }
+      catch (error) { notice(error.message); }
+    }, 'secondary'));
+    dialog({ title: 'Skills in ' + profile.name, description: 'Publish a skill folder or download a saved version.',
+      controls: [...published, element('label', {}, 'Skill folder', input)], action: 'Publish version',
+      submit: async () => {
+        const files = Array.from(input.files).filter(f => f.name !== '.DS_Store');
+        if (!files.length || files.length > 64 || files.reduce((sum, f) => sum + f.size, 0) > 192 * 1024) {
+          throw new Error('Choose a folder with SKILL.md, up to 64 files and 192 KiB.');
+        }
+        const name = files[0].webkitRelativePath.split('/')[0];
+        const bundle = { name, files: await Promise.all(files.map(async f => {
+          const bytes = new Uint8Array(await f.arrayBuffer());
+          let binary = '';
+          for (const byte of bytes) binary += String.fromCharCode(byte);
+          return { path: f.webkitRelativePath.split('/').slice(1).join('/'), data: btoa(binary) };
+        })) };
+        const saved = await api(path, 'POST', bundle);
+        notice('Published ' + name + ' · ' + saved.version.slice(0, 8) + '.');
+      } });
+  } catch (error) { notice(error.message); }
+});
 $('#export-json').addEventListener('click', () => exportProfile('json'));
 $('#export-markdown').addEventListener('click', () => exportProfile('markdown'));
 document.addEventListener('click', event => {
@@ -1109,7 +1139,8 @@ async function initialize() {
     return;
   }
   try {
-    ({ hosted: app.hosted, desktop: app.desktop, remote: app.remote } = await api('/config'));
+    ({ hosted: app.hosted, desktop: app.desktop, remote: app.remote, skills: app.skills } = await api('/config'));
+    $('#skills').hidden = !app.skills;
     if (!app.hosted && invitation) {
       const { email } = await api('/invitations/lookup', 'POST', { token: invitation });
       $('#auth-email').value = email;

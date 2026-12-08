@@ -24,7 +24,7 @@ sh "$project/scripts/package-source.sh" "$staging/public/memeriz.zip"
 
 (
   cd "$staging"
-  npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+  npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
   zip -q -r release.zip package.json src public node_modules
 )
 mv "$staging/release.zip" "$destination"

@@ -1,3 +1,4 @@
+import { skillName, skillVersion, skillBundle } from './skills.js';
 import { EmailLinkError } from './email-links.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -395,7 +396,7 @@ export function createApp(defaultStore, { hosted } = {}) {
       }
       if (method === 'GET' && path === '/health') return send(response, 200, { status: 'ok' });
       if (method === 'GET' && path === '/api/config') return send(response, 200, {
-        hosted: Boolean(hosted), desktop: Boolean(hosted?.desktopEnabled), remote: Boolean(hosted?.remote),
+        hosted: Boolean(hosted), skills: Boolean(store?.skills), desktop: Boolean(hosted?.desktopEnabled), remote: Boolean(hosted?.remote),
       });
       if (path === '/mcp') {
         const { grant, hash } = await requireAgentAccess(request, response, store);
@@ -537,6 +538,18 @@ export function createApp(defaultStore, { hosted } = {}) {
         const profileId = parse(id, parts[2]);
         const profile = await store.profile(user.id, profileId, parts[3] === 'agent-access');
         assert(profile, 404, 'Profile not found.');
+        if (parts[3] === 'skills' && store.skills) {
+          if (parts.length === 4 && method === 'GET') return send(response, 200, { skills: await store.skills.list(user.id, profileId) });
+          if (parts.length === 4 && method === 'POST') {
+            const bundle = parse(skillBundle, await readJson(request, 300 * 1024));
+            return send(response, 201, await store.skills.publish(user.id, profileId, bundle));
+          }
+          if (parts.length === 6 && method === 'GET') {
+            const bundle = await store.skills.get(user.id, profileId, parse(skillName, parts[4]), parse(skillVersion, parts[5]));
+            assert(bundle, 404, 'Skill version not found.');
+            return send(response, 200, bundle);
+          }
+        }
         if (parts[3] === 'auto-save' && method === 'POST') {
           assert(request.headers.origin === origin, 403, 'Use the connected workspace tab.');
           if (parts.length === 4) {

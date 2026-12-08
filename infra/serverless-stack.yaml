@@ -1,7 +1,13 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: memrize.ai workspace with Cognito sign-in and private DynamoDB storage
+Description: memrize.ai workspace with Cognito sign-in and AgentCore Memory
+Metadata:
+  AWSToolsMetrics: { AWSAgentToolkit: aws-cloudformation@3 }
 
 Parameters:
+  MemoryBackend:
+    Type: String
+    Default: agentcore
+    AllowedValues: [agentcore, dynamodb]
   AssetsBucketName:
     Type: String
     AllowedPattern: '[a-z0-9][a-z0-9-]{1,61}[a-z0-9]'
@@ -76,6 +82,8 @@ Rules:
         AssertDescription: Provide both the verified SES identity ARN and the sender address.
 
 Conditions:
+  UseAgentCore: !Equals [!Ref MemoryBackend, agentcore]
+  PublishMemories: !And [!Condition UseAgentCore, !Condition HasRelease]
   HasEmailConfigurationSet: !Not [!Equals [!Ref EmailConfigurationSet, '']]
   MagicLinks: !Not [!Equals [!Ref EmailSenderIdentityArn, '']]
   RegionalDomain: !Not [!Equals [!Ref RegionalWorkspaceDomain, '']]
@@ -88,6 +96,16 @@ Conditions:
   HasRemoteMcp: !Not [!Equals [!Ref CodexCallbackId, '']]
 
 Resources:
+  AgentMemory:
+    Type: AWS::BedrockAgentCore::Memory
+    Condition: UseAgentCore
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Join ['_', [memrize, !Select [0, !Split ['-', !Select [2, !Split ['/', !Ref 'AWS::StackId']]]]]]
+      Description: Private Memrize workspace records
+      EventExpiryDuration: 7
+
   EncryptionKey:
     Type: AWS::KMS::Key
     DeletionPolicy: Retain
@@ -326,6 +344,7 @@ Resources:
     UpdateReplacePolicy: Retain
     Properties:
       TableName: !Ref 'AWS::StackName'
+      StreamSpecification: !If [UseAgentCore, {StreamViewType: NEW_AND_OLD_IMAGES}, !Ref 'AWS::NoValue']
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - {AttributeName: pk, AttributeType: S}
@@ -363,6 +382,93 @@ Resources:
               Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}'
               Condition:
                 ArnNotEquals: {'aws:PrincipalArn': !GetAtt RuntimeRole.Arn}
+
+  AgentMemoryAccess:
+    Type: AWS::IAM::Policy
+    Condition: UseAgentCore
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: The stream consumer and workspace publish into this installation.
+        must: Lambda validates destination writes at bucket scope. Limit that access to the private workspace bucket in this account.
+    Properties:
+      PolicyName: WorkspaceAgentMemory
+      Roles: [!Ref RuntimeRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - bedrock-agentcore:GetMemoryRecord
+              - bedrock-agentcore:RetrieveMemoryRecords
+              - bedrock-agentcore:BatchCreateMemoryRecords
+              - bedrock-agentcore:DeleteMemoryRecord
+            Resource: !GetAtt AgentMemory.MemoryArn
+          - Effect: Allow
+            Action: ['dynamodb:DescribeStream', 'dynamodb:GetShardIterator', 'dynamodb:GetRecords']
+            Resource: !GetAtt WorkspaceTable.StreamArn
+          - Effect: Allow
+            Action: dynamodb:ListStreams
+            Resource: '*'
+          - Effect: Allow
+            Action: s3:ListBucket
+            Resource: !GetAtt WorkspaceFiles.Arn
+          - Effect: Allow
+            Action: s3:PutObject
+            Resource: !Sub '${WorkspaceFiles.Arn}/*'
+            Condition:
+              StringEquals: {'s3:ResourceAccount': !Ref 'AWS::AccountId'}
+          - Effect: Allow
+            Action: s3:GetObject
+            Resource: !Sub '${WorkspaceFiles.Arn}/skills/*'
+
+  WorkspaceFiles:
+    Type: AWS::S3::Bucket
+    Condition: UseAgentCore
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules: [{Id: ExpireFailedBatches, Prefix: 'aws/lambda/', Status: Enabled, ExpirationInDays: 30}]
+
+  PublicationWorker:
+    Type: AWS::Lambda::Function
+    Condition: PublishMemories
+    DependsOn: [RuntimeAccess, AgentMemoryAccess]
+    Properties:
+      Role: !GetAtt RuntimeRole.Arn
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      Handler: src/publication-worker.handler
+      Code: {S3Bucket: !Ref Assets, S3Key: !Ref ReleaseKey}
+      Timeout: 60
+      MemorySize: 256
+      LoggingConfig: {LogGroup: !Ref RuntimeLogs, LogFormat: JSON}
+      Environment:
+        Variables: {MEMORY_TABLE: !Ref WorkspaceTable, MEMRIZE_AGENTCORE_MEMORY_ID: !GetAtt AgentMemory.MemoryId}
+
+  PublicationStream:
+    Type: AWS::Lambda::EventSourceMapping
+    Condition: PublishMemories
+    Properties:
+      FunctionName: !Ref PublicationWorker
+      EventSourceArn: !GetAtt WorkspaceTable.StreamArn
+      StartingPosition: TRIM_HORIZON
+      BatchSize: 10
+      BisectBatchOnFunctionError: true
+      MaximumRetryAttempts: 10
+      DestinationConfig:
+        OnFailure: {Destination: !GetAtt WorkspaceFiles.Arn}
+      FilterCriteria:
+        Filters:
+          - Pattern: '{"dynamodb":{"Keys":{"sk":{"S":[{"prefix":"MEMORY#"}]}}}}'
 
   EmailChallenges:
     Type: AWS::DynamoDB::Table
@@ -651,6 +757,8 @@ Resources:
         Variables:
           MEMORY_EMAIL_LINK_TABLE: !If [MagicLinks, !Ref EmailChallenges, !Ref 'AWS::NoValue']
           MEMORY_TABLE: !Ref WorkspaceTable
+          MEMRIZE_AGENTCORE_MEMORY_ID: !If [UseAgentCore, !GetAtt AgentMemory.MemoryId, !Ref 'AWS::NoValue']
+          MEMRIZE_FILES_BUCKET: !If [UseAgentCore, !Ref WorkspaceFiles, !Ref 'AWS::NoValue']
           MEMORY_PUBLIC_ORIGIN: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
           MEMORY_REGIONAL_DOMAIN: !If [RegionalDomain, !Ref RegionalWorkspaceDomain, !Ref 'AWS::NoValue']
           MEMORY_PUBLIC_SIGNUP: !Ref PublicSignup
@@ -745,6 +853,9 @@ Resources:
             CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6  # CachingOptimized
 
 Outputs:
+  MemoryResourceArn:
+    Condition: UseAgentCore
+    Value: !GetAtt AgentMemory.MemoryArn
   WorkspaceUrl:
     Value: !If [RegionalDomain, !Sub 'https://${RegionalWorkspaceDomain}', !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]]
   DistributionDomain:

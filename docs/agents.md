@@ -20,6 +20,12 @@ In a **text-only chat**, open a memory in your workspace, choose **Copy for chat
 
 Choose **Set up** on an existing active connection to install it on this computer, including one previously configured with OAuth. The command contains public identifiers. The installer generates a private device token locally and the dashboard approves its fingerprint for that connection. Revoking the connection removes access for all paired devices. Connections expire 30 days after creation.
 
+For native Strands Stash setup, select **Other MCP client / Stash** and download the private connection JSON. From the Memrize installation run the command below, using the downloaded file and the folder you want to attach. This works with both local and hosted profiles. Stash installs its own agent integration and keeps the bearer token outside the project. The Memrize tools provide immediate, permission-checked saves and edits. Stash caches tool results on the device, so revocation applies to future requests. Previously downloaded files stay with the device.
+
+```sh
+npm run stash:connect -- ~/Downloads/memrize-CONNECTION.json /path/to/project
+```
+
 For Stash or another bearer-token client choose **Other MCP client / Stash**. **Save file & copy prompt** downloads private credentials and copies instructions for the agent to apply on that computer. The token stays in the file. Keep it private. For manual Stash setup, put this source in your mount configuration and set `MEMERIZ_TOKEN` in the daemon environment.
 
 ```toml

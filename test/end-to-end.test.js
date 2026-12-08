@@ -8,6 +8,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/http.js';
 import { Store } from '../src/store.js';
+import { LocalSkills } from '../src/skills.js';
+import { StashNotes } from '../src/stash-notes.js';
 import { digest, token, INVITE_MS } from '../src/security.js';
 
 const password = 'fixture-user-password';
@@ -55,9 +57,19 @@ function afterServer(t, server, store) {
 }
 
 test('two users, profile CRUD, independent agents, deletion and revocation', async t => {
-  const store = new Store(':memory:');
+  const directory = await mkdtemp(join(tmpdir(), 'memrize-e2e-'));
+  const notes = process.env.MEMRIZE_REQUIRE_NATIVE_TEST ? new StashNotes(join(directory, 'notes')) : undefined;
+  const store = new Store(join(directory, 'workspace.sqlite'), notes);
+  store.skills = new LocalSkills(join(directory, 'skills'));
   const { base, server } = await service(store);
   afterServer(t, server, store);
+  t.after(async () => {
+    if (notes) {
+      notes.run(['daemon', 'stop']);
+      await rm(notes.env.STASH_CONTROL_ROOT, { recursive: true, force: true });
+    }
+    await rm(directory, { recursive: true, force: true });
+  });
   const api = (path, options) => request(base, `/api${path}`, options);
   const now = Date.now();
   const ownerInvite = token();
@@ -131,7 +143,15 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   const desktop = await connect(base, desktopGrant.token, 'desktop');
   const personalAgent = await connect(base, personalGrant.token, 'personal');
   t.after(() => Promise.all([laptop.close(), desktop.close(), personalAgent.close()]));
-  assert.deepEqual((await laptop.listTools()).tools.map(tool => tool.name), ['search_memory', 'get_memory']);
+  assert.deepEqual((await laptop.listTools()).tools.map(tool => tool.name).sort(),
+    ['get_memory', 'get_skill', 'list_skills', 'search_memory']);
+  const skill = { name: 'workflow', files: [{ path: 'SKILL.md', data: Buffer.from('QA workflow').toString('base64') }] };
+  const skillPath = '/profiles/' + work.id + '/skills';
+  const pin = await api(skillPath, { ...owner, method: 'POST', body: skill });
+  assert.equal(pin.status, 201);
+  assert.deepEqual((await api(skillPath, owner)).data.skills, [pin.data]);
+  assert.deepEqual(JSON.parse((await desktop.callTool({ name: 'get_skill', arguments: pin.data })).content[0].text), skill);
+  assert.equal((await personalAgent.callTool({ name: 'get_skill', arguments: pin.data })).isError, true);
   assert.ok((await personalAgent.listTools()).tools.some(tool => tool.name === 'auto_save_memory'));
   for (const agent of [laptop, desktop]) {
     assert.equal((await search(agent, 'Thursday')).structuredContent.results[0].id, record.id);

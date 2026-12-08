@@ -14,7 +14,7 @@ if [ -f .agents/skills/memory-workspace-aws/SKILL.md ]; then
   cp .agents/skills/memory-workspace-aws/SKILL.md "$folder/.agents/skills/memory-workspace-aws/"
 fi
 cp README.md ROADMAP.md LICENSE THIRD-PARTY-NOTICES.txt package.json package-lock.json .gitignore "$folder/"
-cp docs/agents.md "$folder/docs/"
+cp docs/*.md "$folder/docs/"
 cp src/*.js "$folder/src/"
 cp public/*.html public/*.css public/*.js "$folder/public/"
 cp public/*.py "$folder/public/"
