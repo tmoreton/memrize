@@ -68,10 +68,14 @@ export function promptControl(value, { label = 'Copy setup prompt', beforeCopy }
   return group;
 }
 
+export function chatgptPrompt(origin) {
+  return `Open ${origin}/chatgpt in the ChatGPT desktop app’s built-in browser. Let me sign in and choose the memory profile and access. Then use the memrize_profile site tool to verify my connection. Use the open tab when I ask about my memories. If this conversation has no browser tools, ask me to open a memory in memrize.ai and choose Copy for chat.`;
+}
+
 export function projectSetup(owner, profile, origin) {
   const command = `(p=$(mktemp) && trap 'rm -f "$p"' EXIT && curl -fsS '${origin}/project.py' -o "$p" && python3 -I "$p" setup ${owner} ${profile})`;
   const prompt = `Connect my Git project to memrize.ai. Check the working directory with git rev-parse --show-toplevel. If this is a local project chat, run the command below in my checkout. If you need the project folder, ask me for its path.\n\n${command}\n\nShow me the matching codes so I can choose permissions in my browser. Report the installer’s verification result. If this chat runs remotely or cannot install user hooks, give me the command above in a single copyable block for Terminal on my computer. Terminal will ask for the project folder if needed.`;
-  return { command, prompt };
+  return { command, prompt: `For ChatGPT desktop:\n${chatgptPrompt(origin)}\n\nFor a local Codex or Claude Code project chat:\n${prompt}` };
 }
 
 export function projectRequest(fragment) {

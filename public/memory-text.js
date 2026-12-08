@@ -1,0 +1,11 @@
+export function titleFromBody(body) {
+  const line = body.normalize('NFC').trim().split(/[\r\n\u2028\u2029]/u, 1)[0].replace(/\s+/gu, ' ').trimEnd();
+  if (line.length <= 120) return line;
+  // The API limit counts UTF-16 units. Keep a whole character before the ellipsis.
+  return line.slice(0, 119).replace(/[\uD800-\uDBFF]$/u, '').trimEnd() + '…';
+}
+
+export function sameCaption(title, text) {
+  const caption = value => value.replace(/\s+/gu, ' ').trim().replace(/[.!?]$/u, '');
+  return caption(title) === caption(text);
+}

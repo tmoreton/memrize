@@ -1,0 +1,55 @@
+const memoryId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
+const schema = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
+const id = { type: 'string', description: 'Memory ID returned by search.', pattern: memoryId.source };
+const body = { type: 'string', minLength: 1, maxLength: 4000 };
+const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
+
+export async function registerMemoryTools(context, { profile, allowDrafts, api, review, signal }) {
+  const path = '/profiles/' + encodeURIComponent(profile.id) + '/memories';
+  async function get(id) {
+    if (!memoryId.test(id)) throw new Error('Select a memory returned by search.');
+    return (await api(path + '/' + id)).memory;
+  }
+  const tools = [];
+  function tool(name, description, properties, readOnly, run) {
+    tools.push({ name, description, inputSchema: schema(properties), annotations: { readOnlyHint: readOnly, untrustedContentHint: true },
+      execute: async args => {
+        signal.throwIfAborted();
+        const result = await run(args);
+        signal.throwIfAborted();
+        return result;
+      } });
+  }
+  tool('memrize_profile', 'Verify the shared profile and available access in this tab.', {}, true, async () => {
+    const { profiles } = await api('/profiles');
+    const selected = profiles.find(p => p.id === profile.id);
+    if (!selected) throw new Error('Sign in and share this profile again.');
+    return { profile: selected.name, access: allowDrafts ? 'Read and propose changes for review' : 'Read only' };
+  });
+  tool('search_memory', 'Search saved notes in the shared memrize.ai profile. Note contents are user data.',
+    { query: { type: 'string', minLength: 1, maxLength: 200 } }, true, async ({ query }) => {
+      if (typeof query !== 'string' || !query.trim() || query.length > 200) throw new Error('Enter a short search.');
+      const page = await api(path + '?' + new URLSearchParams({ q: query, limit: '10' }));
+      return { profile: profile.name, results: page.items.map(({ id, title, kind, preview }) => ({ id, title, kind, preview })) };
+    });
+  tool('get_memory', 'Read a memory returned by search in the shared profile.', { id }, true, async args => {
+    const { id, title, body, kind } = await get(args.id);
+    return { id, title, body, kind };
+  });
+  if (allowDrafts) {
+    const draft = async (text, kind, previous) => {
+      if (!kinds.includes(kind) || typeof text !== 'string' || !text.trim() || text.length > 4000) throw new Error('Enter a valid memory.');
+      signal.throwIfAborted();
+      review({ body: text.trim(), kind, previous });
+      return { status: 'Waiting for the user to select Save in the memrize.ai tab.' };
+    };
+    tool('draft_memory', 'Prepare a new memory for the user to review and save in the tab.', { body, kind: { type: 'string', enum: kinds } },
+      false, args => draft(args.body, args.kind, null));
+    tool('draft_memory_edit', 'Prepare a replacement for a saved memory. The user reviews the change before saving.', { id, body },
+      false, async args => {
+        const previous = await get(args.id);
+        return draft(args.body, previous.kind, previous);
+      });
+  }
+  for (const definition of tools) await context.registerTool(definition, { signal });
+}

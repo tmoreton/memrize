@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Connect ChatGPT · memrize.ai</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/account.css">
+  <script type="module" src="/chatgpt.js"></script>
+</head>
+<body class="account-page">
+  <header><a class="wordmark" href="/app"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a></header>
+  <main><section class="account-panel" aria-labelledby="heading">
+    <h1 id="heading">Connect ChatGPT</h1>
+    <p id="intro">Use your memories in the ChatGPT desktop app’s built-in browser.</p>
+    <p role="status" id="status">Opening setup…</p>
+    <div id="signin" hidden><a class="button primary" id="login" href="/app">Sign in to memrize.ai</a></div>
+    <form id="share" class="setup-instructions" hidden>
+      <label class="dialog-field">Profile<select id="profile" required></select></label>
+      <label class="dialog-field">Access<select id="access"><option value="read">Read only</option><option value="draft">Read and propose changes</option></select></label>
+      <button class="button primary">Share in this tab</button>
+    </form>
+    <div id="connected" class="setup-instructions" hidden>
+      <button class="button secondary" id="stop" type="button">Stop sharing</button>
+      <form class="setup-instructions" id="draft" hidden>
+        <label class="dialog-field">Review proposed memory<textarea id="body" maxlength="4000" rows="5" required></textarea></label>
+        <button class="button primary">Save memory</button>
+        <button class="button secondary" id="discard" type="button">Discard</button>
+      </form>
+    </div>
+    <div id="alternative" class="setup-instructions" hidden>
+      <div id="copy-prompt"></div>
+      <p>In a text-only chat, open a note in your workspace, choose <strong>Copy for chat</strong>, and paste the note.</p>
+      <a href="/app">Open workspace</a>
+    </div>
+    <p role="alert" id="form-error" hidden></p>
+  </section></main>
+</body></html>

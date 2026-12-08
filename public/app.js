@@ -1,4 +1,5 @@
-import { projectSetup, projectRequest, hostedSetup, pairingRequest, privateFilePrompt, promptControl, serverName } from './setup.js';
+import { sameCaption, titleFromBody } from './memory-text.js';
+import { chatgptPrompt, projectSetup, projectRequest, hostedSetup, pairingRequest, privateFilePrompt, promptControl, serverName } from './setup.js';
 
 const $ = selector => document.querySelector(selector);
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
@@ -69,6 +70,11 @@ function forgetInvite() {
 }
 
 async function openWorkspace(user) {
+  if (sessionStorage.getItem('memrize-open-chatgpt') && !location.hash && !sessionStorage.getItem('memeriz-pair')) {
+    sessionStorage.removeItem('memrize-open-chatgpt');
+    location.replace('/chatgpt');
+    return;
+  }
   const data = await api('/profiles');
   app.userId = user.id;
   app.profiles = data.profiles;
@@ -121,7 +127,7 @@ function showPage() {
   $('#page-title').textContent = setup ? 'Connect your first agent' : memories ? currentProfile()?.name ?? 'Profiles' : 'Agent connections';
   document.title = $('#page-title').textContent + ' · memrize.ai';
   const helperOnly = app.desktop && !app.remote;
-  $('#page-description').textContent = setup ? 'Connect Codex or Claude Code to a Git project on your computer.' : memories ? 'Save decisions, preferences, and notes for your agents.'
+  $('#page-description').textContent = setup ? 'Use your memories in ChatGPT, Codex, or Claude Code.' : memories ? 'Save decisions, preferences, and notes for your agents.'
     : helperOnly ? 'Share one profile with Codex or Claude Code.' : 'Choose a profile for each connection.';
   $('#page-action-label').textContent = memories ? 'New memory' : helperOnly ? 'Manage access' : 'New connection';
   $('#memories-page').hidden = !memories;
@@ -175,18 +181,6 @@ function badge(kind) {
   return element('span', { class: 'badge', 'data-kind': kind }, kind);
 }
 
-function titleFromBody(body) {
-  const line = body.normalize('NFC').trim().split(/[\r\n\u2028\u2029]/u, 1)[0].replace(/\s+/gu, ' ').trimEnd();
-  if (line.length <= 120) return line;
-  // The API limit counts UTF-16 units. Keep a whole character before the ellipsis.
-  return line.slice(0, 119).replace(/[\uD800-\uDBFF]$/u, '').trimEnd() + '…';
-}
-
-function sameCaption(title, text) {
-  const caption = value => value.replace(/\s+/gu, ' ').trim().replace(/[.!?]$/u, '');
-  return caption(title) === caption(text);
-}
-
 function editStamp(memory) {
   const editor = memory.lastEditor ?? (memory.version === 1 ? memory.sourceLabel : null);
   const who = editor === $('#account-email').textContent ? 'you' : editor;
@@ -227,7 +221,17 @@ function showMemory(memory) {
     controls: [element('div', { class: 'memory-details' },
       element('p', { class: 'memory-body' }, memory.body),
       element('p', { class: 'meta' }, editStamp(memory)))],
-    extra: [button('Edit', () => memoryEditor(memory)), button('History', () => showHistory(memory.id)),
+    extra: [button('Copy for chat', async event => {
+      const note = sameCaption(memory.title, memory.body) ? memory.body : memory.title + '\n\n' + memory.body;
+      const trigger = event.currentTarget;
+      try {
+        await navigator.clipboard.writeText(note);
+        trigger.textContent = 'Copied for chat';
+      } catch {
+        dialog({ title: 'Copy this memory', controls: [copyField('Memory to share in chat', note, true, 'Copy memory')] });
+      }
+    }),
+      button('Edit', () => memoryEditor(memory)), button('History', () => showHistory(memory.id)),
       ...(!app.hosted || app.remote || app.desktop ? [button('Test recall', () => testRecall(memory))] : []),
       button('Delete', () => deleteMemory(memory), 'secondary delete-button')],
   });
@@ -697,17 +701,13 @@ async function checkPairing() {
 
 function projectSetupControls(profileId) {
   const { command, prompt } = projectSetup(app.userId, profileId, location.origin);
-  return [element('p', {}, 'Paste the command into Terminal on the computer where you use your agents. If you’re outside a Git project, it will ask for the folder.'),
-    copyField('Terminal command', command, true, 'Copy terminal command'),
-    element('p', { class: 'muted' }, 'Match the codes in your browser and choose access for each agent. Terminal will show the verification result.'),
-    element('details', { class: 'setup-details' }, element('summary', {}, 'Set up from agent chat'),
-      element('div', {}, element('p', {}, 'Open the project in a local Codex or Claude Code chat that can install user hooks. If the chat is restricted, use the Terminal command above.'),
-        promptControl(prompt)))];
+  return [promptControl(prompt), element('p', { class: 'muted' }, 'Paste into ChatGPT desktop, Codex, or Claude Code. ChatGPT uses the browser. Coding agents connect your Git project.'),
+    copyField('Or run in Terminal for Codex and Claude Code', command, true, 'Copy terminal command'),
+    element('a', { href: '/chatgpt', class: 'text-button' }, 'Open ChatGPT setup')];
 }
 
 function showProjectSetup(profileId = app.profileId) {
   dialog({ title: 'Connect a Git project', controls: projectSetupControls(profileId) });
-  $('#dialog-content .copy-field button').focus();
 }
 
 function approveProject({ owner, profileId, project, deadline, agents: detected }) {
@@ -760,19 +760,26 @@ async function createConnection({ client, profileId, permission, label }) {
 }
 
 function newConnection() {
-  const picker = select('client', [['project', 'Git project · Codex and Claude Code'], ...agents]);
+  const picker = select('client', [['project', 'Git project · Codex and Claude Code'], ['chatgpt', 'ChatGPT desktop'], ...agents]);
   const label = input('label', '', { maxlength: '60', placeholder: 'e.g. Work laptop' });
   label.required = false;
   const [profile, permission] = accessFields();
   const nameGroup = element('div', {});
-  const toggle = () => { permission.hidden = nameGroup.hidden = picker.value === 'project'; };
+  const toggle = () => {
+    profile.hidden = picker.value === 'chatgpt';
+    permission.hidden = nameGroup.hidden = profile.hidden || picker.value === 'project';
+  };
   picker.addEventListener('change', toggle);
   toggle();
   nameGroup.append(
       element('details', { class: 'setup-details' }, element('summary', {}, 'Name this connection'),
         element('div', {}, field('Connection name (optional)', label))));
   dialog({ title: 'New agent connection', controls: [field('Connect', picker), profile, permission, nameGroup],
-    action: 'Continue', submit: values => values.client === 'project' ? showProjectSetup(values.profileId) : createConnection(values),
+    action: 'Continue', submit: values => {
+      if (values.client === 'chatgpt') return dialog({ title: 'Connect ChatGPT', description: 'Paste the prompt in ChatGPT desktop and choose a profile in its browser.',
+        controls: [promptControl(chatgptPrompt(location.origin)), element('a', { href: '/chatgpt' }, 'Open ChatGPT setup')] });
+      return values.client === 'project' ? showProjectSetup(values.profileId) : createConnection(values);
+    },
   });
 }
 

@@ -10,11 +10,19 @@ Keep a private set of memories across Codex, Claude Code, Strands Stash, and oth
 
 [Open memrize.ai](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com) · [Download the local edition](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/download/memeriz.zip)
 
+## Use the setup prompt in ChatGPT, Codex, or Claude Code
+
+Choose **Copy setup prompt** on the first workspace screen. Paste it into ChatGPT Work on desktop or a local Codex or Claude Code project chat.
+
+In **ChatGPT desktop**, the prompt opens [ChatGPT setup](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/chatgpt) in the built-in browser. Sign in there, choose a profile and select **Share in this tab**. Ask “Which memrize.ai profile is connected?” and then ask about a saved note. **Read only** enables search and recall. **Read and propose changes** also lets ChatGPT draft a new note or an edit. Review it in the tab and choose **Save memory** to apply it. Sharing ends when you stop it, reload, or close the tab. This works in ChatGPT desktop modes that support [site tools](https://help.openai.com/en/articles/20001423-using-site-tools-in-the-chatgpt-desktop-app).
+
+In a **text-only chat**, open a memory in your workspace, choose **Copy for chat**, and paste it into the conversation. This shares a copy of that one note. For a larger snapshot, use the profile’s Markdown export.
+
 ## Share a Git project between Codex and Claude Code
 
 Choose **Copy terminal command** on the first workspace screen and paste it into Terminal on the computer where you use Codex or Claude Code. Setup uses the current Git checkout. If you open Terminal outside a checkout, drag in your project folder or enter its path when prompted. For another project, open **Agent connections → New connection → Git project**. Local and hosted workspaces support macOS and Linux with Git, curl, Python 3.9+, and a current Codex or Claude Code CLI.
 
-To run setup through chat, open the checkout in a local agent that can write user settings. Expand **Set up from agent chat** and choose **Copy setup prompt**. In a restricted or remote chat, use the Terminal command on your computer.
+To run setup through chat, open the checkout in a local agent that can write user settings and paste the setup prompt. In a restricted coding chat, use the Terminal command on your computer.
 
 The installer detects installed agents. Match their codes on the approval screen, choose one profile, and set each agent to read, add, edit, or disconnected. Both default to read only. After approval, choose **Use sample memory** and copy the question into a fresh chat. The dashboard confirms when that agent finds the sample. To test a handoff, grant Claude Code **Read and add** and Codex **Read only**. Setup saves a connection-test note through the writer and verifies its ID through the reader. Start fresh chats. In Codex, use `/hooks` to review and trust the memrize.ai hook.
 

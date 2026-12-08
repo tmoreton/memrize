@@ -8,6 +8,8 @@
 #account-form, .account-panel .field { display: grid; }
 #account-form { gap: 20px; }
 .account-panel .field { gap: 8px; }
+.account-panel #status:not(:empty) { margin-bottom: 16px; }
+.account-panel #draft { margin-top: 12px; }
 .account-panel label { font-weight: 600; }
 .field-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
 .account-panel a, .inline-action { text-decoration: underline; text-underline-offset: 3px; }
