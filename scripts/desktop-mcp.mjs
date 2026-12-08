@@ -84,7 +84,7 @@ async function requestCode({ domain, clientId }, openBrowser) {
       response.writeHead(code ? 200 : 400, {
         'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
         'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
-      }).end(code ? 'Return to your terminal to finish connecting to Memory Workspace.' : 'Sign-in was cancelled.');
+      }).end(code ? 'Return to your terminal to finish connecting to memrize.ai.' : 'Sign-in was cancelled.');
       if (code) resolve(code);
       else reject(new Error('Sign-in was cancelled.'));
     });
@@ -136,7 +136,7 @@ async function callWorkspace(workspace, path, access, schema) {
   const response = await fetch(`${workspace}/api/agent/${path}`, {
     headers: { Authorization: `Bearer ${access.access_token}` },
     redirect: 'error', signal: AbortSignal.timeout(10_000),
-  }).catch(() => { throw new Error('Could not reach the hosted Memory Workspace.'); });
+  }).catch(() => { throw new Error('Could not reach the hosted memrize.ai workspace.'); });
   if (response.status === 401) throw new Error(`The workspace rejected the desktop sign-in. ${launchHint(workspace)}`);
   if (response.status === 403) throw new Error('Share a profile in Agent connections on the hosted workspace.');
   if (response.status === 404) throw new Error('Memory not found in the shared profile.');

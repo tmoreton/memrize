@@ -38,4 +38,4 @@ key="releases/$digest.zip"
 aws s3 cp "$release/workspace.zip" "s3://$bucket/$key" --region "$region" --only-show-errors
 deploy "ReleaseKey=$key" "CodexCallbackId=$callback"
 node scripts/check-public.mjs "$origin"
-printf 'Memeriz is available at %s\n' "$origin"
+printf 'memrize.ai is available at %s\n' "$origin"
