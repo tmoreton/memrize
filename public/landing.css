@@ -8,12 +8,12 @@
 .site-header, .landing footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 1rem;
   width: min(100%, 80rem);
   margin-inline: auto;
   padding: 16px clamp(20px, 5vw, 68px);
 }
+.site-header { justify-content: space-between; }
 .sign-in, .local-link, .close-local, .landing footer a {
   display: inline-flex;
   align-items: center;
