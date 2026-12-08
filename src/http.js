@@ -7,11 +7,13 @@ import { LOCAL_HOST } from './local-config.js';
 import { token, digest, verifyPassword, hashPassword, browserToken, agentToken, sessionCookie,
   SESSION_SECONDS, INVITE_MS, GRANT_MS } from './security.js';
 import { serveHostedMcp, serveMcp } from './mcp.js';
-import { authorizedRemoteConnection, publicConnection, remoteMcpPath, remoteMetadataPath } from './remote-connection.js';
+import { activeRemoteConnection, authorizedRemoteConnection, setupReference, publicConnection, remoteMcpPath, remoteMetadataPath } from './remote-connection.js';
 
 const root = new URL('../public/', import.meta.url);
 const assets = new Map([
   ['/app', ['index.html', 'text/html; charset=utf-8']],
+  ['/setup.js', ['setup.js', 'text/javascript; charset=utf-8']],
+  ['/landing.js', ['landing.js', 'text/javascript; charset=utf-8']],
   ['/landing.css', ['landing.css', 'text/css; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
@@ -188,10 +190,7 @@ async function remoteMcp(request, response, hosted) {
   }
   const store = hosted.store(subject);
   const connectionKey = bearer ? bearer[2] : request.headers['x-memory-connection'];
-  const canRead = async () => {
-    const connection = await authorizedRemoteConnection(store, connectionKey);
-    return connection && (connection.authentication ?? 'oauth') === (bearer ? 'token' : 'oauth') ? connection : null;
-  };
+  const canRead = () => authorizedRemoteConnection(store, connectionKey, bearer ? 'token' : 'oauth');
   const connection = await canRead();
   assert(connection, 403, 'Use an active connection from Agent connections in the workspace.');
   return await serveHostedMcp(request, response, await readJson(request), store, connection, canRead);
@@ -208,8 +207,13 @@ async function remoteConnections(request, response, parts, store, user, remote, 
     const connection = await store.createRemoteConnection(input, digest(key), now, now + GRANT_MS);
     assert(connection, 409, 'Try creating the connection again.');
     return send(response, 201, {
-      connection: publicConnection(connection), key: `${input.authentication === 'token' ? 'mz_' + user.id + '.' : ''}${connection.id}.${key}`, setup: remote.setup,
+      connection: publicConnection(connection), key: `${input.authentication === 'token' ? 'mz_' + user.id + '.' : ''}${connection.id}.${key}`, setup: { ...remote.setup, reference: setupReference(connection) },
     });
+  }
+  if (parts.length === 4 && parts[3] === 'setup' && request.method === 'GET') {
+    const connection = await store.remoteConnection(parse(id, parts[2]));
+    assert(activeRemoteConnection(connection), 404, 'This connection is unavailable.');
+    return send(response, 200, { connection: publicConnection(connection), setup: { ...remote.setup, reference: setupReference(connection) } });
   }
   if (parts.length === 3 && request.method === 'DELETE') {
     assert(await store.revokeRemoteConnection(parse(id, parts[2]), now), 404, 'Connection not found.');

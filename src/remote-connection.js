@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { digest } from './security.js';
 
 export const remoteMcpPath = '/mcp';
@@ -14,14 +14,26 @@ export function publicConnection({ id, profileId, label, permission = 'read', au
   return { id, profileId, label, permission, authentication, createdAt, expiresAt, revokedAt: revokedAt ?? null };
 }
 
-export async function authorizedRemoteConnection(store, value) {
-  const match = /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.([\w-]{43})$/u.exec(value ?? '');
-  if (!match) return null;
-  // The caller opens this store under the verified Cognito subject.
-  const connection = await store.remoteConnection(match[1]);
-  if (!connection || connection.revokedAt != null || !Number.isSafeInteger(connection.expiresAt)
-      || connection.expiresAt <= Date.now()
-      || !/^[a-f0-9]{64}$/u.test(connection.tokenHash)) return null;
-  return timingSafeEqual(Buffer.from(digest(match[2]), 'hex'), Buffer.from(connection.tokenHash, 'hex'))
+export function activeRemoteConnection(connection) {
+  return connection && connection.revokedAt == null && Number.isSafeInteger(connection.expiresAt)
+    && connection.expiresAt > Date.now() && /^[a-f0-9]{64}$/u.test(connection.tokenHash);
+}
+
+// This reference selects a connection only after its owner signs in with the remote OAuth client.
+// It can be reissued without storing or revealing the original agent credential.
+export function setupReference(connection) {
+  const signature = createHmac('sha256', Buffer.from(connection.tokenHash, 'hex'))
+    .update('memeriz:oauth-setup:v1:' + connection.id).digest('base64url');
+  return `setup1.${connection.id}.${signature}`;
+}
+
+export async function authorizedRemoteConnection(store, value, authentication) {
+  const match = /^(setup1\.)?([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.([\w-]{43})$/u.exec(value ?? '');
+  if (!match || (match[1] && authentication !== 'oauth')) return null;
+  const connection = await store.remoteConnection(match[2]);
+  if (!activeRemoteConnection(connection)) return null;
+  if (match[1]) return timingSafeEqual(Buffer.from(setupReference(connection)), Buffer.from(value)) ? connection : null;
+  if ((connection.authentication ?? 'oauth') !== authentication) return null;
+  return timingSafeEqual(Buffer.from(digest(match[3]), 'hex'), Buffer.from(connection.tokenHash, 'hex'))
     ? connection : null;
 }
