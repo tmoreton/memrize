@@ -1,4 +1,4 @@
-import { hostedSetup, privateFilePrompt, promptControl, serverName } from './setup.js';
+import { hostedSetup, pairingRequest, privateFilePrompt, promptControl, serverName } from './setup.js';
 
 const $ = selector => document.querySelector(selector);
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
@@ -35,7 +35,7 @@ async function api(path, method = 'GET', data) {
   });
   const body = response.status === 204 ? null : await response.json();
   if (response.status === 401 && response.headers.get('WWW-Authenticate')?.startsWith('Workspace ')) {
-    location.assign('/login');
+    location.assign('/login' + (pairingRequest(location.hash) ? location.hash : ''));
   }
   if (!response.ok) throw Object.assign(new Error(body?.error ?? 'Request failed.'), { status: response.status });
   return body;
@@ -70,6 +70,7 @@ function forgetInvite() {
 
 async function openWorkspace(user) {
   const data = await api('/profiles');
+  app.userId = user.id;
   app.profiles = data.profiles;
   app.profileId = app.profiles[0]?.id;
   app.page = data.agentSetupPending && (!app.hosted || app.remote) ? 'setup' : 'memories';
@@ -90,6 +91,7 @@ async function openWorkspace(user) {
     $('#first-agent-access').replaceChildren(...accessFields());
     $('#page-title').focus();
   } else await refreshList();
+  if (app.remote) await checkPairing();
 }
 
 function currentProfile() {
@@ -118,7 +120,7 @@ function showPage() {
   $('#page-title').textContent = setup ? 'Connect your first agent' : memories ? currentProfile()?.name ?? 'Profiles' : 'Agent connections';
   document.title = $('#page-title').textContent + ' · Memeriz';
   const helperOnly = app.desktop && !app.remote;
-  $('#page-description').textContent = setup ? 'Choose what your agent can access. Next, copy a prompt into its chat or follow the manual instructions.' : memories ? 'Save decisions, preferences, and notes for your agents.'
+  $('#page-description').textContent = setup ? 'Choose what your agent can access. Next, connect it from Terminal or agent chat.' : memories ? 'Save decisions, preferences, and notes for your agents.'
     : helperOnly ? 'Share one profile with Codex or Claude Code.' : 'Choose a profile for each connection.';
   $('#page-action-label').textContent = memories ? 'New memory' : helperOnly ? 'Manage access' : 'New connection';
   $('#memories-page').hidden = !memories;
@@ -307,11 +309,11 @@ function newProfile() {
   });
 }
 
-function copyField(label, value, multiline = false) {
+function copyField(label, value, multiline = false, action = 'Copy') {
   const attrs = { readonly: '', autocomplete: 'off', spellcheck: 'false' };
   const text = multiline ? element('textarea', attrs) : input(label, value, attrs);
   text.value = value;
-  const copy = button('Copy', async () => {
+  const copy = button(action, async () => {
     try {
       await navigator.clipboard.writeText(value);
       copy.textContent = 'Copied';
@@ -319,7 +321,7 @@ function copyField(label, value, multiline = false) {
       text.select();
       copy.textContent = 'Selected';
     }
-  }, 'secondary', { 'aria-label': `Copy ${label}` });
+  }, action === 'Copy' ? 'secondary' : 'primary', { 'aria-label': action === 'Copy' ? `Copy ${label}` : action });
   const fieldId = `copy-${label.toLowerCase().replace(/[^a-z0-9]+/gu, '-')}`;
   return element('div', { class: 'dialog-field' }, element('label', { for: fieldId }, label),
     element('div', { class: 'copy-field' }, Object.assign(text, { id: fieldId }), copy));
@@ -443,25 +445,47 @@ function showFileSetup(client, connection, url, token) {
       ...(!app.hosted ? [copyField('REST URL', `${location.origin}/api/agent/memories`)] : []))] });
 }
 
-function showChatSetup(client, { connection, setup }) {
+function showChatSetup(client, { connection }) {
   const picker = select('client', agents.slice(0, 2), client);
   const content = element('div', { class: 'setup-instructions' });
   function update() {
-    const selected = picker.value;
-    const { name, config, prompt } = hostedSetup(selected, connection.id, setup);
-    const command = selected === 'claude' ? `claude mcp add-json ${name} '${config}' --scope user` : null;
-    content.replaceChildren(setupMethods(element('div', { class: 'setup-step' },
-      element('p', {}, `Paste the prompt into ${selected === 'claude' ? 'Claude Code' : 'Codex'} on your computer. Sign in when your browser opens.`), promptControl(prompt)),
-      element('p', {}, command ? 'Run the setup command in your terminal, then run the sign-in command.' : 'Merge these settings into ~/.codex/config.toml. Then run the sign-in command in your terminal.'),
-      command ? copyField('Setup command', command, true) : copyField('Codex user configuration', config, true),
-      copyField('Sign-in command', `${selected} mcp login ${name}`),
-      element('p', { class: 'setup-note' }, 'Open a new chat and ask your agent to list its Memeriz tools. Look for search_memory.')));
+    const { command, prompt } = hostedSetup(picker.value, connection.id, app.userId, location.origin);
+    content.replaceChildren(element('p', { class: 'muted' }, 'Paste this command into Terminal on your computer. When Memeriz opens, approve the matching code.'),
+      copyField('Terminal command', command, true, 'Copy terminal command'),
+      element('details', { class: 'setup-details' }, element('summary', {}, 'Set up from agent chat'),
+        element('div', {}, promptControl(prompt))));
   }
   picker.addEventListener('change', update);
   update();
-  dialog({ title: 'Set up your agent',
+  dialog({ title: 'Connect your agent',
     description: connection.label + ' · ' + (app.profiles.find(p => p.id === connection.profileId)?.name ?? 'Workspace'),
     controls: [field('Agent', picker), content] });
+  content.querySelector('.copy-field button').focus();
+}
+
+async function checkPairing() {
+  const request = pairingRequest(location.hash || sessionStorage.getItem('memeriz-pair') || '');
+  sessionStorage.removeItem('memeriz-pair');
+  if (!request) return;
+  history.replaceState(null, '', location.pathname);
+  const { client, owner, id, hash, deadline } = request;
+  if (owner !== app.userId) return notice('This request belongs to another account. Sign in to the workspace that created the connection, then reopen the link from Terminal.', true);
+  if (deadline <= Date.now()) return notice('This request expired. Run the setup command again.', true);
+  try {
+    const { connection } = await api(`/remote-connections/${id}/setup`);
+    const agent = client === 'codex' ? 'Codex' : 'Claude Code';
+    const profile = app.profiles.find(p => p.id === connection.profileId)?.name ?? 'Profile';
+    const code = hash.slice(0, 4).toUpperCase() + '-' + hash.slice(4, 8).toUpperCase();
+    const permissions = { read: 'Read only', write: 'Read and add', edit: 'Read, add and edit' };
+    dialog({ title: 'Connect ' + agent + '?',
+      description: 'Approve only if this code matches the one in your terminal.',
+      controls: [element('strong', { class: 'pairing-code' }, code),
+        element('p', { class: 'muted' }, [connection.label, profile, permissions[connection.permission], 'Expires ' + dateShort.format(connection.expiresAt)].join(' · '))],
+      action: 'Approve connection', submit: async () => {
+        await api(`/remote-connections/${id}/devices`, 'POST', { hash, deadline });
+        dialog({ title: 'Connection approved', description: 'Return to your terminal. The installer will verify the memory tools.' });
+      } });
+  } catch (error) { notice(error.message, true); }
 }
 
 async function reopenSetup(connection) {
@@ -674,6 +698,7 @@ async function initialize() {
 void initialize();
 
 window.addEventListener('hashchange', () => {
+  if (app.remote && pairingRequest(location.hash)) { void checkPairing(); return; }
   const nextInvite = new URLSearchParams(location.hash.slice(1)).get('invite');
   if (!app.hosted && nextInvite && nextInvite !== invitation) {
     invitation = nextInvite;

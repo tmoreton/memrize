@@ -1,5 +1,7 @@
+import { pairingRequest } from './setup.js';
 import { accountClient } from './account-client.js';
 
+if (pairingRequest(location.hash)) sessionStorage.setItem('memeriz-pair', location.hash);
 const { client, endpoint, signup } = document.body.dataset;
 const accounts = accountClient(client, endpoint);
 const el = id => document.getElementById(id);

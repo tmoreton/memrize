@@ -192,3 +192,6 @@ dialog::backdrop { background: var(--overlay); }
   .first-agent-actions { margin-top: 20px; }
   .search-field input, select, .dialog-field input, .dialog-field textarea { font-size: 16px; }
 }
+
+.pairing-code { display: block; font: 600 30px/1.4 ui-monospace, monospace; letter-spacing: .1em; }
+.copy-field textarea[readonly] { min-height: 76px; }

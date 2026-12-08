@@ -2,27 +2,21 @@ export function serverName(id) {
   return 'memory-' + id.replaceAll('-', '').slice(0, 16);
 }
 
-export function hostedSetup(client, id, setup) {
-  const name = serverName(id);
-  const headers = { 'X-Memory-Connection': setup.reference };
-  let config;
-  let instructions;
-  if (client === 'claude') {
-    config = JSON.stringify({ type: 'http', url: setup.url, headers,
-      oauth: { clientId: setup.clientId, callbackPort: setup.claudeCallbackPort } });
-    instructions = `Configure Claude Code at user scope. Run this command if the entry is missing:\nclaude mcp add-json ${name} '${config}' --scope user\nIf the entry already exists, verify its configuration before reusing it.\nRun: claude mcp login ${name}`;
-  } else {
-    config = [
-      `[mcp_servers.${name}]`, `url = ${JSON.stringify(setup.url)}`,
-      `scopes = ${JSON.stringify(["openid", setup.url + "/connect"])}`,
-      `http_headers = { "X-Memory-Connection" = ${JSON.stringify(setup.reference)} }`, '',
-      `[mcp_servers.${name}.oauth]`, `client_id = ${JSON.stringify(setup.clientId)}`,
-      `callback_url = ${JSON.stringify(setup.codexCallback)}`,
-      `callback_port = ${new URL(setup.codexCallback).port}`,
-    ].join('\n');
-    instructions = `Configure Codex by merging these tables into the user config (normally ~/.codex/config.toml). Preserve other settings and update the existing entry if present.\n\n${config}\n\nRun: codex mcp login ${name}`;
-  }
-  return { name, config, prompt: `Connect this agent to my Memeriz workspace. Apply the setup on this computer.\n\n${instructions}\n\nUse an interactive terminal for login and let me sign in to Memeriz in the browser. Verify the connection by listing its MCP tools and checking for search_memory. If this chat needs a restart to load the tools, tell me.` };
+const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
+const pairing = new RegExp('^#pair=(codex|claude)\\.(' + uuid + ')\\.(' + uuid + ')\\.([a-f0-9]{64})\\.([0-9]{10})$');
+
+export function pairingRequest(fragment) {
+  const match = pairing.exec(fragment);
+  if (!match) return null;
+  const [, client, owner, id, hash, until] = match;
+  return { client, owner, id, hash, deadline: Number(until) * 1000 };
+}
+
+export function hostedSetup(client, id, owner, origin) {
+  const command = `curl -fsS '${origin}/connect.py' | python3 - ${client} ${owner}.${id}`;
+  const agent = client === 'codex' ? 'Codex' : 'Claude Code';
+  const prompt = `Connect ${agent} to Memeriz on this computer. Run this command in a local terminal:\n\n${command}\n\nShow me the approval code and let me approve it in Memeriz. Wait for “Verified search_memory”. If this chat cannot write my user settings, give me just the same command to paste into Terminal.`;
+  return { command, prompt };
 }
 
 export function localInstallPrompt(downloadUrl) {
