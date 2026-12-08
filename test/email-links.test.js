@@ -75,8 +75,9 @@ test('email links deliver one challenge, expire, limit attempts and issue a sing
 test('passwordless entry points require a same-origin POST to exchange a link for an authenticated cookie', async () => {
   const origin = 'https://mem.example.test';
   let redeemed = 0;
+  let currentUser = null;
   const gateway = createGatewayHandler({ apiId: 'api', apiDomain: 'mem.example.test', hosted: {
-    origin, publicSignup: true, user: async () => null,
+    origin, publicSignup: true, user: async () => currentUser,
     emailLinks: { async finish(email, code, ip) {
       assert.deepEqual([email, code, ip], ['test@example.test', '87654321', '192.0.2.2']);
       redeemed++; return '__Host-memory-session=test; Secure; HttpOnly; Path=/';
@@ -98,6 +99,11 @@ test('passwordless entry points require a same-origin POST to exchange a link fo
   assert.equal(ok.statusCode, 204);
   assert.match(ok.cookies[0], /HttpOnly/u);
   assert.equal(redeemed, 1);
+  currentUser = { email: 'different@example.test' };
+  const conflict = await gateway(event('/api/auth/email/finish', 'POST'));
+  assert.equal(conflict.statusCode, 409);
+  assert.equal(redeemed, 1);
+  assert.ok(!conflict.cookies?.length);
 });
 
 test('sign-in emails identify the intended recipient in the fragment and preserve the manual code', async t => {

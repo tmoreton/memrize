@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+// Load the real page entry point in a browser with no prior sign-in request.
+async function openLink(t, response, prerendering = false) {
+  const nodes = new Map();
+  const getElementById = id => {
+    if (!nodes.has(id)) nodes.set(id, new EventTarget());
+    return nodes.get(id);
+  };
+  const document = Object.assign(new EventTarget(), { prerendering, getElementById });
+  const requests = [], redirects = [];
+  const globals = {
+    document, window: new EventTarget(), history: { replaceState() {} },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    location: { pathname: '/email-link', hash: '#code=87654321&email=test%2Bqa%40example.test', replace: path => redirects.push(path) },
+  };
+  for (const [name, value] of Object.entries(globals)) {
+    const prior = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => {
+      if (prior) Object.defineProperty(globalThis, name, prior);
+      else delete globalThis[name];
+    });
+  }
+  t.mock.method(globalThis, 'fetch', async (path, req) => {
+    requests.push({ path, body: JSON.parse(req.body) });
+    return response;
+  });
+  await import('../public/email-link.js?' + encodeURIComponent(t.name));
+  await new Promise(resolve => setImmediate(resolve));
+  return { document, nodes, requests, redirects };
+}
+
+test('a fresh browser opens the workspace directly from an email link', async t => {
+  const { nodes, requests, redirects } = await openLink(t, new Response(null, { status: 204 }));
+  assert.deepEqual(requests, [{ path: '/api/auth/email/finish', body: { email: 'test+qa@example.test', code: '87654321' } }]);
+  assert.deepEqual(redirects, ['/app']);
+  assert.equal(nodes.get('account-form').hidden, true);
+});
+
+test('a prerender waits for activation and a used link offers a replacement', async t => {
+  const { document, nodes, requests, redirects } = await openLink(t, Response.json({ error: 'Link already used.' }, { status: 400 }), true);
+  assert.equal(requests.length, 0);
+  document.prerendering = false;
+  document.dispatchEvent(new Event('prerenderingchange'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 1);
+  assert.deepEqual(redirects, []);
+  assert.equal(nodes.get('form-error').textContent, 'Link already used.');
+  assert.equal(nodes.get('submit').textContent, 'Email me a new link');
+  assert.equal(nodes.get('email-field').hidden, true);
+});

@@ -18,8 +18,7 @@ try {
   if (!(pending?.expires > Date.now())) pending = null;
 } catch { pending = null; }
 let address = (linkCode && validRecipient ? recipient : pending?.email) || '';
-const sameBrowser = !!linkCode && !!pending?.email && pending.email === address;
-let screen = linkCode ? (address ? 'confirm' : 'legacy') : pending ? 'waiting' : 'request';
+let screen = linkCode ? (address ? 'redeeming' : 'legacy') : pending ? 'waiting' : 'request';
 let busy = false;
 el('email').value = address;
 
@@ -30,29 +29,42 @@ function showMessage(id, text = '') {
 function render(focus = false) {
   const waiting = screen === 'waiting';
   const manual = screen === 'code';
-  const confirm = screen === 'confirm';
+  const redeeming = screen === 'redeeming';
+  const failed = screen === 'failed';
+  const otherAccount = screen === 'other-account';
   const request = screen === 'request';
   const legacy = screen === 'legacy';
-  el('heading').textContent = waiting || manual ? 'Check your email' : confirm || legacy ? 'Open your workspace' : 'Continue with email';
-  el('intro').textContent = waiting || manual ? 'We sent a sign-in link to ' + address + '. It’s good for 15 minutes.'
-    : confirm ? 'Continue as ' + address + '.' : legacy ? 'This older link needs the address where you received it.' : 'We’ll email you a link to open your workspace.';
+  const checkEmail = ['Check your email', 'We sent a sign-in link to ' + address + '. It’s good for 15 minutes.'];
+  const [heading, intro = ''] = {
+    request: ['Continue with email', 'We’ll email you a link to open your workspace.'],
+    waiting: checkEmail,
+    code: checkEmail,
+    redeeming: ['Signing you in…'],
+    failed: ['Couldn’t sign in', 'You can request a new link for ' + address + '.'],
+    'other-account': ['Couldn’t sign in'],
+    legacy: ['Continue with email', 'Enter the address where you received this older link.'],
+  }[screen];
+  el('heading').textContent = heading;
+  el('intro').textContent = intro;
+  el('intro').hidden = !intro;
   el('email-field').hidden = el('email').disabled = !(request || legacy);
   el('code-field').hidden = el('code').disabled = !manual;
   el('code').required = manual;
-  el('submit').hidden = waiting;
-  el('submit').textContent = request ? 'Email me a link' : 'Open workspace';
+  el('submit').hidden = waiting || redeeming || otherAccount;
+  el('submit').textContent = failed ? 'Email me a new link' : request ? 'Email me a link' : 'Sign in';
   el('enter-code').hidden = !waiting;
   el('resend').hidden = !(waiting || manual);
-  el('change').hidden = request;
-  el('account-form').hidden = false;
-  if (focus) (manual ? el('code') : waiting ? el('heading') : confirm ? el('submit') : el('email')).focus();
+  el('change').hidden = request || redeeming || otherAccount;
+  el('current-account').hidden = !otherAccount;
+  el('account-form').hidden = redeeming;
+  if (focus) (manual ? el('code') : waiting ? el('heading') : failed ? el('submit') : el('email')).focus();
 }
 async function api(path, body) {
   const response = await fetch('/api/auth/email/' + path, { method: 'POST', credentials: 'same-origin', redirect: 'error',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new Error(error.error || 'Something went wrong. Please try again.');
+    throw Object.assign(new Error(error.error || 'Something went wrong. Please try again.'), { status: response.status });
   }
 }
 async function run(action) {
@@ -72,6 +84,7 @@ async function requestLink(resend = false) {
   const email = (resend ? address : el('email').value).trim().toLowerCase();
   await api('start', { email });
   address = email;
+  linkCode = '';
   try { localStorage.setItem(pendingKey, JSON.stringify({ email, expires: Date.now() + 900_000 })); } catch {}
   screen = 'waiting';
   render(true);
@@ -92,7 +105,8 @@ el('account-form').addEventListener('submit', event => {
   event.preventDefault();
   void run(async () => {
     if (screen === 'request') return requestLink();
-    if (screen === 'waiting') return;
+    if (screen === 'failed') return requestLink(true);
+    if (!['code', 'legacy'].includes(screen)) return;
     await finish();
   });
 });
@@ -110,11 +124,16 @@ window.addEventListener('storage', event => {
   }
 });
 render();
-if (sameBrowser) {
-  el('intro').textContent = 'Signing you in…';
-  void run(async () => {
+if (screen === 'redeeming') {
+  const openLink = () => run(async () => {
     try { await finish(); }
-    catch (error) { render(); throw error; }
+    catch (error) {
+      screen = error.status === 409 ? 'other-account' : 'failed';
+      render();
+      throw error;
+    }
   });
+  if (document.prerendering) document.addEventListener('prerenderingchange', openLink, { once: true });
+  else void openLink();
 }
 if (fromLink && !linkCode) showMessage('form-error', 'Open the full link from your email, or request a new one.');

@@ -330,6 +330,8 @@ export function createApp(defaultStore, { hosted } = {}) {
             return send(response, 202);
           }
           const data = parse(z.strictObject({ email, code: z.string().regex(/^[0-9]{6,8}$/u) }), await readJson(request));
+          const current = await hosted.user(request);
+          assert(!current || current.email.toLowerCase() === data.email, 409, 'Sign out of your current account, then reopen this email link.');
           const cookie = await hosted.emailLinks.finish(data.email, data.code, ip);
           response.setHeader('Set-Cookie', cookie);
           return send(response, 204);
