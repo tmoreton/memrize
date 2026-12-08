@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-// Load the real page entry point in a browser with no prior sign-in request.
-async function openLink(t, response, prerendering = false) {
+// Run the browser entry point with an isolated document and storage.
+async function openLink(t, response, prerendering = false, pendingEmail) {
   const nodes = new Map();
   const getElementById = id => {
-    if (!nodes.has(id)) nodes.set(id, new EventTarget());
+    if (!nodes.has(id)) nodes.set(id, Object.assign(new EventTarget(), { value: '', focus() { document.activeElement = this; } }));
     return nodes.get(id);
   };
   const document = Object.assign(new EventTarget(), { prerendering, getElementById });
   const requests = [], redirects = [];
   const globals = {
     document, window: new EventTarget(), history: { replaceState() {} },
-    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-    location: { pathname: '/email-link', hash: '#code=87654321&email=test%2Bqa%40example.test', replace: path => redirects.push(path) },
+    localStorage: { getItem: () => pendingEmail ? JSON.stringify({ email: pendingEmail, expires: Date.now() + 60000 }) : null, setItem() {}, removeItem() {} },
+    location: { pathname: pendingEmail ? '/login' : '/email-link', hash: pendingEmail ? '' : '#code=87654321&email=test%2Bqa%40example.test', replace: path => redirects.push(path) },
   };
   for (const [name, value] of Object.entries(globals)) {
     const prior = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -48,6 +48,21 @@ test('a prerender waits for activation and a used link offers a replacement', as
   assert.equal(requests.length, 1);
   assert.deepEqual(redirects, []);
   assert.equal(nodes.get('form-error').textContent, 'Link already used.');
-  assert.equal(nodes.get('submit').textContent, 'Email me a new link');
+  assert.equal(nodes.get('submit').textContent, 'Email me a new code');
   assert.equal(nodes.get('email-field').hidden, true);
+});
+
+test('a pending sign-in opens a focused code field and accepts a code with leading zeroes', async t => {
+  const email = 'test@example.test';
+  const { nodes, document, requests, redirects } = await openLink(t, new Response(null, { status: 204 }), false, email);
+  const code = nodes.get('code');
+  assert.equal(nodes.get('code-field').hidden, false);
+  assert.equal(document.activeElement, code);
+  assert.equal(nodes.get('email-field').hidden, true);
+  assert.equal(requests.length, 0);
+  code.value = '01234567';
+  nodes.get('account-form').dispatchEvent(new Event('submit'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, [{ path: '/api/auth/email/finish', body: { email, code: '01234567' } }]);
+  assert.deepEqual(redirects, ['/app']);
 });

@@ -118,7 +118,8 @@ test('sign-in emails identify the intended recipient in the fragment and preserv
   assert.equal(link.origin + link.pathname, 'https://mem.example.test/email-link');
   assert.equal(link.search, '');
   assert.deepEqual(Object.fromEntries(new URLSearchParams(link.hash.slice(1))), { code: '12345678', email });
-  assert.ok(sent.response.emailMessage.includes('<strong>{####}</strong>'));
+  assert.match(sent.response.emailMessage, /<strong[^>]*>\{####\}<\/strong>[\s\S]*<a [^>]*href=/u);
+  assert.equal(sent.response.emailSubject, 'Your memrize.ai sign-in code');
   const invite = { ...event, triggerSource: 'CustomMessage_AdminCreateUser', response: {} };
   assert.deepEqual((await handler(invite)).response, {});
 });

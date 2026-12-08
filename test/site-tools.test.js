@@ -71,6 +71,8 @@ test('ChatGPT reads only the shared profile, stages changes for review, and stop
   optedIn.controller.abort();
   await assert.rejects(capture('I live in Denver.'), { name: 'AbortError' });
   const setup = projectSetup(user.id, work.id, origin);
-  assert.ok(setup.prompt.includes(chatgptPrompt(origin)) && setup.prompt.includes(setup.command));
+  assert.ok(setup.prompt.includes(setup.command));
+  assert.doesNotMatch(setup.prompt, /ChatGPT desktop/iu);
+  assert.doesNotMatch(chatgptPrompt(origin), /project\.py|git rev-parse|Terminal/iu);
   assert.ok(!chatgptPrompt(origin).includes(cookie));
 });

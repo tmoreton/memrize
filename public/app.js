@@ -100,9 +100,7 @@ async function openWorkspace(user) {
   notice('');
   showPage();
   if (app.page === 'setup') {
-    $('#project-setup').replaceChildren(...projectSetupControls(app.profileId));
-    $('#first-agent-form').reset();
-    $('#first-agent-access').replaceChildren(...accessFields());
+    renderFirstSetup();
     $('#page-title').focus();
   } else await refreshList();
   if (targetMemory && targetProfile === app.profileId) await loadMemory(targetMemory);
@@ -132,10 +130,10 @@ function showPage() {
   const setup = app.page === 'setup';
   $('#setup-page').hidden = !setup;
   $('#page-action').hidden = setup;
-  $('#page-title').textContent = setup ? 'Connect your first agent' : memories ? currentProfile()?.name ?? 'Profiles' : 'Agent connections';
+  $('#page-title').textContent = setup ? 'Connect your agent' : memories ? currentProfile()?.name ?? 'Profiles' : 'Agent connections';
   document.title = $('#page-title').textContent + ' · memrize.ai';
   const helperOnly = app.desktop && !app.remote;
-  $('#page-description').textContent = setup ? 'Use your memories in ChatGPT, Codex, or Claude Code.' : memories ? 'Save decisions, preferences, and notes for your agents.'
+  $('#page-description').textContent = setup ? 'Choose where to use your memories.' : memories ? 'Save decisions, preferences, and notes for your agents.'
     : helperOnly ? 'Share one profile with Codex or Claude Code.' : 'Choose a profile for each connection.';
   $('#page-action-label').textContent = memories ? 'New memory' : helperOnly ? 'Manage access' : 'New connection';
   $('#memories-page').hidden = !memories;
@@ -632,6 +630,7 @@ async function manageDesktopAccess() {
 }
 
 const agents = [['codex', 'Codex'], ['claude', 'Claude Code'], ['token', 'Other MCP client / Stash']];
+const connectionTypes = [['chatgpt', 'ChatGPT desktop'], ...agents, ['project', 'Git project hooks']];
 
 function setupMethods(prompt, ...manualControls) {
   const manual = element('div', { class: 'manual-instructions', hidden: '' }, ...manualControls);
@@ -683,10 +682,8 @@ function showChatSetup(client, { connection }) {
   const content = element('div', { class: 'setup-instructions' });
   function update() {
     const { command, prompt } = hostedSetup(picker.value, connection.id, app.userId, location.origin);
-    content.replaceChildren(element('p', { class: 'muted' }, 'Paste this command into Terminal on your computer. When memrize.ai opens, approve the matching code.'),
-      copyField('Terminal command', command, true, 'Copy terminal command'),
-      element('details', { class: 'setup-details' }, element('summary', {}, 'Set up from agent chat'),
-        element('div', {}, promptControl(prompt))));
+    content.replaceChildren(...promptSetupControls(prompt,
+      copyField('Terminal command', command, true, 'Copy terminal command')));
   }
   picker.addEventListener('change', update);
   update();
@@ -694,7 +691,6 @@ function showChatSetup(client, { connection }) {
     description: connection.label + ' · ' + (app.profiles.find(p => p.id === connection.profileId)?.name ?? 'Workspace'),
     extra: [button('Test after setup', () => offerSample(connection))],
     controls: [field('Agent', picker), content] });
-  content.querySelector('.copy-field button').focus();
 }
 
 async function checkPairing() {
@@ -728,15 +724,50 @@ async function checkPairing() {
   } catch (error) { notice(error.message, true); }
 }
 
+function promptSetupControls(prompt, alternative) {
+  const options = element('details', { class: 'onboarding-options' }, element('summary', {}, 'Other setup options'));
+  const actions = element('div', { class: 'onboarding-actions' }, promptControl(prompt, { previewIn: options }));
+  options.append(alternative);
+  return [actions, options];
+}
+
 function projectSetupControls(profileId) {
   const { command, prompt } = projectSetup(app.userId, profileId, location.origin);
-  return [promptControl(prompt), element('p', { class: 'muted' }, 'Paste into ChatGPT desktop, Codex, or Claude Code. ChatGPT uses the browser. Coding agents connect your Git project.'),
-    copyField('Or run in Terminal for Codex and Claude Code', command, true, 'Copy terminal command'),
-    element('a', { href: '/chatgpt', class: 'text-button' }, 'Open ChatGPT setup')];
+  return promptSetupControls(prompt, copyField('Terminal command for this project', command, true, 'Copy terminal command'));
+}
+
+function renderFirstSetup() {
+  const picker = select('client', connectionTypes);
+  const content = element('div', {});
+  const skip = button('Skip for now', skipSetup, 'text-button');
+  function update() {
+    $('#page-description').textContent = {
+      chatgpt: 'Copy the setup prompt and paste it into ChatGPT desktop.',
+      codex: 'Choose which memories Codex can access on this computer.',
+      claude: 'Choose which memories Claude Code can access on this computer.',
+      token: 'Choose a memory profile for your remote MCP client.',
+      project: 'Connect a Git checkout for automatic recall in Codex or Claude Code.',
+    }[picker.value];
+    let controls;
+    if (picker.value === 'chatgpt') {
+      controls = promptSetupControls(chatgptPrompt(location.origin),
+        element('a', { href: '/chatgpt', class: 'onboarding-link' }, 'Open ChatGPT setup'));
+    } else if (picker.value === 'project') {
+      controls = projectSetupControls(app.profileId);
+    } else {
+      controls = [element('div', { class: 'onboarding-actions' },
+        button('Choose access', () => newConnection({ client: picker.value }), 'primary'))];
+    }
+    controls[0].append(skip);
+    content.replaceChildren(...controls);
+  }
+  picker.addEventListener('change', update);
+  update();
+  $('#setup-page').replaceChildren(field('Agent', picker), content);
 }
 
 function showProjectSetup(profileId = app.profileId) {
-  dialog({ title: 'Connect a Git project', controls: projectSetupControls(profileId) });
+  dialog({ title: 'Connect a Git project', description: 'Paste the setup prompt into your project chat.', controls: projectSetupControls(profileId) });
 }
 
 function approveProject({ owner, profileId, project, deadline, agents: detected }) {
@@ -802,8 +833,8 @@ async function createConnection({ client, profileId, permission, label, autoSave
   openConnections();
 }
 
-function newConnection() {
-  const picker = select('client', [['project', 'Git project · Codex and Claude Code'], ['chatgpt', 'ChatGPT desktop'], ...agents]);
+function newConnection({ client } = {}) {
+  const picker = select('client', connectionTypes, client);
   const label = input('label', '', { maxlength: '60', placeholder: 'e.g. Work laptop' });
   label.required = false;
   const [profile, permission] = accessFields();
@@ -814,11 +845,13 @@ function newConnection() {
   };
   picker.addEventListener('change', toggle);
   toggle();
-  nameGroup.append(
+  nameGroup.append(element('p', { class: 'muted' }, 'Access lasts 30 days. You can revoke it in Agent connections.'),
       element('details', { class: 'setup-details' }, element('summary', {}, 'Name this connection'),
         element('div', {}, field('Connection name (optional)', label))));
-  dialog({ title: 'New agent connection', controls: [field('Connect', picker), profile, permission, nameGroup],
+  dialog({ title: client ? 'Connect ' + agents.find(([id]) => id === client)[1] : 'New agent connection',
+    controls: [...(client ? [] : [field('Connect', picker)]), profile, permission, nameGroup],
     action: 'Continue', submit: values => {
+      values.client = picker.value;
       if (values.client === 'chatgpt') return dialog({ title: 'Connect ChatGPT', description: 'Paste the prompt in ChatGPT desktop and choose a profile in its browser.',
         controls: [promptControl(chatgptPrompt(location.origin)), element('a', { href: '/chatgpt' }, 'Open ChatGPT setup')] });
       return values.client === 'project' ? showProjectSetup(values.profileId) : createConnection(values);
@@ -988,26 +1021,16 @@ function openConnections() {
   void refreshConnections();
 }
 $('#connections-nav').addEventListener('click', openConnections);
-$('#first-agent-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const submit = form.querySelector('[type=submit]');
-  if (submit.disabled) return;
-  submit.disabled = $('#skip-setup').disabled = true;
-  try { await createConnection(Object.fromEntries(new FormData(form))); }
-  catch (error) { notice(error.message, true); }
-  finally { submit.disabled = $('#skip-setup').disabled = false; }
-});
-$('#skip-setup').addEventListener('click', async () => {
-  const submit = $('#first-agent-form [type=submit]');
-  submit.disabled = $('#skip-setup').disabled = true;
+async function skipSetup(event) {
+  const skip = event.currentTarget;
+  skip.disabled = true;
   try {
     await api('/onboarding/dismiss', 'POST', {});
     changeProfile(app.profileId);
     $('#page-title').focus();
   } catch (error) { notice(error.message, true); }
-  finally { submit.disabled = $('#skip-setup').disabled = false; }
-});
+  finally { skip.disabled = false; }
+}
 $('#search').addEventListener('input', () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => void refreshList(), 170);

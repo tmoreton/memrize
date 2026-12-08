@@ -12,7 +12,7 @@ Keep a private set of memories across Codex, Claude Code, Strands Stash, and oth
 
 ## Use the setup prompt in ChatGPT, Codex, or Claude Code
 
-Choose **Copy setup prompt** on the first workspace screen. Paste it into ChatGPT Work on desktop or a local Codex or Claude Code project chat.
+On the first workspace screen, choose your agent. For ChatGPT desktop, copy the prompt into your chat. For Codex, Claude Code, or another MCP client, choose access to connect directly. Only **Git project hooks** requires a Git checkout.
 
 In **ChatGPT desktop**, the prompt opens [ChatGPT setup](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/chatgpt) in the built-in browser. Sign in there, choose a profile and select **Share in this tab**. Ask “Which memrize.ai profile is connected?” and then ask about a saved note. **Read only** enables search and recall. **Read and propose changes** also lets ChatGPT draft a new note or an edit. Review it in the tab and choose **Save memory** to apply it. Sharing ends when you stop it, reload, or close the tab. This works in ChatGPT desktop modes that support [site tools](https://help.openai.com/en/articles/20001423-using-site-tools-in-the-chatgpt-desktop-app).
 
@@ -20,7 +20,7 @@ In a **text-only chat**, open a memory in your workspace, choose **Copy for chat
 
 ## Share a Git project between Codex and Claude Code
 
-Choose **Copy terminal command** on the first workspace screen and paste it into Terminal on the computer where you use Codex or Claude Code. Setup uses the current Git checkout. If you open Terminal outside a checkout, drag in your project folder or enter its path when prompted. For another project, open **Agent connections → New connection → Git project**. Local and hosted workspaces support macOS and Linux with Git, curl, Python 3.9+, and a current Codex or Claude Code CLI.
+On the first workspace screen, choose **Git project hooks**. Open **Other setup options → Copy terminal command** and paste it into Terminal on the computer where you use Codex or Claude Code. Setup uses the current Git checkout. If you open Terminal outside a checkout, drag in your project folder or enter its path when prompted. For another project, open **Agent connections → New connection → Git project**. Local and hosted workspaces support macOS and Linux with Git, curl, Python 3.9+, and a current Codex or Claude Code CLI.
 
 To run setup through chat, open the checkout in a local agent that can write user settings and paste the setup prompt. In a restricted coding chat, use the Terminal command on your computer.
 
@@ -60,7 +60,7 @@ After connecting an agent, choose **Use sample memory** on the approval screen, 
 
 Choose **History** on a memory to review its current version and up to ten earlier edits. Expand a version to see its contents, editor, and changed fields. Restoring it creates a new version. History is recorded as edits happen, including edits by agents.
 
-On your first sign-in, choose an agent, a profile, and a permission, then select **Continue to setup**. For a hosted workspace, use the terminal command or the agent-chat prompt. Local workspaces also offer **Manual setup**. **Skip for now** opens your workspace, and you can return through **Agent connections → New connection** anytime. Existing workspaces keep their usual starting page.
+On your first sign-in, choose the agent you want to connect. Setup shows the instructions for that agent. **Skip for now** opens your workspace, and you can return through **Agent connections → New connection** anytime. Existing workspaces keep their usual starting page.
 
 For local agents, open **Agent connections → New connection**. Choose an agent, profile, and access level. Select **Save file & copy prompt** and paste the prompt into that agent on the same computer. The private JSON download contains the token. **Manual setup** also provides the Streamable HTTP URL and authorization header. The default endpoint is `http://127.0.0.1:4317/mcp`. Keep `npm start` running. Revoke the connection from the dashboard when you’re done.
 
@@ -74,7 +74,7 @@ AWS_PROFILE=default AWS_REGION=us-east-2 sh scripts/deploy.sh
 
 The script installs the locked dependencies, runs the tests, packages the application, and creates or updates the **Memeriz** CloudFormation stack. It prints the AWS-generated HTTPS address after checking the landing page, download, account screens, and private API gates. A domain purchase and DNS setup are optional. Set `MEMERIZ_STACK` for a separate installation. AWS usage is billed to the deploying account. Run this script on macOS, Linux, or AWS CloudShell with Node.js 22.13+, npm, AWS CLI v2, and zip. In CloudShell, omit `AWS_PROFILE` to use the signed-in console identity.
 
-On the hosted service, enter your email and open **Sign in to memrize.ai** from your inbox. Clicking the link signs you in and opens your workspace automatically, including on a different browser or device. The same flow creates a new account or opens an existing one. Links last 15 minutes and work once. You can also enter the code from the email in the requesting tab. Each account has its own private profiles in DynamoDB.
+On the hosted service, enter your email and paste the emailed code into the sign-in tab. This keeps ChatGPT desktop in its built-in browser. You can also open **Sign in to memrize.ai** in the email. Clicking the link signs you in and opens your workspace automatically, including on a different browser or device. The same flow creates a new account or opens an existing one. Links last 15 minutes and work once. Each account has its own private profiles in DynamoDB.
 
 To enable email links on your own deployment, set `MEMRIZE_EMAIL_SENDER` to your sending email address and `MEMRIZE_SES_IDENTITY_ARN` to its verified SES identity ARN before running the deployment script. Set `MEMRIZE_EMAIL_CONFIGURATION_SET` to an SES configuration set with click and open tracking disabled for authentication mail. Use an SES region supported by your Cognito pool and request production sending access for public signup. With email links enabled, existing password recovery is administrator-managed. Users can request another email link themselves. Installations without these parameters use Cognito’s email-and-password screens. Local SQLite sign-in uses its own credentials. [Cognito email delivery regions](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-email.html)
 
@@ -185,7 +185,7 @@ Open the printed workspace URL and sign in using the temporary password in your 
 ## Connect Codex or Claude Code to your AWS workspace
 
 1. Open **Agent connections → New connection**, choose **Codex** or **Claude Code**, then select the profile and permissions. **Read and add** with auto-save is the default for new connections.
-2. Choose **Copy terminal command** and paste it into Terminal on the computer that runs your agent. Use Python 3.9+, curl, and the Codex or Claude Code CLI. To use chat instead, expand **Set up from agent chat** and copy the prompt. Both use the same command.
+2. Open **Other setup options → Copy terminal command** and paste it into Terminal on the computer that runs your agent. Use Python 3.9+, curl, and the Codex or Claude Code CLI. To use chat, choose **Copy setup prompt**. Both use the same command.
 3. Match the code in Terminal to the one on memrize.ai, then choose **Approve connection**. If needed, sign in on the memrize.ai page first. Wait for **Verified search_memory** in Terminal and open a new chat. **Read only** offers search and get, **Read and add** includes `remember`, and **Read, add and edit** includes version-checked `edit_memory`.
 
 Choose **Set up** on an existing active connection to install it on this computer, including one previously configured with OAuth. The command contains public identifiers. The installer generates a private device token locally and the dashboard approves its fingerprint for that connection. Revoking the connection removes access for all paired devices. Connections expire 30 days after creation.

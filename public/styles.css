@@ -175,21 +175,17 @@ dialog::backdrop { background: var(--overlay); }
 @media (max-width: 480px) { .connection-row { grid-template-columns: 1fr; } }
 .setup-instructions { display: grid; gap: 18px; min-width: 0; }
 #page-title:focus { outline: 0; }
-#setup-page { max-width: 620px; }
-#setup-page > .setup-details { margin-block: 18px; }
-#setup-page .first-agent { margin-top: 12px; }
-.first-agent { max-width: 620px; padding: clamp(20px, 4vw, 32px); border: 1px solid var(--edge); border-radius: 16px; background: var(--surface); }
-.agent-choices { min-width: 0; margin: 0; padding: 0; border: 0; }
-.agent-choices legend { margin-bottom: 12px; padding: 0; font-weight: 620; }
-.agent-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.agent-options label { display: flex; align-items: center; gap: 9px; padding: 12px; border: 1px solid var(--edge); border-radius: 9px; cursor: pointer; }
-.agent-options label:has(:checked) { border-color: var(--ink); background: var(--hover); }
-.agent-options input { min-height: 0; flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--ink); }
-.access-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 25px; }
-.setup-note { color: var(--muted); font-size: 13px; line-height: 1.5; }
-.first-agent .setup-note { margin-top: 12px; }
-.first-agent-actions { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin-top: 28px; }
-.first-agent-actions .text-button { font-size: 14px; }
+#setup-page { max-width: 440px; }
+#setup-page > .dialog-field { margin-bottom: 16px; }
+.onboarding-actions { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px 12px; }
+.onboarding-actions .text-button { font-size: 14px; }
+.onboarding-options { border-top: 1px solid var(--edge); margin-top: 24px; }
+.onboarding-options > summary { padding: 14px 0; color: var(--muted); font-size: 13px; cursor: pointer; }
+.onboarding-options > :not(summary) { margin-bottom: 14px; }
+.onboarding-options details summary { cursor: pointer; }
+.onboarding-options details textarea { display: block; width: 100%; min-height: 8rem; margin-top: 8px; font: 12px/1.5 ui-monospace, monospace; }
+.onboarding-link { display: block; width: fit-content; max-width: 100%; padding: 4px 0; min-height: 0; font-size: 14px; color: var(--ink); }
+.onboarding-link:hover { text-decoration: underline; }
 .setup-methods { display: flex; padding: 3px; width: fit-content; max-width: 100%; gap: 3px; border-radius: 10px; background: var(--hover); }
 .setup-methods .method { min-height: 36px; border-radius: 8px; color: var(--muted); }
 .setup-methods .method[aria-pressed=true] { background: var(--surface); color: var(--ink); border-color: var(--edge); }
@@ -199,11 +195,7 @@ dialog::backdrop { background: var(--overlay); }
 .helper-settings { color: var(--muted); margin-top: 20px; }
 .helper-settings button { justify-self: start; }
 @media (max-width: 540px) {
-  .agent-options { grid-template-columns: 1fr; }
-  .agent-options label { min-height: 44px; }
-  .access-fields { grid-template-columns: 1fr; }
   .button, .nav-item, .setup-methods .method { min-height: 44px; }
-  .first-agent-actions { margin-top: 20px; }
   .search-field input, select, .dialog-field input, .dialog-field textarea { font-size: 16px; }
 }
 

@@ -18,7 +18,7 @@ try {
   if (!(pending?.expires > Date.now())) pending = null;
 } catch { pending = null; }
 let address = (linkCode && validRecipient ? recipient : pending?.email) || '';
-let screen = linkCode ? (address ? 'redeeming' : 'legacy') : pending ? 'waiting' : 'request';
+let screen = linkCode ? (address ? 'redeeming' : 'legacy') : pending ? 'code' : 'request';
 let busy = false;
 el('email').value = address;
 
@@ -27,20 +27,17 @@ function showMessage(id, text = '') {
   el(id).hidden = !text;
 }
 function render(focus = false) {
-  const waiting = screen === 'waiting';
   const manual = screen === 'code';
   const redeeming = screen === 'redeeming';
   const failed = screen === 'failed';
   const otherAccount = screen === 'other-account';
   const request = screen === 'request';
   const legacy = screen === 'legacy';
-  const checkEmail = ['Check your email', 'We sent a sign-in link to ' + address + '. It’s good for 15 minutes.'];
   const [heading, intro = ''] = {
-    request: ['Continue with email', 'We’ll email you a link to open your workspace.'],
-    waiting: checkEmail,
-    code: checkEmail,
+    request: ['Continue with email', 'We’ll email you a one-time sign-in code.'],
+    code: ['Enter your code', 'We sent a code to ' + address + '. It’s good for 15 minutes.'],
     redeeming: ['Signing you in…'],
-    failed: ['Couldn’t sign in', 'You can request a new link for ' + address + '.'],
+    failed: ['Couldn’t sign in', 'You can request a new code for ' + address + '.'],
     'other-account': ['Couldn’t sign in'],
     legacy: ['Continue with email', 'Enter the address where you received this older link.'],
   }[screen];
@@ -50,14 +47,13 @@ function render(focus = false) {
   el('email-field').hidden = el('email').disabled = !(request || legacy);
   el('code-field').hidden = el('code').disabled = !manual;
   el('code').required = manual;
-  el('submit').hidden = waiting || redeeming || otherAccount;
-  el('submit').textContent = failed ? 'Email me a new link' : request ? 'Email me a link' : 'Sign in';
-  el('enter-code').hidden = !waiting;
-  el('resend').hidden = !(waiting || manual);
+  el('submit').hidden = redeeming || otherAccount;
+  el('submit').textContent = failed ? 'Email me a new code' : request ? 'Email me a code' : 'Sign in';
+  el('resend').hidden = !manual;
   el('change').hidden = request || redeeming || otherAccount;
   el('current-account').hidden = !otherAccount;
   el('account-form').hidden = redeeming;
-  if (focus) (manual ? el('code') : waiting ? el('heading') : failed ? el('submit') : el('email')).focus();
+  if (focus) (manual ? el('code') : failed ? el('submit') : el('email')).focus();
 }
 async function api(path, body) {
   const response = await fetch('/api/auth/email/' + path, { method: 'POST', credentials: 'same-origin', redirect: 'error',
@@ -86,9 +82,10 @@ async function requestLink(resend = false) {
   address = email;
   linkCode = '';
   try { localStorage.setItem(pendingKey, JSON.stringify({ email, expires: Date.now() + 900_000 })); } catch {}
-  screen = 'waiting';
+  el('code').value = '';
+  screen = 'code';
   render(true);
-  if (resend) showMessage('status', 'Use your most recent email. You can request one new link per minute.');
+  if (resend) showMessage('status', 'Use the code in your most recent email.');
 }
 async function finish() {
   const email = (screen === 'legacy' ? el('email').value : address).trim().toLowerCase();
@@ -110,7 +107,6 @@ el('account-form').addEventListener('submit', event => {
     await finish();
   });
 });
-el('enter-code').addEventListener('click', () => { screen = 'code'; render(true); });
 el('resend').addEventListener('click', () => void run(() => requestLink(true)));
 el('change').addEventListener('click', () => {
   address = linkCode = el('email').value = el('code').value = '';
@@ -119,11 +115,11 @@ el('change').addEventListener('click', () => {
   screen = 'request'; render(true);
 });
 window.addEventListener('storage', event => {
-  if (event.key === signedInKey && event.newValue && ['waiting', 'code'].includes(screen)) {
+  if (event.key === signedInKey && event.newValue && screen === 'code') {
     try { if (JSON.parse(event.newValue).email === address) location.replace('/app'); } catch {}
   }
 });
-render();
+render(screen === 'code');
 if (screen === 'redeeming') {
   const openLink = () => run(async () => {
     try { await finish(); }
