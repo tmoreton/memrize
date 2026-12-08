@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { GetCommand, QueryCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
-import { DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, contentKey, searchTerms, rankMemories } from './workspace-records.js';
+import { decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, contentKey, searchTerms, rankMemories } from './workspace-records.js';
 
 function fields(row) {
   if (!row) return null;
@@ -182,6 +182,13 @@ export class DynamoStore {
     return await this.transact([this.put(remoteKey(id), connection), { Update: this.completedSetupUpdate() }]) ? connection : null;
   }
 
+  createProjectGrants(profileId, grants, now, expiresAt) {
+    const writes = grants.map(({ id, label, permission, hash }) => this.put(remoteKey(id), {
+      id, label, profileId, permission, project: true, authentication: 'token', tokenHash: hash, createdAt: now, expiresAt,
+    }));
+    return this.transact([...writes, { Update: this.completedSetupUpdate() }]);
+  }
+
   async revokeRemoteConnection(id, now) {
     try {
       await this.client.send(new UpdateCommand({
@@ -281,7 +288,7 @@ export class DynamoStore {
     return (await this.transact([this.put(memoryKey(profileId, id), memory)])) ? memory : null;
   }
 
-  async writeRemoteMemory(connection, input, memoryId) {
+  async writeRemoteMemory(connection, { deduplicate, ...input }, memoryId) {
     const now = Date.now();
     const check = { ConditionCheck: {
       TableName: this.table, Key: this.key(remoteKey(connection.id)),
@@ -294,9 +301,13 @@ export class DynamoStore {
       return this.editMemory(connection.profileId, memoryId, input, now, connection.label, [check]);
     }
     if (!['write', 'edit'].includes(connection.permission)) return null;
-    const memory = { ...input, id: randomUUID(), source: 'agent', sourceLabel: connection.label,
+    const id = deduplicate ? decisionId(connection.profileId, input) : randomUUID();
+    const memory = { ...input, id, source: 'agent', sourceLabel: connection.label,
       createdAt: now, updatedAt: now, version: 1 };
-    return await this.transact([check, this.put(memoryKey(connection.profileId, memory.id), memory)]) ? memory : null;
+    if (await this.transact([check, this.put(memoryKey(connection.profileId, id), memory)])) return memory;
+    if (!deduplicate || !await this.transact([check])) return null;
+    const prior = await this.memory(connection.profileId, id);
+    return prior?.body.toLowerCase() === input.body.toLowerCase() ? prior : null;
   }
 
   async editMemory(profileId, id, input, now, editor, checks = []) {

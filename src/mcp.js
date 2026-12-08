@@ -51,7 +51,7 @@ function registerWriters(server, permission, outputSchema, create, edit) {
   if (!['write', 'edit'].includes(permission)) return;
   server.registerTool('remember', {
     description: 'Save a new memory in the authorized profile when the user asks.',
-    inputSchema: memoryInput, outputSchema,
+    inputSchema: memoryInput.extend({ deduplicate: z.boolean().optional() }), outputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async input => {
     const memory = await create(input);

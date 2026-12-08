@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, searchTerms, rankMemories } from './workspace-records.js';
+import { decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, candidateTerms, searchTerms, rankMemories } from './workspace-records.js';
 
 const memoryColumns = `m.id, m.title, m.body, m.kind, m.source, m.source_label AS sourceLabel,
   m.created_at AS createdAt, m.updated_at AS updatedAt, m.version`;
@@ -192,7 +192,7 @@ export class Store {
       if (!terms.length) return { items: [], nextOffset: null };
       const candidates = this.db.prepare(`SELECT ${columns} FROM memories m ${where}
         AND m.rowid IN (SELECT rowid FROM memory_fts WHERE memory_fts MATCH ?)`)
-        .all(...parameters, terms.map(term => `"${term}"*`).join(' OR '));
+        .all(...parameters, candidateTerms(terms).map(term => `"${term}"*`).join(' OR '));
       rows = rankMemories(candidates, terms).slice(offset, offset + limit + 1);
     } else {
       rows = this.db.prepare(`SELECT ${columns} FROM memories m ${where}
@@ -206,8 +206,7 @@ export class Store {
     return this.db.prepare(`SELECT ${columns} FROM memories m WHERE m.profile_id = ? AND m.id = ?`).get(profileId, id);
   }
 
-  createMemory(profileId, input, source, sourceLabel, now) {
-    const id = randomUUID();
+  createMemory(profileId, input, source, sourceLabel, now, id = randomUUID()) {
     this.db.prepare(`INSERT INTO memories (id, profile_id, title, body, kind, source, source_label, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, profileId, input.title, input.body, input.kind, source, sourceLabel, now, now);
     return this.memory(profileId, id);
@@ -227,13 +226,16 @@ export class Store {
     });
   }
 
-  createAgentMemory(hash, input) {
+  createAgentMemory(hash, { deduplicate, ...input }) {
     // Check the grant and insert under the same SQLite write lock.
     return this.transaction(() => {
       const now = Date.now();
       const grant = this.grant(hash, now);
       if (!['write', 'edit'].includes(grant?.permission)) return null;
-      return this.createMemory(grant.profileId, input, 'agent', grant.label, now);
+      const id = deduplicate ? decisionId(grant.profileId, input) : randomUUID();
+      const prior = deduplicate && this.memory(grant.profileId, id);
+      if (prior) return prior.body.toLowerCase() === input.body.toLowerCase() ? prior : null;
+      return this.createMemory(grant.profileId, input, 'agent', grant.label, now, id);
     });
   }
 
@@ -279,12 +281,23 @@ export class Store {
 
   createGrant(profileId, { label, permission }, hash, now, expiresAt) {
     const id = randomUUID();
-    this.transaction(() => {
-      this.db.prepare(`INSERT INTO grants (id, profile_id, label, permission, token_hash, created_at, expires_at, can_edit)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, profileId, label, permission === 'edit' ? 'write' : permission, hash, now, expiresAt, Number(permission === 'edit'));
-      this.db.prepare('UPDATE users SET agent_setup_pending = 0 WHERE id = (SELECT user_id FROM profiles WHERE id = ?)').run(profileId);
-    });
+    this.createProjectGrants(profileId, [{ id, label, permission, hash }], now, expiresAt);
     return { id, profileId, label, permission, createdAt: now, expiresAt, revokedAt: null };
+  }
+
+  createProjectGrants(profileId, grants, now, expiresAt) {
+    return this.transaction(() => {
+      const insert = this.db.prepare(`INSERT INTO grants (id, profile_id, label, permission, token_hash, created_at, expires_at, can_edit)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+      for (const { id, hash } of grants) {
+        if (this.db.prepare('SELECT 1 FROM grants WHERE id = ? OR token_hash = ?').get(id, hash)) return false;
+      }
+      for (const { id, label, permission, hash } of grants) {
+        insert.run(id, profileId, label, permission === 'edit' ? 'write' : permission, hash, now, expiresAt, Number(permission === 'edit'));
+      }
+      this.db.prepare('UPDATE users SET agent_setup_pending = 0 WHERE id = (SELECT user_id FROM profiles WHERE id = ?)').run(profileId);
+      return true;
+    });
   }
 
   grants(userId) {

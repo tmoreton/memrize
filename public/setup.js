@@ -67,3 +67,24 @@ export function promptControl(value, { label = 'Copy setup prompt', beforeCopy }
   group.append(button, details, status);
   return group;
 }
+
+export function projectSetup(owner, profile, origin) {
+  const command = `(p=$(mktemp) && trap 'rm -f "$p"' EXIT && curl -fsS '${origin}/project.py' -o "$p" && python3 -I "$p" setup ${owner} ${profile})`;
+  const prompt = `Connect this Git project to memrize.ai. Run the following command from the project's working directory. It detects Codex and Claude Code. Show me the approval code, let me choose permissions in the browser, and report the verification result. If this chat cannot install user hooks, give me the same command for Terminal.\n\n${command}`;
+  return { command, prompt };
+}
+
+export function projectRequest(fragment) {
+  if (!fragment.startsWith('#project=') || fragment.length > 2500) return null;
+  try {
+    const request = JSON.parse(decodeURIComponent(fragment.slice(9)));
+    const validId = new RegExp('^' + uuid + '$');
+    if (typeof request.project !== 'string' || !request.project.trim() || request.project.length > 40 || !validId.test(request.owner) || !validId.test(request.profileId) || !Number.isSafeInteger(request.deadline)
+        || !Array.isArray(request.agents) || !request.agents.length || request.agents.length > 2) return null;
+    for (const agent of request.agents) {
+      if (!['codex', 'claude'].includes(agent.client) || !validId.test(agent.id) || !/^[a-f0-9]{64}$/u.test(agent.hash)) return null;
+    }
+    if (new Set(request.agents.map(a => a.client)).size !== request.agents.length) return null;
+    return request;
+  } catch { return null; }
+}

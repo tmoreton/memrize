@@ -1,0 +1,94 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from '../src/http.js';
+import { Store } from '../src/store.js';
+import { token, digest, INVITE_MS } from '../src/security.js';
+import { projectRequest } from '../public/setup.js';
+
+test('project approval installs both native hook configurations and scopes actual MCP reads and writes to the linked checkout', { timeout: 45000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'memrize-project-'));
+  const store = new Store(':memory:');
+  const server = createApp(store).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const key = token();
+  store.initialInvite('owner@example.test', digest(key), Date.now(), Date.now() + INVITE_MS);
+  const joinResponse = await fetch(origin + '/api/invitations/accept', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: key, password: 'a-fixture-password' }) });
+  const { user } = await joinResponse.json();
+  const cookie = joinResponse.headers.getSetCookie()[0].split(';')[0];
+  const work = store.profiles(user.id).find(p => p.name === 'Work');
+  const repo = join(dir, 'repo'), unrelated = join(dir, 'other'), bin = join(dir, 'bin');
+  for (const cwd of [repo, unrelated]) execFileSync('git', ['init', '-q', cwd]);
+  await mkdir(bin);
+  for (const name of ['codex', 'claude', 'browser']) {
+    await writeFile(join(bin, name), '#!/bin/sh\nexit 0\n');
+    await chmod(join(bin, name), 0o700);
+  }
+  const env = { ...process.env, HOME: dir, BROWSER: join(bin, 'browser'), CODEX_HOME: join(dir, '.codex'),
+    CLAUDE_CONFIG_DIR: join(dir, '.claude'), PATH: bin + ':' + process.env.PATH };
+  const script = join(dir, 'installer.py');
+  await writeFile(script, await (await fetch(origin + '/project.py')).text());
+  await mkdir(env.CLAUDE_CONFIG_DIR);
+  await writeFile(join(env.CLAUDE_CONFIG_DIR, 'settings.json'), JSON.stringify({ language: 'English' }));
+  const proc = spawn('python3', ['-I', script, 'setup', user.id, work.id], { env, cwd: repo, stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(() => proc.kill());
+  const finished = once(proc, 'close');
+  let output = '', errors = '';
+  proc.stderr.on('data', data => { errors += data; });
+  proc.stdout.on('data', data => { output += data; });
+  const deadline = Date.now() + 6000;
+  while (!output.includes('#project=') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 40));
+  const fragment = output.split('#project=')[1]?.split('\n')[0];
+  assert.ok(fragment, errors || output);
+  const req = projectRequest('#project=' + fragment);
+  assert.deepEqual(req.agents.map(a => a.client), ['codex', 'claude']);
+  const body = { ...req, agents: req.agents.map(a => ({ ...a, permission: a.client === 'claude' ? 'edit' : 'read' })) };
+  function approve(data, requestOrigin = origin) {
+    return fetch(origin + '/api/project-approval', { method: 'POST',
+      headers: { Cookie: cookie, Origin: requestOrigin, 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+  }
+  assert.equal((await approve(body, 'https://other.test')).status, 403);
+  assert.equal((await approve({ ...body, owner: work.id })).status, 403);
+  assert.equal((await approve({ ...body, deadline: Date.now() - 1 })).status, 410);
+  assert.equal((await approve(body)).status, 204);
+  assert.equal((await approve(body)).status, 409);
+  assert.equal((await finished)[0], 0, errors + output);
+  assert.match(output, /Codex’s connection found it/u);
+  async function hook(agent, prompt, cwd = repo) {
+    const config = agent === 'codex' ? join(env.CODEX_HOME, 'hooks.json') : join(env.CLAUDE_CONFIG_DIR, 'settings.json');
+    const settings = JSON.parse(await readFile(config, 'utf8'));
+    if (agent === 'claude') assert.equal(settings.language, 'English');
+    const child = spawn('/bin/sh', ['-c', settings.hooks.UserPromptSubmit[0].hooks[0].command], { env, cwd });
+    const done = once(child, 'close');
+    child.stdin.end(JSON.stringify({ cwd, prompt, hook_event_name: 'UserPromptSubmit' }));
+    let out = '';
+    for await (const data of child.stdout) out += data;
+    assert.equal((await done)[0], 0);
+    return out ? JSON.parse(out).hookSpecificOutput.additionalContext : '';
+  }
+  const cue = 'Remember this decision: We use pnpm for this project.';
+  assert.match(await hook('claude', cue), /Decision saved/u);
+  assert.match(await hook('claude', cue), /already saved/u);
+  assert.match(await hook('codex', 'How should I install dependencies here?'), /pnpm/u);
+  assert.equal(await hook('codex', 'How should I install dependencies here?', unrelated), '');
+  assert.equal(await hook('codex', 'My API key is testing here'), '');
+  assert.match(await hook('codex', 'Remember that we ship on Tuesday.'), /read only/u);
+  const hits = store.listMemories(work.id, { query: 'pnpm', limit: 2, offset: 0 }).items;
+  assert.equal(hits.length, 1);
+  assert.match(await hook('claude', 'Remember this decision: We use npm for this project.'), /related note/u);
+  assert.match(await hook('claude', 'Update decision ' + hits[0].id + ': We use yarn for this project.'), /Updated/u);
+  assert.match(await hook('codex', 'How should I install dependencies here?'), /yarn/u);
+  store.revokeGrant(user.id, req.agents.find(a => a.client === 'codex').id, Date.now());
+  assert.equal(await hook('codex', 'How should I install dependencies here?'), '');
+});

@@ -1,4 +1,4 @@
-import { hostedSetup, pairingRequest, privateFilePrompt, promptControl, serverName } from './setup.js';
+import { projectSetup, projectRequest, hostedSetup, pairingRequest, privateFilePrompt, promptControl, serverName } from './setup.js';
 
 const $ = selector => document.querySelector(selector);
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
@@ -91,7 +91,7 @@ async function openWorkspace(user) {
     $('#first-agent-access').replaceChildren(...accessFields());
     $('#page-title').focus();
   } else await refreshList();
-  if (app.remote) await checkPairing();
+  await checkPairing();
 }
 
 function currentProfile() {
@@ -564,7 +564,7 @@ async function refreshConnections() {
           element('span', {}, connection.lastSearchAt ? 'Last search ' + dateLong.format(connection.lastSearchAt) : 'No recorded search'),
           ...(active ? [element('span', {}, `Expires ${dateShort.format(connection.expiresAt)}`)] : []))),
       ...(active ? [element('div', { class: 'connection-actions' },
-        ...(app.remote ? [button('Set up', () => reopenSetup(connection))] : []),
+        ...(app.remote && !connection.project ? [button('Set up', () => reopenSetup(connection))] : []),
         button('Test recall', () => offerSample(connection)),
         button('Revoke', () => revokeConnection(connection, profileName), 'secondary delete-button', { 'aria-label': `Revoke ${connection.label}` }))] : []));
     }) : [empty('No agent connections yet', 'Create a connection to give an agent access to one profile.')]));
@@ -663,8 +663,14 @@ function showChatSetup(client, { connection }) {
 }
 
 async function checkPairing() {
-  const request = pairingRequest(location.hash || sessionStorage.getItem('memeriz-pair') || '');
+  const fragment = location.hash || sessionStorage.getItem('memeriz-pair') || '';
+  const project = projectRequest(fragment);
+  const request = pairingRequest(fragment);
   sessionStorage.removeItem('memeriz-pair');
+  if (project) {
+    history.replaceState(null, '', location.pathname);
+    return approveProject(project);
+  }
   if (!request) return;
   history.replaceState(null, '', location.pathname);
   const { client, owner, id, hash, deadline } = request;
@@ -685,6 +691,30 @@ async function checkPairing() {
         offerSample(connection, 'Connection approved');
       } });
   } catch (error) { notice(error.message, true); }
+}
+
+function showProjectSetup(profileId = app.profileId) {
+  const { command, prompt } = projectSetup(app.userId, profileId, location.origin);
+  dialog({ title: 'Connect a Git project', description: 'Run this from your project folder. Choose which installed agents can read or save decisions on the approval screen.',
+    controls: [copyField('Terminal command', command), element('details', { class: 'setup-details' },
+      element('summary', {}, 'Set up from agent chat'), promptControl(prompt))] });
+}
+
+function approveProject({ owner, profileId, project, deadline, agents: detected }) {
+  if (owner !== app.userId || deadline <= Date.now()) return notice('Run setup again from the signed-in workspace.', true);
+  const permissions = [['read', 'Read only'], ['write', 'Read and add'], ['edit', 'Read, add and edit'], ['off', 'Leave disconnected']];
+  const choices = detected.map(({ client, hash }) => field((client === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + hash.slice(0, 8).toUpperCase(),
+    select(client, permissions, 'read')));
+  dialog({ title: 'Link ' + project, description: 'Match the codes in Terminal. Selected agents use this profile to look up relevant notes on short prompts. Writes require an explicit request.',
+    controls: [field('Shared profile', select('profileId', app.profiles.map(p => [p.id, p.name]), profileId)), ...choices,
+      element('p', { class: 'muted' }, 'Access lasts 30 days. With two agents and a writer, setup saves a short connection-test note and verifies the other agent can find it.')],
+    action: 'Approve project', submit: async values => {
+      const agents = detected.filter(a => values[a.client] !== 'off').map(({ id, hash, client }) => ({ id, hash, client, permission: values[client] }));
+      if (!agents.length) throw new Error('Choose at least one agent to connect.');
+      await api('/project-approval', 'POST', { owner, profileId: values.profileId, project, deadline, agents });
+      openConnections();
+      notice('Approved. Return to Terminal for the project verification result.');
+    } });
 }
 
 async function reopenSetup(connection) {
@@ -713,14 +743,19 @@ async function createConnection({ client, profileId, permission, label }) {
 }
 
 function newConnection() {
-  const picker = select('client', agents);
+  const picker = select('client', [['project', 'Git project · Codex and Claude Code'], ...agents]);
   const label = input('label', '', { maxlength: '60', placeholder: 'e.g. Work laptop' });
   label.required = false;
-  dialog({ title: 'New agent connection', description: 'Choose the profile this agent can access for 30 days.',
-    controls: [field('Agent', picker), ...accessFields(),
+  const [profile, permission] = accessFields();
+  const nameGroup = element('div', {});
+  const toggle = () => { permission.hidden = nameGroup.hidden = picker.value === 'project'; };
+  picker.addEventListener('change', toggle);
+  toggle();
+  nameGroup.append(
       element('details', { class: 'setup-details' }, element('summary', {}, 'Name this connection'),
-        element('div', {}, field('Connection name (optional)', label)))],
-    action: 'Create connection', submit: createConnection,
+        element('div', {}, field('Connection name (optional)', label))));
+  dialog({ title: 'New agent connection', controls: [field('Connect', picker), profile, permission, nameGroup],
+    action: 'Continue', submit: values => values.client === 'project' ? showProjectSetup(values.profileId) : createConnection(values),
   });
 }
 
@@ -886,6 +921,7 @@ function openConnections() {
   void refreshConnections();
 }
 $('#connections-nav').addEventListener('click', openConnections);
+$('#project-setup').addEventListener('click', () => showProjectSetup());
 $('#first-agent-form').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -946,7 +982,7 @@ $('#dialog-form').addEventListener('submit', async event => {
 async function initialize() {
   if (location.pathname === '/connect') {
     // Preserve the request on our origin before any redirect to sign-in.
-    if (pairingRequest(location.hash)) sessionStorage.setItem('memeriz-pair', location.hash);
+    if (projectRequest(location.hash) || pairingRequest(location.hash)) sessionStorage.setItem('memeriz-pair', location.hash);
     location.replace('/app');
     return;
   }
@@ -979,7 +1015,7 @@ async function initialize() {
 void initialize();
 
 window.addEventListener('hashchange', () => {
-  if (app.remote && pairingRequest(location.hash)) { void checkPairing(); return; }
+  if (projectRequest(location.hash) || (app.remote && pairingRequest(location.hash))) { void checkPairing(); return; }
   const nextInvite = new URLSearchParams(location.hash.slice(1)).get('invite');
   if (!app.hosted && nextInvite && nextInvite !== invitation) {
     invitation = nextInvite;

@@ -10,6 +10,18 @@ Keep a private set of memories across Codex, Claude Code, Strands Stash, and oth
 
 [Open memrize.ai](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com) · [Download the local edition](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/download/memeriz.zip)
 
+## Share a Git project between Codex and Claude Code
+
+In the workspace, choose **Connect a Git project** during onboarding, or **Agent connections → New connection → Git project**. Run the command in the checkout you want to link, or copy the setup prompt into a chat in that checkout. This works with local and hosted workspaces on macOS and Linux with Git, Python 3.9+, and a current Codex or Claude Code CLI.
+
+The installer detects installed agents. Match their codes on the approval screen, choose one profile, and set each agent to read, add, edit, or disconnected. Both default to read only. To test a handoff, grant Claude Code **Read and add** and Codex **Read only**. Setup saves a connection-test note through the writer and verifies its ID through the reader. Start fresh chats. In Codex, use `/hooks` to review and trust the memrize.ai hook.
+
+In Claude, say **Remember this decision: We use pnpm for this project.** In Codex, ask **How should I install dependencies here?** The prompt hook searches the linked profile and supplies relevant notes before the agent answers. Exact repeats reuse the saved decision. If a related note exists, the hook offers to update it or save a separate decision. Editing requires edit permission. Uncued prompts only search.
+
+Each local checkout has its own binding in `~/.memrize/projects`. Subdirectories share it. Link other clones and worktrees explicitly. Running setup again lets you choose another profile. Existing manual MCP connections keep their own scopes. Removing a binding stops automatic recall in that checkout. Revoke its project connections from the dashboard to invalidate credentials. To uninstall hooks, remove the memrize.ai command from the user’s Codex `hooks.json` and Claude Code `settings.json`.
+
+Project lookups send search words from short, single-line prompts to the selected workspace. Prompts containing common credential patterns, URLs, or email addresses skip automatic lookup. Explicit saves send the decision text. The helper keeps credentials in private user files outside the repository. A disconnected or unavailable workspace lets ordinary chats continue.
+
 ## Run locally
 
 On the [homepage](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/welcome#local), choose **Copy local setup prompt** and paste it into a coding agent with terminal access on your computer. The prompt walks the agent through installing memrize.ai and opening your workspace.

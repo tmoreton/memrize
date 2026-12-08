@@ -16,7 +16,7 @@ fi
 cp README.md ROADMAP.md LICENSE package.json package-lock.json .gitignore "$folder/"
 cp src/*.js "$folder/src/"
 cp public/*.html public/*.css public/*.js "$folder/public/"
-cp public/connect.py "$folder/public/"
+cp public/*.py "$folder/public/"
 cp scripts/*.sh scripts/*.mjs "$folder/scripts/"
 cp infra/*.yaml "$folder/infra/"
 cp test/*.js "$folder/test/"

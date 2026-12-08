@@ -35,6 +35,11 @@ const invitationInput = z.strictObject({ email });
 const invitationToken = z.strictObject({ token: secret });
 const desktopSettings = z.strictObject({ profileId: id.nullable() });
 const desktopQuery = searchInput.extend({ limit: z.coerce.number().int().min(1).max(20).default(10) });
+const projectApproval = z.strictObject({
+  owner: id, profileId: id, project: profileInput.shape.name, deadline: z.number().int().safe(),
+  agents: z.array(z.strictObject({ client: z.enum(['codex', 'claude']), id, hash: z.string().regex(/^[a-f0-9]{64}$/u),
+    permission: grantInput.shape.permission })).min(1).max(2),
+});
 const empty = z.object({});
 const listOptions = z.object({
   q: query.optional(),
@@ -269,8 +274,8 @@ export function createApp(defaultStore, { hosted } = {}) {
       let hostedUser;
       if (hosted) response.setHeader('Strict-Transport-Security', 'max-age=31536000');
       if (method === 'GET') {
-        if (hosted?.remote && path === '/connect.py') {
-          const script = await readFile(new URL('connect.py', root), 'utf8');
+        if ((hosted?.remote && path === '/connect.py') || ((!hosted || hosted.remote) && path === '/project.py')) {
+          const script = await readFile(new URL(path.slice(1), root), 'utf8');
           response.setHeader('Content-Type', 'text/plain; charset=utf-8');
           return response.end(script.replace('"MEMERIZ_ORIGIN"', JSON.stringify(origin)));
         }
@@ -441,6 +446,18 @@ export function createApp(defaultStore, { hosted } = {}) {
       assert(parts[0] === 'api', 404, 'Page not found.');
       const user = hosted ? hostedUser : browserSession(store, request);
       assert(user, 401, 'Sign in to continue.');
+      if ((!hosted || hosted.remote) && method === 'POST' && path === '/api/project-approval') {
+        assert(request.headers.origin === origin, 403, 'Approve from your workspace.');
+        const { owner, profileId, project, deadline, agents } = parse(projectApproval, await readJson(request));
+        assert(owner === user.id && await store.profile(user.id, profileId), 403, 'Choose a profile in this account.');
+        assert(deadline > now && deadline <= now + 360_000, 410, 'Run setup again to get a fresh request.');
+        for (const key of ['client', 'id', 'hash']) {
+          assert(new Set(agents.map(agent => agent[key])).size === agents.length, 400, 'Duplicate agent in request.');
+        }
+        const grants = agents.map(agent => ({ ...agent, label: (agent.client === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + project }));
+        assert(await store.createProjectGrants(profileId, grants, now, now + GRANT_MS), 409, 'This request was already used. Check your terminal.');
+        return send(response, 204);
+      }
       if (hosted?.remote && parts[1] === 'remote-connections') {
         return await remoteConnections(request, response, parts, store, user, hosted.remote, now);
       }

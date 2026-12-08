@@ -1,6 +1,6 @@
 // Run with AWS credentials for the deployment. Creates an isolated, unmailed Cognito test account.
 import assert from 'node:assert/strict';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AdminCreateUserCommand, AdminDeleteUserCommand,
   CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
 import { accountClient } from '../public/account-client.js';
@@ -36,7 +36,7 @@ try {
   await accounts.session(AuthenticationResult.IdToken);
   async function api(path, method = 'GET', body) {
     const response = await fetch(origin + '/api' + path, { method, redirect: 'error',
-      headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+      headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
       body: body && JSON.stringify(body) });
     assert.ok(response.ok, `${method} ${path}: ${response.status}`);
     return response.status === 204 ? null : response.json();
@@ -88,9 +88,36 @@ try {
   assert.equal(edited.memory.version, 3);
   const page = await api(path + '/export');
   assert.equal(page.items.find(m => m.id === id).body, 'Dashboard edit.');
+  const { user } = await api('/session');
+  const clients = ['claude', 'codex'].map(client => {
+    const secret = randomBytes(32).toString('base64url');
+    const id = randomUUID();
+    return { client, id, secret, hash: createHash('sha256').update(secret).digest('hex'),
+      permission: client === 'claude' ? 'edit' : 'read' };
+  });
+  await api('/project-approval', 'POST', { owner: user.id, profileId: work.id, project: 'Smoke project',
+    deadline: Date.now() + 300000, agents: clients.map(({ secret, ...agent }) => agent) });
+  const paired = [];
+  for (const agent of clients) {
+    cleanup.push(() => api('/remote-connections/' + agent.id, 'DELETE'));
+    const client = new Client({ name: agent.client, version: '1.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', origin), {
+      requestInit: { headers: { Authorization: 'Bearer mz_' + user.id + '.' + agent.id + '.' + agent.secret } },
+    }));
+    cleanup.push(() => client.close());
+    paired.push(client);
+  }
+  const decision = { title: 'Package choice', body: 'We use pnpm for this project.', kind: 'Workflow', deduplicate: true };
+  const captured = await paired[0].callTool({ name: 'remember', arguments: decision });
+  const decisionId = captured.structuredContent.memory.id;
+  cleanup.push(() => api(path + '/memories/' + decisionId, 'DELETE'));
+  const replay = await paired[0].callTool({ name: 'remember', arguments: decision });
+  assert.equal(replay.structuredContent.memory.id, decisionId);
+  assert.equal((await search(paired[1], 'How should I install dependencies here?')).structuredContent.results[0].id, decisionId);
+  assert.deepEqual((await search(other, 'How should I install dependencies here?')).structuredContent.results, []);
   await revoke();
   await assert.rejects(reader.listTools());
-  console.log('Live Cognito login, cross-agent question recall, profile isolation, sample verification, edit attribution, export and revocation passed.');
+  console.log('Live Cognito login, cross-agent question recall, profile isolation, sample verification, edit attribution, grouped project approval, idempotent decision capture, package-manager recall, export and revocation passed.');
 } finally {
   try {
     for (const action of cleanup.reverse()) await action();
