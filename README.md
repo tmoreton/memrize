@@ -1,18 +1,18 @@
-# Memeriz
+# memrize.ai
 
 Keep a private set of memories across Codex, Claude Code, Strands Stash, and other MCP agents. From the dashboard you can create, search, edit, delete, or download memories by profile. Choose which profile and permissions each agent gets.
 
-| Use Memeriz | Get started |
+| Use memrize.ai | Get started |
 | --- | --- |
 | Free hosted workspace | Choose **Create free workspace** on the hosted landing page and verify your email. |
 | Free local workspace | Choose **Copy local setup prompt** on the landing page, or download the ZIP for manual installation. SQLite stores the memories on your computer. |
 | Your own AWS deployment | Run the deployment script below to get a generated HTTPS address with Cognito signup. |
 
-[Open Memeriz](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com) · [Download the local edition](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/download/memeriz.zip)
+[Open memrize.ai](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com) · [Download the local edition](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/download/memeriz.zip)
 
 ## Run locally
 
-On the [homepage](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/welcome#local), choose **Copy local setup prompt** and paste it into a coding agent with terminal access on your computer. The prompt walks the agent through installing Memeriz and opening your workspace.
+On the [homepage](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/welcome#local), choose **Copy local setup prompt** and paste it into a coding agent with terminal access on your computer. The prompt walks the agent through installing memrize.ai and opening your workspace.
 
 For manual setup, install Node.js 22.13 or later, then run the following commands. Use an email address you’ll remember for local sign-in.
 
@@ -44,9 +44,9 @@ From the extracted source or repository, run this command with AWS CLI credentia
 AWS_PROFILE=default AWS_REGION=us-east-2 sh scripts/deploy.sh
 ```
 
-The script installs the locked dependencies, runs the tests, packages the application, and creates or updates the **Memeriz** stack. It prints the AWS-generated HTTPS address after checking the landing page, download, account screens, and private API gates. A domain purchase and DNS setup are optional. Set `MEMERIZ_STACK` for a separate installation. AWS usage is billed to the deploying account. Run this script on macOS, Linux, or AWS CloudShell with Node.js 22.13+, npm, AWS CLI v2, and zip. In CloudShell, omit `AWS_PROFILE` to use the signed-in console identity.
+The script installs the locked dependencies, runs the tests, packages the application, and creates or updates the **Memeriz** CloudFormation stack. It prints the AWS-generated HTTPS address after checking the landing page, download, account screens, and private API gates. A domain purchase and DNS setup are optional. Set `MEMERIZ_STACK` for a separate installation. AWS usage is billed to the deploying account. Run this script on macOS, Linux, or AWS CloudShell with Node.js 22.13+, npm, AWS CLI v2, and zip. In CloudShell, omit `AWS_PROFILE` to use the signed-in console identity.
 
-Visitors choose **Create free workspace**, verify their email with a six-digit code, and sign in on Memeriz. The sign-in, signup, and password reset forms send credentials directly to Cognito. Memeriz verifies the resulting ID token before issuing a secure, HTTP-only browser session. Each account gets its own private profiles in DynamoDB. The deployment uses Cognito's default email delivery. For a public launch above the default daily email quota, configure Amazon SES and production sending access for the pool. [Cognito email delivery options](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-email.html)
+Visitors choose **Create free workspace**, verify their email with a six-digit code, and sign in on memrize.ai. The sign-in, signup, and password reset forms send credentials directly to Cognito. memrize.ai verifies the resulting ID token before issuing a secure, HTTP-only browser session. Each account gets its own private profiles in DynamoDB. The deployment uses Cognito's default email delivery. For a public launch above the default daily email quota, configure Amazon SES and production sending access for the pool. [Cognito email delivery options](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-email.html)
 
 ### Optional custom domain and private enrollment
 
@@ -155,7 +155,7 @@ Open the printed workspace URL and sign in using the temporary password in your 
 
 1. Open **Agent connections → New connection**, choose **Codex** or **Claude Code**, then select the profile and permissions. Read only is the default.
 2. Choose **Copy terminal command** and paste it into Terminal on the computer that runs your agent. Use Python 3.9+, curl, and the Codex or Claude Code CLI. To use chat instead, expand **Set up from agent chat** and copy the prompt. Both use the same command.
-3. Match the code in Terminal to the one on Memeriz, then choose **Approve connection**. If needed, sign in on the Memeriz page first. Wait for **Verified search_memory** in Terminal and open a new chat. **Read only** offers search and get, **Read and add** includes `remember`, and **Read, add and edit** includes version-checked `edit_memory`.
+3. Match the code in Terminal to the one on memrize.ai, then choose **Approve connection**. If needed, sign in on the memrize.ai page first. Wait for **Verified search_memory** in Terminal and open a new chat. **Read only** offers search and get, **Read and add** includes `remember`, and **Read, add and edit** includes version-checked `edit_memory`.
 
 Choose **Set up** on an existing active connection to install it on this computer, including one previously configured with OAuth. The command contains public identifiers. The installer generates a private device token locally and the dashboard approves its fingerprint for that connection. Revoking the connection removes access for all paired devices. Connections expire 30 days after creation.
 
@@ -169,7 +169,7 @@ url = "https://YOUR-WORKSPACE/mcp"
 auth = { bearer = { env = "MEMERIZ_TOKEN" } }
 ```
 
-Use `stash tool list <mount>` and `stash tool call <mount> memeriz/search_memory --input '{"query":"release"}'`. Memeriz stores the records and Stash calls the MCP tools. [Stash MCP source documentation](https://strandsagents.com/docs/user-guide/stash/sources/mcp/)
+Use `stash tool list <mount>` and `stash tool call <mount> memeriz/search_memory --input '{"query":"release"}'`. memrize.ai stores the records and Stash calls the MCP tools. [Stash MCP source documentation](https://strandsagents.com/docs/user-guide/stash/sources/mcp/)
 
 ### Existing desktop helper
 
