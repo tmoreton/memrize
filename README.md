@@ -12,7 +12,9 @@ Keep a private set of memories across Codex, Claude Code, Strands Stash, and oth
 
 ## Run locally
 
-Install Node.js 22.13 or later, then run the following commands. Use an email address you’ll remember for local sign-in.
+On the [homepage](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/#local), choose **Copy local setup prompt** and paste it into a coding agent with terminal access on your computer. The prompt walks the agent through installing Memeriz and opening your workspace.
+
+For manual setup, install Node.js 22.13 or later, then run the following commands. Use an email address you’ll remember for local sign-in.
 
 ```sh
 npm ci
@@ -26,7 +28,7 @@ The local server only listens on your computer and stores data in `.data/memory.
 
 Open a profile and use **Download profile JSON** to save all its full memory records, including notes outside the current search or visible page.
 
-For local agents, open **Agent connections → New connection**. Choose a profile and access level, then copy the Streamable HTTP URL and `Authorization` header into your MCP client. The default endpoint is `http://127.0.0.1:4317/mcp`. Keep `npm start` running. Revoke the connection from the dashboard when you’re done.
+For local agents, open **Agent connections → New connection**. Choose an agent, profile, and access level. Select **Save file & copy prompt** and paste the prompt into that agent on the same computer. The private JSON download contains the token. **Manual setup** also provides the Streamable HTTP URL and authorization header. The default endpoint is `http://127.0.0.1:4317/mcp`. Keep `npm start` running. Revoke the connection from the dashboard when you’re done.
 
 ## Deploy to your AWS account
 
@@ -145,24 +147,23 @@ Open the printed workspace URL and sign in using the temporary password in your 
 
 ## Connect Codex or Claude Code to your AWS workspace
 
-1. Open **Agent connections → New connection**. Name the connection, pick the profile and app, and create it. Make a separate connection for each app or computer you want to revoke independently.
-2. Choose **Agent token** for Codex, Claude Code, Strands Stash, or another client supporting Streamable HTTP and a bearer token. A token expires after 30 days and can be revoked independently. Set the token using a secret manager or a private environment variable named `MEMERIZ_TOKEN`. The dashboard gives you the HTTPS endpoint and client commands. **Read only** allows search and get. **Read and add** also exposes `remember`. **Read, add and edit** adds version-checked `edit_memory`.
-3. For a Stash mount, add this source to your mount configuration and make the token available in the daemon environment. Replace the URL with your workspace endpoint.
+1. Open **Agent connections → New connection**, choose **Codex** or **Claude Code**, then select the profile and permissions. Read only is the default.
+2. Choose **Create connection → Copy setup prompt** and paste it into that agent on your computer. The prompt configures a user-level MCP server. Approve the local configuration if prompted and sign in to your Memeriz account in the browser. Use a current Codex release or Claude Code 2.1.327 or later.
+3. The agent can verify the connection by listing its MCP tools. If prompted, start a fresh chat to load them. **Read only** offers search and get, **Read and add** includes `remember`, and **Read, add and edit** includes version-checked `edit_memory`.
 
-   ```toml
-   [sources.memeriz]
-   kind = "mcp"
-   description = "My saved memories"
-   url = "https://YOUR-WORKSPACE/mcp"
-   auth = { bearer = { env = "MEMERIZ_TOKEN" } }
-   ```
+Choose **Set up** on an existing active connection to copy its account-bound Codex or Claude Code prompt again. The prompt works only with the connection owner's OAuth sign-in. **Manual setup** offers the equivalent configuration. Revoke access from the same row. Connections expire 30 days after creation.
 
-   Use `stash tool list <mount>` and `stash tool call <mount> memeriz/search_memory --input '{"query":"release"}'`. Memeriz stores the records and Stash calls the MCP tools. Existing Stash files and agent chat history are separate. [Stash MCP source documentation](https://strandsagents.com/docs/user-guide/stash/sources/mcp/)
+For Stash or another bearer-token client choose **Other MCP client / Stash**. **Save file & copy prompt** downloads private credentials and copies instructions for the agent to apply on that computer. The token stays in the file. Keep it private. For manual Stash setup, put this source in your mount configuration and set `MEMERIZ_TOKEN` in the daemon environment.
 
-4. For OAuth, follow the setup and sign-in instructions shown in the dashboard. Use a current Codex release or Claude Code 2.1.327 or later. Keep the generated configuration in your user settings and outside project files. The connection key is shown once.
-5. Start a new session in the app and ask it to run `search_memory` for a known note. `get_memory` opens a full result. Both tools can read the selected profile.
+```toml
+[sources.memeriz]
+kind = "mcp"
+description = "My saved memories"
+url = "https://YOUR-WORKSPACE/mcp"
+auth = { bearer = { env = "MEMERIZ_TOKEN" } }
+```
 
-Revoke a connection from **Agent connections**. New requests using that key will be denied. Each connection expires 30 days after creation. Create a new connection when it expires or when you lose its key. OAuth tokens are separate from the connection key and the app can refresh them during that window.
+Use `stash tool list <mount>` and `stash tool call <mount> memeriz/search_memory --input '{"query":"release"}'`. Memeriz stores the records and Stash calls the MCP tools. [Stash MCP source documentation](https://strandsagents.com/docs/user-guide/stash/sources/mcp/)
 
 ### Existing desktop helper
 
