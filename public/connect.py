@@ -1,4 +1,4 @@
-"""Connect a local Codex or Claude Code installation to a Memeriz workspace."""
+"""Connect a local Codex or Claude Code installation to a memrize.ai workspace."""
 import contextlib
 import hashlib
 import json
@@ -40,7 +40,7 @@ def tools_available(credential):
     except HTTPError as error:
         if error.code == 403:
             return False
-        raise RuntimeError("Memeriz returned HTTP %s. Run setup again." % error.code) from None
+        raise RuntimeError("memrize.ai returned HTTP %s. Run setup again." % error.code) from None
 
 
 @contextlib.contextmanager
@@ -115,7 +115,7 @@ def connect(agent, owner, connection, cwd):
         deadline = int(time.time() + 300)
         link = "%s/connect#pair=%s.%s.%s.%s.%d" % (ORIGIN, agent, owner, connection, digest, deadline)
         fingerprint = digest[:8].upper()
-        print("Approve " + fingerprint[:4] + "-" + fingerprint[4:] + " in Memeriz. If your browser doesn’t open, visit:\n" + link, flush=True)
+        print("Approve " + fingerprint[:4] + "-" + fingerprint[4:] + " in memrize.ai. If your browser doesn’t open, visit:\n" + link, flush=True)
         webbrowser.open(link)
         while time.time() < deadline:
             if tools_available(credential):
@@ -149,18 +149,18 @@ def connect(agent, owner, connection, cwd):
         with codex_server(exe, cwd) as rpc:
             results = rpc("mcpServerStatus/list", {"serverName": name})
             if not any(s.get("name") == name and any("search_memory" in k for k in s.get("tools", {})) for s in results["data"]):
-                raise RuntimeError("Settings saved. Restart Codex and check its Memeriz tools.")
+                raise RuntimeError("Settings saved. Restart Codex and check its memrize.ai tools.")
     else:
         result = cli(exe, ["mcp", "get", name], cwd)
         if result.returncode or "Connected" not in result.stdout:
-            raise RuntimeError("Settings saved. Restart Claude Code and check its Memeriz tools.")
-    print("Connected. Verified search_memory. Open a new agent chat to use Memeriz.")
+            raise RuntimeError("Settings saved. Restart Claude Code and check its memrize.ai tools.")
+    print("Connected. Verified search_memory. Open a new agent chat to use memrize.ai.")
 
 
 if __name__ == "__main__":
     uuid = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
     if len(sys.argv) != 3 or sys.argv[1] not in ("codex", "claude") or not re.fullmatch(uuid + r"\." + uuid, sys.argv[2]):
-        sys.exit("Copy your connection command from Memeriz → Agent connections → Set up.")
+        sys.exit("Copy your connection command from memrize.ai → Agent connections → Set up.")
     try:
         if hasattr(signal, "SIGALRM"):
             def timed_out(signum, frame):

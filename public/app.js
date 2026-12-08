@@ -118,7 +118,7 @@ function showPage() {
   $('#setup-page').hidden = !setup;
   $('#page-action').hidden = setup;
   $('#page-title').textContent = setup ? 'Connect your first agent' : memories ? currentProfile()?.name ?? 'Profiles' : 'Agent connections';
-  document.title = $('#page-title').textContent + ' · Memeriz';
+  document.title = $('#page-title').textContent + ' · memrize.ai';
   const helperOnly = app.desktop && !app.remote;
   $('#page-description').textContent = setup ? 'Choose what your agent can access. Next, connect it from Terminal or agent chat.' : memories ? 'Save decisions, preferences, and notes for your agents.'
     : helperOnly ? 'Share one profile with Codex or Claude Code.' : 'Choose a profile for each connection.';
@@ -273,7 +273,7 @@ async function testRecall(memory) {
     const recipients = selected ? connections.filter(c => c.id === selected.id) : connections;
     if (!recipients.length) return notice('That connection is no longer active.', true);
     const agent = selected ? selected.label : 'an agent connected to ' + profile.name;
-    const prompt = `Use Memeriz get_memory with ID ${memory.id} in the ${profile.name} profile. Tell me what the saved memory says.`;
+    const prompt = `Use memrize.ai get_memory with ID ${memory.id} in the ${profile.name} profile. Tell me what the saved memory says.`;
     const baseline = new Map(recipients.map(c => [c.id, c.lastLookupAt ?? 0]));
     const status = element('p', { role: 'status', class: 'muted' }, 'Waiting for the agent to open this memory.');
     dialog({ title: 'Test agent recall', description: `Paste the prompt into ${agent}, then check the result here.`,
@@ -464,7 +464,7 @@ async function refreshConnections() {
               element('span', {}, profile ? profile.name : 'Access off'),
               ...(profile ? [element('span', { class: 'connection-status' }, 'Read only'), element('span', {}, profile.lastSearchAt ? 'Last search ' + dateLong.format(profile.lastSearchAt) : 'No recorded search')] : []))),
           ...(profile ? [button('Test recall', () => pickRecallMemory(profile.id, { id: 'desktop', label: 'Desktop helper' }))] : [])),
-        element('p', { class: 'muted' }, 'After sharing, sign in through the Memory Workspace MCP helper in your terminal.'));
+        element('p', { class: 'muted' }, 'After sharing, sign in through the memrize.ai MCP helper in your terminal.'));
       return;
     }
     const { connections } = await api(app.remote ? '/remote-connections' : '/connections');
@@ -543,7 +543,7 @@ function downloadJSON(filename, data) {
 
 function showFileSetup(client, connection, url, token) {
   const name = serverName(connection.id);
-  const filename = `memeriz-${connection.id}.json`;
+  const filename = `memrize-${connection.id}.json`;
   dialog({ title: 'Connect your agent',
     description: 'Use your agent’s chat or configure its MCP settings yourself. Save the private connection details before closing this window.',
     controls: [setupMethods(element('div', { class: 'setup-step' },
@@ -560,7 +560,7 @@ function showChatSetup(client, { connection }) {
   const content = element('div', { class: 'setup-instructions' });
   function update() {
     const { command, prompt } = hostedSetup(picker.value, connection.id, app.userId, location.origin);
-    content.replaceChildren(element('p', { class: 'muted' }, 'Paste this command into Terminal on your computer. When Memeriz opens, approve the matching code.'),
+    content.replaceChildren(element('p', { class: 'muted' }, 'Paste this command into Terminal on your computer. When memrize.ai opens, approve the matching code.'),
       copyField('Terminal command', command, true, 'Copy terminal command'),
       element('details', { class: 'setup-details' }, element('summary', {}, 'Set up from agent chat'),
         element('div', {}, promptControl(prompt))));
@@ -703,11 +703,11 @@ $('#import-file').addEventListener('change', async event => {
   if (!file || !profile) return;
   try {
     const data = JSON.parse(await file.text());
-    if (data?.format !== 'memeriz.v1' || !Array.isArray(data.memories)) throw new Error('Choose a Memeriz profile JSON export.');
+    if (data?.format !== 'memeriz.v1' || !Array.isArray(data.memories)) throw new Error('Choose a memrize.ai profile JSON export.');
     const unique = new Map();
     for (const [index, record] of data.memories.entries()) {
       if (typeof record?.title !== 'string' || typeof record.body !== 'string' || !kinds.includes(record.kind)) {
-        throw new Error(`Memory ${index + 1} is invalid. Choose a valid Memeriz export.`);
+        throw new Error(`Memory ${index + 1} is invalid. Choose a valid memrize.ai export.`);
       }
       const item = { title: record.title.normalize('NFC').trim(), body: record.body.normalize('NFC').trim(), kind: record.kind };
       unique.set(JSON.stringify(item), item);
@@ -763,7 +763,7 @@ $('#export').addEventListener('click', async () => {
       memories.push(...page.items);
       after = page.next;
     } while (after);
-    downloadJSON(`memeriz-${profile.name.replace(/[^\p{L}\p{N}_-]/gu, '-')}.json`, { format: 'memeriz.v1', profile, memories });
+    downloadJSON(`memrize-${profile.name.replace(/[^\p{L}\p{N}_-]/gu, '-')}.json`, { format: 'memeriz.v1', profile, memories });
     notice(`Downloaded ${memories.length} ${memories.length === 1 ? 'memory' : 'memories'} from ${profile.name}.`);
   } catch (error) { notice(error.message, true); }
   finally { control.disabled = false; }

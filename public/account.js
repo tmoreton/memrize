@@ -10,7 +10,7 @@ const email = el('email');
 const password = el('password');
 const code = el('code');
 const screens = {
-  '/login': ['Welcome back', 'Sign in to your Memeriz workspace.', 'Sign in'],
+  '/login': ['Welcome back', 'Sign in to your memrize.ai workspace.', 'Sign in'],
   '/signup': ['Create your workspace', 'One free account for the memories you share across agents.', 'Create account'],
   '/verify-email': ['Check your email', 'Enter the six-digit code from your verification email.', 'Verify email'],
   '/forgot-password': ['Forgot your password?', 'Enter your email address to request a reset code.', 'Send reset code'],
@@ -35,7 +35,7 @@ function render(path, notice = '', initial = false) {
   if (path !== location.pathname) history.replaceState(null, '', path);
   screen = path;
   const [title, description, action] = screens[path];
-  document.title = title + ' · Memeriz';
+  document.title = title + ' · memrize.ai';
   el('heading').textContent = title;
   el('intro').textContent = description;
   el('submit').textContent = action;
@@ -62,7 +62,7 @@ function render(path, notice = '', initial = false) {
   const link = document.createElement('a');
   link.href = path === '/login' ? '/signup' : '/login';
   link.textContent = path === '/login' ? 'Create an account' : 'Sign in';
-  const lead = path === '/login' ? 'New to Memeriz? ' : path === '/signup' ? 'Already have an account? ' : 'Back to ';
+  const lead = path === '/login' ? 'New to memrize.ai? ' : path === '/signup' ? 'Already have an account? ' : 'Back to ';
   el('switch').replaceChildren(lead, link);
   el('switch').hidden = path === '/login' && signup !== 'true';
   message('form-error');
