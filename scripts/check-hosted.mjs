@@ -45,9 +45,9 @@ try {
   const work = profiles.find(p => p.name === 'Work');
   assert.ok(work && profiles.some(p => p.name === 'Personal'));
   const path = '/profiles/' + work.id;
-  async function agent(permission) {
+  async function agent(permission, profileId = work.id) {
     const { key, connection } = await api('/remote-connections', 'POST', {
-      profileId: work.id, label: 'Smoke ' + permission, permission, authentication: 'token',
+      profileId, label: 'Smoke ' + permission, permission, authentication: 'token',
     });
     const revoke = () => api('/remote-connections/' + connection.id, 'DELETE');
     cleanup.push(revoke);
@@ -56,27 +56,41 @@ try {
       requestInit: { headers: { Authorization: 'Bearer ' + key } },
     }));
     cleanup.push(() => client.close());
-    return { client, revoke };
+    return { client, revoke, id: connection.id };
   }
-  const { client: reader, revoke } = await agent('read');
+  const { client: reader, revoke, id: readerId } = await agent('read');
   const { client: writer } = await agent('edit');
   assert.deepEqual((await reader.listTools()).tools.map(t => t.name), ['search_memory', 'get_memory']);
-  const input = { title: 'Shared memory check', body: 'Initial content.', kind: 'Note' };
+  const input = { title: 'My dogs name is Jack', body: 'Initial content.', kind: 'Fact' };
   const added = await writer.callTool({ name: 'remember', arguments: input });
   const { id, version } = added.structuredContent.memory;
   cleanup.push(() => api(path + '/memories/' + id, 'DELETE'));
   await writer.callTool({ name: 'edit_memory', arguments: { ...input, id, version, body: 'Updated content.' } });
   const read = await reader.callTool({ name: 'get_memory', arguments: { id } });
   assert.equal(read.structuredContent.memory.body, 'Updated content.');
-  const found = await reader.callTool({ name: 'search_memory', arguments: { query: 'shared' } });
+  const search = (client, query) => client.callTool({ name: 'search_memory', arguments: { query } });
+  const found = await search(reader, 'What’s my dog’s name?');
   assert.equal(found.structuredContent.results[0].id, id);
+  const { client: other } = await agent('read', profiles.find(p => p.name === 'Personal').id);
+  assert.deepEqual((await search(other, 'whats my dogs name')).structuredContent.results, []);
+  const list = await api(path + '/memories');
+  assert.equal(list.items.find(m => m.id === id).lastEditor, 'Smoke edit');
+  const sample = await api(path + '/recall-sample', 'POST', {});
+  cleanup.push(() => api(path + '/memories/' + sample.id, 'DELETE'));
+  assert.equal((await api(path + '/recall-sample', 'POST', {})).id, sample.id);
+  const receipt = async () => (await api(path + '/agent-access')).connections.find(c => c.id === readerId);
+  await search(writer, sample.question);
+  assert.ok(!(await receipt()).sampleSearchAt);
+  assert.equal((await search(reader, sample.question)).structuredContent.results[0].id, sample.id);
+  await search(reader, 'nonexistent');
+  assert.equal((await receipt()).sampleSearchId, sample.id);
   const edited = await api(path + '/memories/' + id, 'PATCH', { ...input, version: 2, body: 'Dashboard edit.' });
   assert.equal(edited.memory.version, 3);
   const page = await api(path + '/export');
   assert.equal(page.items.find(m => m.id === id).body, 'Dashboard edit.');
   await revoke();
   await assert.rejects(reader.listTools());
-  console.log('Live Cognito login, two agent connections, create, edit, search, export and revocation passed.');
+  console.log('Live Cognito login, cross-agent question recall, profile isolation, sample verification, edit attribution, export and revocation passed.');
 } finally {
   try {
     for (const action of cleanup.reverse()) await action();

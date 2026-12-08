@@ -386,16 +386,25 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
 }
 
 let refreshTimer;
+let lastForegroundCheck = 0;
 function refreshOnReturn() {
   clearTimeout(refreshTimer);
   if (document.hidden || $('#workspace').hidden) return;
   refreshTimer = setTimeout(() => {
+    lastForegroundCheck = Date.now();
     if (app.page === 'memories' && !$('#more').disabled) void refreshList({ preserveCount: true });
     if (app.page === 'connections') void refreshConnections();
   }, 150);
 }
 
+window.addEventListener('pageshow', refreshOnReturn);
 window.addEventListener('focus', refreshOnReturn);
+// Some embedded browsers resume without a window focus event.
+function refreshOnInteraction() {
+  if (Date.now() - lastForegroundCheck > 30_000) refreshOnReturn();
+}
+$('#workspace').addEventListener('pointerdown', refreshOnInteraction);
+$('#workspace').addEventListener('focusin', refreshOnInteraction);
 document.addEventListener('visibilitychange', refreshOnReturn);
 
 function options(values) {
