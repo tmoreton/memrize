@@ -99,3 +99,20 @@ test('passwordless entry points require a same-origin POST to exchange a link fo
   assert.match(ok.cookies[0], /HttpOnly/u);
   assert.equal(redeemed, 1);
 });
+
+test('sign-in emails identify the intended recipient in the fragment and preserve the manual code', async t => {
+  const { handler } = await import('../src/sign-in-message.js');
+  const original = process.env.MEMORY_PUBLIC_ORIGIN;
+  process.env.MEMORY_PUBLIC_ORIGIN = 'https://mem.example.test';
+  t.after(() => { if (original === undefined) delete process.env.MEMORY_PUBLIC_ORIGIN; else process.env.MEMORY_PUBLIC_ORIGIN = original; });
+  const email = 'reader+sample@example.test';
+  const event = { triggerSource: 'CustomMessage_Authentication', request: { userAttributes: { email }, codeParameter: '{####}' }, response: {} };
+  const sent = await handler(event);
+  const link = new URL(sent.response.emailMessage.match(/href="([^"]+)"/u)[1].replace('&amp;', '&').replace('{####}', '12345678'));
+  assert.equal(link.origin + link.pathname, 'https://mem.example.test/email-link');
+  assert.equal(link.search, '');
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(link.hash.slice(1))), { code: '12345678', email });
+  assert.ok(sent.response.emailMessage.includes('<strong>{####}</strong>'));
+  const invite = { ...event, triggerSource: 'CustomMessage_AdminCreateUser', response: {} };
+  assert.deepEqual((await handler(invite)).response, {});
+});

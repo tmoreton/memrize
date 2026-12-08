@@ -68,6 +68,7 @@ Conditions:
   UseEdge: !And [!Condition CustomDomain, !Not [!Equals [!Ref ReleaseKey, '']]]
   OpenSignup: !Equals [!Ref PublicSignup, 'true']
   HasRelease: !Not [!Equals [!Ref ReleaseKey, '']]
+  PersonalizedEmail: !And [!Condition MagicLinks, !Condition HasRelease]
   HasRemoteMcp: !Not [!Equals [!Ref CodexCallbackId, '']]
 
 Resources:
@@ -369,6 +370,39 @@ Resources:
             Action: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem']
             Resource: !GetAtt EmailChallenges.Arn
 
+  SignInMessageRole:
+    Type: AWS::IAM::Role
+    Condition: PersonalizedEmail
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: 'sts:AssumeRole'
+
+  SignInMessage:
+    Type: AWS::Lambda::Function
+    Condition: PersonalizedEmail
+    Properties:
+      Runtime: nodejs22.x
+      Role: !GetAtt SignInMessageRole.Arn
+      Handler: src/sign-in-message.handler
+      Code: {S3Bucket: !Ref Assets, S3Key: !Ref ReleaseKey}
+      Environment:
+        Variables:
+          MEMORY_PUBLIC_ORIGIN: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
+
+  InvokeSignInMessage:
+    Type: AWS::Lambda::Permission
+    Condition: PersonalizedEmail
+    Properties:
+      FunctionName: !Ref SignInMessage
+      Principal: cognito-idp.amazonaws.com
+      Action: lambda:InvokeFunction
+      SourceAccount: !Ref 'AWS::AccountId'
+      SourceArn: !GetAtt CognitoPool.Arn
+
   CognitoPool:
     Type: AWS::Cognito::UserPool
     DeletionPolicy: Retain
@@ -386,22 +420,9 @@ Resources:
         - !Ref 'AWS::NoValue'
       MfaConfiguration: !If [MagicLinks, OPTIONAL, 'OFF']
       EnabledMfas: !If [MagicLinks, [EMAIL_OTP], !Ref 'AWS::NoValue']
-      EmailAuthenticationSubject: !If [MagicLinks, 'Your memrize.ai sign-in link', !Ref 'AWS::NoValue']
-      EmailAuthenticationMessage: !If
-        - MagicLinks
-        - !Sub
-          - >-
-            <html lang="en"><body style="margin:0;background:#f7f7f7;color:#171717">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 12px">
-            <table role="presentation" bgcolor="#ffffff" width="100%" style="max-width:480px;border:1px solid #ddd;border-radius:14px">
-            <tr><td style="padding:32px;font:16px/1.55 Arial,sans-serif;color:#171717">
-            <strong>memrize.ai</strong><h1 style="font:normal 32px/1.2 Georgia,serif">Open your workspace</h1>
-            <p>Your sign-in link is good for 15 minutes.</p>
-            <p><a ses:no-track="" href="${WorkspaceUrl}/email-link#code={####}" style="display:inline-block;padding:12px 22px;background:#171717;color:white;border-radius:8px;text-decoration:none">Sign in to memrize.ai</a></p>
-            <p>You can also enter this code on the sign-in page: <strong>{####}</strong></p>
-            <p style="font-size:13px;color:#666">If you didn’t request this email, you can ignore it.</p>
-            </td></tr></table></td></tr></table></body></html>
-          - WorkspaceUrl: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
+      LambdaConfig: !If
+        - PersonalizedEmail
+        - {CustomMessage: !GetAtt SignInMessage.Arn}
         - !Ref 'AWS::NoValue'
       UserPoolTier: PLUS
       IssuerConfiguration: {Type: ORIGINAL}

@@ -6,15 +6,20 @@ const signedInKey = 'memrize-email-completed';
 const fromLink = location.pathname === '/email-link';
 const raw = location.hash;
 if (projectRequest(raw) || pairingRequest(raw)) sessionStorage.setItem('memeriz-pair', raw);
-let linkCode = fromLink && /^#code=[0-9]{6,8}$/u.test(raw) ? raw.slice(6) : '';
+const link = new URLSearchParams(fromLink ? raw.slice(1) : '');
+let linkCode = /^[0-9]{6,8}$/u.test(link.get('code') || '') ? link.get('code') : '';
+const recipient = link.get('email')?.trim().toLowerCase() || '';
+const validRecipient = recipient.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(recipient);
+if (link.has('email') && !validRecipient) linkCode = '';
 if (raw) history.replaceState(null, '', location.pathname);
 let pending;
 try {
   pending = JSON.parse(localStorage.getItem(pendingKey));
   if (!(pending?.expires > Date.now())) pending = null;
 } catch { pending = null; }
-let address = pending?.email || '';
-let screen = linkCode ? 'confirm' : pending ? 'waiting' : 'request';
+let address = (linkCode && validRecipient ? recipient : pending?.email) || '';
+const sameBrowser = !!linkCode && !!pending?.email && pending.email === address;
+let screen = linkCode ? (address ? 'confirm' : 'legacy') : pending ? 'waiting' : 'request';
 let busy = false;
 el('email').value = address;
 
@@ -27,10 +32,11 @@ function render(focus = false) {
   const manual = screen === 'code';
   const confirm = screen === 'confirm';
   const request = screen === 'request';
-  el('heading').textContent = waiting || manual ? 'Check your email' : confirm ? 'Open your workspace' : 'Continue with email';
+  const legacy = screen === 'legacy';
+  el('heading').textContent = waiting || manual ? 'Check your email' : confirm || legacy ? 'Open your workspace' : 'Continue with email';
   el('intro').textContent = waiting || manual ? 'We sent a sign-in link to ' + address + '. It’s good for 15 minutes.'
-    : confirm ? 'Confirm the address where you received this link.' : 'We’ll email you a link to open your workspace.';
-  el('email-field').hidden = el('email').disabled = !(request || confirm);
+    : confirm ? 'Continue as ' + address + '.' : legacy ? 'This older link needs the address where you received it.' : 'We’ll email you a link to open your workspace.';
+  el('email-field').hidden = el('email').disabled = !(request || legacy);
   el('code-field').hidden = el('code').disabled = !manual;
   el('code').required = manual;
   el('submit').hidden = waiting;
@@ -39,7 +45,7 @@ function render(focus = false) {
   el('resend').hidden = !(waiting || manual);
   el('change').hidden = request;
   el('account-form').hidden = false;
-  if (focus) (manual ? el('code') : waiting ? el('heading') : el('email')).focus();
+  if (focus) (manual ? el('code') : waiting ? el('heading') : confirm ? el('submit') : el('email')).focus();
 }
 async function api(path, body) {
   const response = await fetch('/api/auth/email/' + path, { method: 'POST', credentials: 'same-origin', redirect: 'error',
@@ -71,20 +77,23 @@ async function requestLink(resend = false) {
   render(true);
   if (resend) showMessage('status', 'Use your most recent email. You can request one new link per minute.');
 }
+async function finish() {
+  const email = (screen === 'legacy' ? el('email').value : address).trim().toLowerCase();
+  await api('finish', { email, code: linkCode || el('code').value.trim() });
+  linkCode = '';
+  try {
+    if (JSON.parse(localStorage.getItem(pendingKey))?.email === email) localStorage.removeItem(pendingKey);
+    localStorage.setItem(signedInKey, JSON.stringify({ email, time: Date.now() }));
+    localStorage.removeItem(signedInKey);
+  } catch {}
+  location.replace('/app');
+}
 el('account-form').addEventListener('submit', event => {
   event.preventDefault();
   void run(async () => {
     if (screen === 'request') return requestLink();
     if (screen === 'waiting') return;
-    const email = (screen === 'confirm' ? el('email').value : address).trim().toLowerCase();
-    await api('finish', { email, code: screen === 'confirm' ? linkCode : el('code').value.trim() });
-    linkCode = '';
-    try {
-      localStorage.removeItem(pendingKey);
-      localStorage.setItem(signedInKey, JSON.stringify({ email, time: Date.now() }));
-      localStorage.removeItem(signedInKey);
-    } catch {}
-    location.replace('/app');
+    await finish();
   });
 });
 el('enter-code').addEventListener('click', () => { screen = 'code'; render(true); });
@@ -101,4 +110,11 @@ window.addEventListener('storage', event => {
   }
 });
 render();
+if (sameBrowser) {
+  el('intro').textContent = 'Signing you in…';
+  void run(async () => {
+    try { await finish(); }
+    catch (error) { render(); throw error; }
+  });
+}
 if (fromLink && !linkCode) showMessage('form-error', 'Open the full link from your email, or request a new one.');
