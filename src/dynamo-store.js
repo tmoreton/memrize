@@ -66,6 +66,13 @@ export class DynamoStore {
 
   async ensureProfiles() {
     const profiles = await this.profiles(this.userId);
+    if (!profiles.length) {
+      await this.client.send(new UpdateCommand({
+        TableName: this.table, Key: this.key('SETTINGS#ONBOARDING'),
+        UpdateExpression: 'SET agentSetupPending = if_not_exists(agentSetupPending, :pending)',
+        ExpressionAttributeValues: { ':pending': true },
+      }));
+    }
     const existing = new Set(profiles.map(profile => profile.name.toLowerCase()));
     for (const name of DEFAULT_PROFILES) {
       if (!existing.has(name.toLowerCase())) await this.ensureDefaultProfile(name);
@@ -110,6 +117,19 @@ export class DynamoStore {
     return preference?.profileId ? this.profile(this.userId, preference.profileId) : null;
   }
 
+  async agentSetupPending() {
+    return (await this.read('SETTINGS#ONBOARDING'))?.agentSetupPending === true;
+  }
+
+  completedSetupUpdate() {
+    return { TableName: this.table, Key: this.key('SETTINGS#ONBOARDING'),
+      UpdateExpression: 'SET agentSetupPending = :pending', ExpressionAttributeValues: { ':pending': false } };
+  }
+
+  async dismissAgentSetup() {
+    await this.client.send(new UpdateCommand(this.completedSetupUpdate()));
+  }
+
   async setAgentProfile(profileId) {
     await this.client.send(new UpdateCommand({
       TableName: this.table, Key: this.key('SETTINGS#DESKTOP'),
@@ -128,7 +148,7 @@ export class DynamoStore {
   async createRemoteConnection({ profileId, label, permission, authentication }, tokenHash, now, expiresAt) {
     const id = randomUUID();
     const connection = { id, profileId, label, permission, authentication, tokenHash, createdAt: now, expiresAt };
-    return await this.transact([this.put(remoteKey(id), connection)]) ? connection : null;
+    return await this.transact([this.put(remoteKey(id), connection), { Update: this.completedSetupUpdate() }]) ? connection : null;
   }
 
   async revokeRemoteConnection(id, now) {

@@ -63,6 +63,9 @@ export class Store {
       CREATE INDEX IF NOT EXISTS grants_by_profile ON grants(profile_id, created_at DESC);
     `);
     this.transaction(() => {
+      if (!this.db.prepare('PRAGMA table_info(users)').all().some(column => column.name === 'agent_setup_pending')) {
+        this.db.exec('ALTER TABLE users ADD COLUMN agent_setup_pending INTEGER NOT NULL DEFAULT 0');
+      }
       if (!this.db.prepare("PRAGMA table_info(grants)").all().some(column => column.name === 'can_edit')) {
         this.db.exec('ALTER TABLE grants ADD COLUMN can_edit INTEGER NOT NULL DEFAULT 0');
       }
@@ -120,7 +123,7 @@ export class Store {
       const invitation = this.lookupInvite(hash, now);
       if (!invitation || this.userByEmail(invitation.email)) return null;
       const user = { id: randomUUID(), email: invitation.email, role: invitation.role };
-      this.db.prepare('INSERT INTO users (id, email, role, password_hash) VALUES (?, ?, ?, ?)')
+      this.db.prepare('INSERT INTO users (id, email, role, password_hash, agent_setup_pending) VALUES (?, ?, ?, ?, 1)')
         .run(user.id, user.email, user.role, passwordHash);
       for (const name of DEFAULT_PROFILES) this.createProfile(user.id, name, now);
       this.addSession(user.id, sessionHash, sessionExpires);
@@ -145,6 +148,14 @@ export class Store {
 
   profiles(userId) {
     return this.db.prepare(`SELECT id, name FROM profiles WHERE user_id = ? ORDER BY created_at, rowid`).all(userId);
+  }
+
+  agentSetupPending(userId) {
+    return Boolean(this.db.prepare('SELECT agent_setup_pending FROM users WHERE id = ?').get(userId)?.agent_setup_pending);
+  }
+
+  dismissAgentSetup(userId) {
+    this.db.prepare('UPDATE users SET agent_setup_pending = 0 WHERE id = ?').run(userId);
   }
 
   profile(userId, profileId) {
@@ -223,8 +234,11 @@ export class Store {
 
   createGrant(profileId, { label, permission }, hash, now, expiresAt) {
     const id = randomUUID();
-    this.db.prepare(`INSERT INTO grants (id, profile_id, label, permission, token_hash, created_at, expires_at, can_edit)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, profileId, label, permission === 'edit' ? 'write' : permission, hash, now, expiresAt, Number(permission === 'edit'));
+    this.transaction(() => {
+      this.db.prepare(`INSERT INTO grants (id, profile_id, label, permission, token_hash, created_at, expires_at, can_edit)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, profileId, label, permission === 'edit' ? 'write' : permission, hash, now, expiresAt, Number(permission === 'edit'));
+      this.db.prepare('UPDATE users SET agent_setup_pending = 0 WHERE id = (SELECT user_id FROM profiles WHERE id = ?)').run(profileId);
+    });
     return { id, profileId, label, permission, createdAt: now, expiresAt, revokedAt: null };
   }
 

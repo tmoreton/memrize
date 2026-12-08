@@ -424,9 +424,15 @@ export function createApp(defaultStore, { hosted } = {}) {
         }
       }
       if (method === 'GET' && path === '/api/session') return send(response, 200, { user });
+      if (method === 'POST' && path === '/api/onboarding/dismiss') {
+        parse(empty, await readJson(request));
+        await store.dismissAgentSetup(user.id);
+        return send(response, 204);
+      }
       if (method === 'GET' && path === '/api/profiles') {
         if (hosted) await store.ensureProfiles();
-        return send(response, 200, { profiles: await store.profiles(user.id) });
+        const [profiles, agentSetupPending] = await Promise.all([store.profiles(user.id), store.agentSetupPending(user.id)]);
+        return send(response, 200, { profiles, agentSetupPending });
       }
       if (method === 'POST' && path === '/api/profiles') {
         const { name } = parse(profileInput, await readJson(request));
