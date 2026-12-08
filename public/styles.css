@@ -131,6 +131,14 @@ dialog::backdrop { background: var(--overlay); }
 .dialog-header h2 { font-size: 22px; letter-spacing: -.035em; }
 .dialog-header p { margin-top: 5px; }
 .dialog-content { padding: 16px 0; display: grid; gap: 13px; }
+.dialog-field > :is(input, select, textarea) { width: 100%; }
+.dialog-field > :is(input, select) { height: 44px; }
+.dialog-field:has(> select) { position: relative; }
+.dialog-field > select { -webkit-appearance: none; appearance: none; padding-right: 36px; cursor: pointer; }
+.dialog-field:has(> select)::after {
+  content: ''; position: absolute; right: 15px; bottom: 20px; width: 7px; height: 7px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none;
+}
 .dialog-field textarea { resize: vertical; min-height: 135px; line-height: 1.5; }
 .dialog-actions, .dialog-extra { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .dialog-extra:not(:empty) { float: left; justify-content: flex-start; }

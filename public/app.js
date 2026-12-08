@@ -157,6 +157,18 @@ function badge(kind) {
   return element('span', { class: 'badge', 'data-kind': kind }, kind);
 }
 
+function titleFromBody(body) {
+  const line = body.normalize('NFC').trim().split(/[\r\n\u2028\u2029]/u, 1)[0].replace(/\s+/gu, ' ').trimEnd();
+  if (line.length <= 120) return line;
+  // The API limit counts UTF-16 units. Keep a whole character before the ellipsis.
+  return line.slice(0, 119).replace(/[\uD800-\uDBFF]$/u, '').trimEnd() + '…';
+}
+
+function sameCaption(title, text) {
+  const caption = value => value.replace(/\s+/gu, ' ').trim().replace(/[.!?]$/u, '');
+  return caption(title) === caption(text);
+}
+
 function renderList(loading = false) {
   const list = $('#memory-list');
   const filtered = $('#search').value.trim() || $('#kind-filter').value;
@@ -179,12 +191,13 @@ function renderList(loading = false) {
     click: () => void loadMemory(memory.id),
   }, element('div', { class: 'row-top' }, element('span', { class: 'row-title' }, memory.title),
     element('time', { class: 'row-date', datetime: new Date(memory.updatedAt).toISOString() }, dateShort.format(memory.updatedAt))),
-  element('span', { class: 'row-preview' }, memory.preview), badge(memory.kind))));
+  ...(sameCaption(memory.title, memory.preview) ? [] : [element('span', { class: 'row-preview' }, memory.preview)]),
+  badge(memory.kind))));
 }
 
 function showMemory(memory) {
   dialog({
-    title: memory.title, description: `${currentProfile().name} · ${memory.kind}`,
+    title: sameCaption(memory.title, memory.body) ? 'Memory' : memory.title, description: `${currentProfile().name} · ${memory.kind}`,
     controls: [element('div', { class: 'memory-details' },
       element('p', { class: 'memory-body' }, memory.body),
       element('p', { class: 'meta' }, `Saved by ${memory.sourceLabel} · Updated ${dateLong.format(memory.updatedAt)}`))],
@@ -272,10 +285,15 @@ function memoryEditor(memory) {
   textArea.value = memory?.body ?? '';
   dialog({
     title: memory ? 'Edit memory' : 'New memory', description: `Profile · ${currentProfile().name}`,
-    controls: [field('Title', input('title', memory?.title, { maxlength: '120', placeholder: 'A short, searchable title' })),
-      field('Type', select('kind', kinds.map(kind => [kind, kind]), memory?.kind)), field('Memory', textArea)],
+    controls: [field('Memory', textArea), field('Type', select('kind', kinds.map(kind => [kind, kind]), memory?.kind))],
     action: 'Save memory',
     submit: async values => {
+      if (!values.body.trim()) {
+        textArea.focus();
+        throw new Error('Enter a memory before saving.');
+      }
+      const keepTitle = memory && (memory.body === values.body || !sameCaption(memory.title, titleFromBody(memory.body)));
+      values.title = keepTitle ? memory.title : titleFromBody(values.body);
       if (memory) await api(`${memoriesPath(profileId)}/${memory.id}`, 'PATCH', { ...values, version: memory.version });
       else await api(memoriesPath(profileId), 'POST', values);
       $('#search').value = '';
