@@ -407,6 +407,15 @@ Resources:
       RefreshTokenValidity: 30
       TokenValidityUnits: {AccessToken: minutes, IdToken: minutes, RefreshToken: days}
 
+  RemoteMcpResource:
+    Type: AWS::Cognito::UserPoolResourceServer
+    Condition: HasRemoteMcp
+    Properties:
+      UserPoolId: !Ref CognitoPool
+      Identifier: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}/mcp', !Sub '${Api.ApiEndpoint}/mcp']
+      Name: Memeriz MCP
+      Scopes: [{ScopeName: connect, ScopeDescription: Connect an agent to a shared Memeriz profile}]
+
   RemoteMcpClient:
     Type: AWS::Cognito::UserPoolClient
     Condition: HasRemoteMcp
@@ -417,7 +426,7 @@ Resources:
       SupportedIdentityProviders: [COGNITO]
       AllowedOAuthFlowsUserPoolClient: true
       AllowedOAuthFlows: [code]
-      AllowedOAuthScopes: [openid]
+      AllowedOAuthScopes: [openid, !Sub '${RemoteMcpResource}/connect']
       CallbackURLs:
         - 'http://localhost:4318/callback'
         - !Sub 'http://localhost:4319/callback/${CodexCallbackId}'
