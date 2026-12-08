@@ -181,7 +181,7 @@ async function remoteMcp(request, response, hosted) {
     event: 'remote_mcp_access', actor: subject, status: response.statusCode,
   })));
   if (!subject) {
-    response.setHeader('WWW-Authenticate', `Bearer resource_metadata="${hosted.origin}${remoteMetadataPath}", scope="openid"`);
+    response.setHeader('WWW-Authenticate', `Bearer resource_metadata="${hosted.origin}${remoteMetadataPath}", scope="openid ${hosted.remote.resource}/connect"`);
   }
   assert(subject, 401, 'Sign in to the workspace through your MCP client.');
   if (request.method !== 'POST') {
@@ -272,7 +272,7 @@ export function createApp(defaultStore, { hosted } = {}) {
         if (hosted.remote && method === 'GET' && path === remoteMetadataPath) {
           return send(response, 200, {
             resource: hosted.remote.resource, authorization_servers: [hosted.remote.issuer],
-            scopes_supported: ['openid'], bearer_methods_supported: ['header'],
+            scopes_supported: ['openid', `${hosted.remote.resource}/connect`], bearer_methods_supported: ['header'],
           });
         }
         if (hosted.remote && path === remoteMcpPath) return await remoteMcp(request, response, hosted);
