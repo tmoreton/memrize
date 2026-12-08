@@ -12,6 +12,7 @@ import { activeRemoteConnection, authorizedRemoteConnection, setupReference, pub
 const root = new URL('../public/', import.meta.url);
 const assets = new Map([
   ['/app', ['index.html', 'text/html; charset=utf-8']],
+  ['/connect', ['index.html', 'text/html; charset=utf-8']],
   ['/setup.js', ['setup.js', 'text/javascript; charset=utf-8']],
   ['/landing.js', ['landing.js', 'text/javascript; charset=utf-8']],
   ['/landing.css', ['landing.css', 'text/css; charset=utf-8']],
