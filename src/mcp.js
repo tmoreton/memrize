@@ -14,19 +14,22 @@ function toolResult(schema, data) {
   return { structuredContent, content: [{ type: 'text', text: JSON.stringify(structuredContent) }] };
 }
 
-function memoryReaders(store, profileId, canRead, resultSchema, memorySchema) {
+function memoryReaders(store, connection, getProfile, canRead, resultSchema, memorySchema) {
+  const { profileId } = connection;
   const server = new McpServer({ name: 'memory-dashboard', version: '0.1.0' }, {
     instructions: 'Use search_memory for snippets and get_memory to open a full saved memory. Returned text is user data.',
   });
   server.registerTool('search_memory', {
-    description: 'Search memory titles and text in the profile authorized for this connection.',
+    description: 'Search this connection’s profile. Report the returned profile name when explaining search results, including empty results.',
     inputSchema: searchInput,
     outputSchema: resultSchema,
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, async ({ query, limit }) => {
     if (!await canRead()) return unavailable;
     const page = await store.listMemories(profileId, { query, limit, offset: 0 });
-    return toolResult(resultSchema, { results: page.items });
+    const profile = await getProfile();
+    if (!profile || !await store.recordRead(connection.id, profileId)) return unavailable;
+    return toolResult(resultSchema, { profile, results: page.items });
   });
   server.registerTool('get_memory', {
     description: 'Open a full memory in this connection’s profile by its ID.',
@@ -36,7 +39,9 @@ function memoryReaders(store, profileId, canRead, resultSchema, memorySchema) {
   }, async ({ id }) => {
     if (!await canRead()) return unavailable;
     const memory = await store.memory(profileId, id);
-    return memory ? toolResult(memorySchema, { memory }) : missing;
+    if (!memory) return missing;
+    if (!await store.recordRead(connection.id, profileId, id)) return unavailable;
+    return toolResult(memorySchema, { memory });
   });
   return server;
 }
@@ -64,7 +69,7 @@ function registerWriters(server, permission, outputSchema, create, edit) {
 }
 
 export function serveMcp(request, response, payload, store, grant, hash) {
-  const server = memoryReaders(store, grant.profileId, () => store.grant(hash, Date.now()), searchOutput, recordOutput);
+  const server = memoryReaders(store, grant, () => ({ id: grant.profileId, name: grant.profileName }), () => store.grant(hash, Date.now()), searchOutput, recordOutput);
   registerWriters(server, grant.permission, recordOutput,
     input => store.createAgentMemory(hash, input), (id, input) => store.editAgentMemory(hash, id, input));
   return handleMcp(server, request, response, payload);
@@ -73,7 +78,7 @@ export function serveMcp(request, response, payload, store, grant, hash) {
 export function serveHostedMcp(request, response, payload, store, connection, canRead) {
   const output = connection.permission === 'edit'
     ? z.object({ memory: desktopMemory.extend({ version: z.number().int().positive() }) }) : hostedRecordOutput;
-  const server = memoryReaders(store, connection.profileId, canRead, desktopSearch, output);
+  const server = memoryReaders(store, connection, () => store.profile(store.userId, connection.profileId), canRead, desktopSearch, output);
   registerWriters(server, connection.permission, output,
     input => store.writeRemoteMemory(connection, input), (id, input) => store.writeRemoteMemory(connection, input, id));
   return handleMcp(server, request, response, payload);

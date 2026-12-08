@@ -26,7 +26,7 @@ const fields = {
 export const memoryRecord = z.strictObject({ ...fields, body: z.string().min(1).max(4_000) });
 export const memorySummary = z.strictObject({ ...fields, preview: z.string().max(320) });
 export const searchInput = z.strictObject({ query, limit: z.number().int().min(1).max(20).default(10) });
-export const searchOutput = z.strictObject({ results: z.array(memorySummary).max(20) });
+export const searchOutput = z.strictObject({ profile: z.object({ id, name: text(40) }), results: z.array(memorySummary).max(20) });
 
 function agentText(value) {
   let cleaned = value.replace(/[\u{E0000}-\u{E007F}\uD800-\uDFFF]/gu, '');
@@ -40,5 +40,5 @@ function agentText(value) {
 const agentJsonText = limit => z.string().max(limit).overwrite(agentText);
 const agentFields = { id, kind, title: agentJsonText(120) };
 export const desktopMemory = z.object({ ...agentFields, body: agentJsonText(4_000) });
-export const desktopSearch = z.object({ results: z.array(z.object({ ...agentFields, preview: agentJsonText(320) })).max(20) });
+export const desktopSearch = z.object({ profile: z.object({ id, name: agentJsonText(40) }), results: z.array(z.object({ ...agentFields, preview: agentJsonText(320) })).max(20) });
 export const desktopProfile = z.object({ id, name: agentJsonText(40) });

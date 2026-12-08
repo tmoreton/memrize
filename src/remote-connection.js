@@ -10,8 +10,8 @@ export function codexCallbackId(origin) {
     .digest().subarray(0, 9).toString('base64url');
 }
 
-export function publicConnection({ id, profileId, label, permission = 'read', authentication = 'oauth', createdAt, expiresAt, revokedAt }) {
-  return { id, profileId, label, permission, authentication, createdAt, expiresAt, revokedAt: revokedAt ?? null };
+export function publicConnection({ id, profileId, label, permission = 'read', authentication = 'oauth', createdAt, expiresAt, revokedAt, lastSearchAt, lastLookupAt, lastLookupId }) {
+  return { id, profileId, label, permission, authentication, createdAt, expiresAt, lastSearchAt, lastLookupAt, lastLookupId, revokedAt: revokedAt ?? null };
 }
 
 export function activeRemoteConnection(connection) {

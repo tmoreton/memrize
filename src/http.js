@@ -6,6 +6,7 @@ import { email, password, secret, id, query, kind, profileInput, memoryInput, ed
 import { LOCAL_HOST } from './local-config.js';
 import { token, digest, verifyPassword, hashPassword, browserToken, agentToken, sessionCookie,
   SESSION_SECONDS, INVITE_MS, GRANT_MS } from './security.js';
+import { contentKey } from './workspace-records.js';
 import { serveHostedMcp, serveMcp } from './mcp.js';
 import { activeRemoteConnection, authorizedRemoteConnection, setupReference, publicConnection, remoteMcpPath, remoteMetadataPath } from './remote-connection.js';
 
@@ -61,14 +62,14 @@ function parse(schema, value) {
   throw new HttpError(400, field ? `Check ${String(field)}. ${issue.message}` : 'Check the request fields.');
 }
 
-async function readJson(request) {
+async function readJson(request, limit = maxBytes) {
   assert(request.headers['content-type']?.split(';')[0].trim() === 'application/json', 415, 'Use application/json.');
-  assert(Number(request.headers['content-length'] ?? 0) <= maxBytes, 413, 'The request is too large.');
+  assert(Number(request.headers['content-length'] ?? 0) <= limit, 413, 'The request is too large.');
   const chunks = [];
   let size = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    assert(size <= maxBytes, 413, 'The request is too large.');
+    assert(size <= limit, 413, 'The request is too large.');
     chunks.push(chunk);
   }
   try {
@@ -166,12 +167,14 @@ async function serveDesktopApi(request, response, url, hosted) {
   if (operation === 'search') {
     const options = parse(desktopQuery, Object.fromEntries(url.searchParams));
     const page = await store.listMemories(profile.id, { ...options, offset: 0 });
-    return send(response, 200, desktopSearch.parse({ results: page.items }));
+    assert(await store.recordRead(null, profile.id), 403, 'The shared profile changed.');
+    return send(response, 200, desktopSearch.parse({ profile, results: page.items }));
   }
   const memoryPath = /^\/api\/agent\/memories\/([^/]+)$/u.exec(url.pathname);
   assert(memoryPath, 404, 'Route not found.');
   const memory = await store.memory(profile.id, parse(id, memoryPath[1]));
   assert(memory, 404, 'Memory not found in the shared profile.');
+  assert(await store.recordRead(null, profile.id, memory.id), 403, 'The shared profile changed.');
   return send(response, 200, { memory: desktopMemory.parse(memory) });
 }
 
@@ -374,11 +377,14 @@ export function createApp(defaultStore, { hosted } = {}) {
       if (parts[0] === 'api' && parts[1] === 'agent' && parts[2] === 'memories') {
         const { grant, hash } = await requireAgentAccess(request, response, store);
         if (method === 'GET' && parts.length === 3) {
-          return send(response, 200, await store.listMemories(grant.profileId, queryOptions(url)));
+          const page = await store.listMemories(grant.profileId, queryOptions(url));
+          assertAgentAccess(response, await store.recordRead(grant.id, grant.profileId));
+          return send(response, 200, { ...page, profile: { id: grant.profileId, name: grant.profileName } });
         }
         if (method === 'GET' && parts.length === 4) {
           const memory = await store.memory(grant.profileId, parse(id, parts[3]));
           assert(memory, 404, 'Memory not found.');
+          assertAgentAccess(response, await store.recordRead(grant.id, grant.profileId, memory.id));
           return send(response, 200, { memory });
         }
         if (method === 'POST' && parts.length === 3) {
@@ -479,6 +485,39 @@ export function createApp(defaultStore, { hosted } = {}) {
       if (parts[1] === 'profiles' && parts.length >= 4) {
         const profileId = parse(id, parts[2]);
         assert(await store.profile(user.id, profileId), 404, 'Profile not found.');
+        if (parts.length === 4 && parts[3] === 'agent-access' && method === 'GET') {
+          const grants = hosted ? (hosted.remote ? (await store.remoteConnections()).map(publicConnection) : []) : await store.grants(user.id);
+          const connections = grants.filter(g => g.profileId === profileId && !g.revokedAt && g.expiresAt > now);
+          const desktop = hosted?.desktopEnabled && await store.agentProfile();
+          if (desktop?.id === profileId) connections.push({ label: 'Desktop helper', permission: 'read', id: 'desktop',
+            lastSearchAt: desktop.lastSearchAt, lastLookupAt: desktop.lastLookupAt, lastLookupId: desktop.lastLookupId });
+          return send(response, 200, { connections });
+        }
+        if (parts[3] === 'import' && parts.length === 4 && method === 'POST') {
+          const { memories, preview } = parse(z.strictObject({ preview: z.boolean(), memories: z.array(memoryInput).min(1).max(25) }),
+            await readJson(request, 512 * 1024));
+          const unique = [...new Map(memories.map(item => [contentKey(item), item])).values()];
+          const added = await store.importMemories(profileId, unique, preview, user.email, now);
+          assert(added !== null, 409, 'Another import is in progress. Retry this file.');
+          return send(response, 200, { added, skipped: memories.length - added });
+        }
+        if (parts[3] === 'memories' && parts.length === 6 && parts[5] === 'history') {
+          const memoryId = parse(id, parts[4]);
+          const versions = await store.history(profileId, memoryId);
+          assert(versions, 404, 'Memory not found.');
+          if (method === 'GET') return send(response, 200, { versions });
+          if (method === 'POST') {
+            const version = z.number().int().positive();
+            const input = parse(z.strictObject({ version, restore: version }), await readJson(request));
+            assert(versions[0].version === input.version, 409, 'This memory changed. Reopen history before restoring.');
+            const previous = versions.slice(1).find(row => row.version === input.restore);
+            assert(previous, 404, 'That earlier version is unavailable.');
+            const { body, title, kind } = previous;
+            const memory = await store.editMemory(profileId, memoryId, { body, title, kind, version: input.version }, now, user.email);
+            assert(memory, 409, 'This memory changed. Reopen history before restoring.');
+            return send(response, 200, { memory });
+          }
+        }
         if (parts[3] === 'export' && parts.length === 4 && method === 'GET') {
           const cursor = url.searchParams.get('after');
           return send(response, 200, await store.exportPage(profileId, cursor && parse(id, cursor)));
@@ -502,7 +541,7 @@ export function createApp(defaultStore, { hosted } = {}) {
           assert(memory, 404, 'Memory not found.');
           if (method === 'GET') return send(response, 200, { memory });
           if (method === 'PATCH') {
-            const edited = await store.editMemory(profileId, memoryId, parse(editInput, await readJson(request)), now);
+            const edited = await store.editMemory(profileId, memoryId, parse(editInput, await readJson(request)), now, user.email);
             assert(edited, 409, 'This memory changed. Reopen it before saving.');
             return send(response, 200, { memory: edited });
           }

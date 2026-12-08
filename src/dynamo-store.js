@@ -1,12 +1,25 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { GetCommand, QueryCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
-import { DEFAULT_PROFILES, summarizeMemory } from './workspace-records.js';
+import { DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, contentKey } from './workspace-records.js';
 
 function fields(row) {
   if (!row) return null;
   const { pk, sk, ...record } = row;
   return record;
+}
+
+function visibleMemory(record) {
+  if (!record) return null;
+  const { history, editor, ...memory } = record;
+  return memory;
+}
+
+function importedId(key, attempt) {
+  const bytes = createHash('sha256').update(JSON.stringify([key, attempt])).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 15) | 128;
+  bytes[8] = (bytes[8] & 63) | 128;
+  return bytes.toString('hex').replace(/^(........)(....)(....)(....)(............)$/u, '$1-$2-$3-$4-$5');
 }
 
 function canceled(error) {
@@ -39,12 +52,13 @@ export class DynamoStore {
     return fields(Item);
   }
 
-  async readPrefix(prefix) {
+  async readPrefix(prefix, projection) {
     const records = [];
     const pages = paginateQuery({ client: this.client }, {
       TableName: this.table, ConsistentRead: true,
       KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
       ExpressionAttributeValues: { ':pk': this.pk, ':prefix': prefix },
+      ...projection,
     });
     for await (const page of pages) records.push(...(page.Items ?? []).map(fields));
     return records;
@@ -114,7 +128,11 @@ export class DynamoStore {
 
   async agentProfile() {
     const preference = await this.read('SETTINGS#DESKTOP');
-    return preference?.profileId ? this.profile(this.userId, preference.profileId) : null;
+    if (!preference?.profileId) return null;
+    const profile = await this.profile(this.userId, preference.profileId);
+    if (!profile) return null;
+    const { lastSearchAt, lastLookupAt, lastLookupId } = preference;
+    return { ...profile, lastSearchAt, lastLookupAt, lastLookupId };
   }
 
   async agentSetupPending() {
@@ -133,7 +151,7 @@ export class DynamoStore {
   async setAgentProfile(profileId) {
     await this.client.send(new UpdateCommand({
       TableName: this.table, Key: this.key('SETTINGS#DESKTOP'),
-      UpdateExpression: 'SET profileId = :profile',
+      UpdateExpression: 'SET profileId = :profile REMOVE lastSearchAt, lastLookupAt, lastLookupId',
       ExpressionAttributeValues: { ':profile': profileId },
     }));
   }
@@ -201,7 +219,7 @@ export class DynamoStore {
     });
     matches.sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id));
     const end = offset + limit;
-    return { items: matches.slice(offset, end).map(summarizeMemory), nextOffset: matches.length > end ? end : null };
+    return { items: matches.slice(offset, end).map(row => summarizeMemory(visibleMemory(row))), nextOffset: matches.length > end ? end : null };
   }
 
   async exportPage(profileId, after) {
@@ -211,10 +229,58 @@ export class DynamoStore {
       ExpressionAttributeValues: { ':pk': this.pk, ':prefix': memoryPrefix(profileId) },
       ...(after ? { ExclusiveStartKey: this.key(memoryKey(profileId, after)) } : {}),
     }));
-    return { items: Items.map(fields), next: LastEvaluatedKey?.sk.slice(memoryPrefix(profileId).length) ?? null };
+    return { items: Items.map(row => visibleMemory(fields(row))), next: LastEvaluatedKey?.sk.slice(memoryPrefix(profileId).length) ?? null };
   }
 
-  memory(profileId, id) { return this.read(memoryKey(profileId, id)); }
+  async memory(profileId, id) { return visibleMemory(await this.read(memoryKey(profileId, id))); }
+
+  async history(profileId, id) {
+    const row = await this.read(memoryKey(profileId, id));
+    return row && [snapshot(row, row.editor), ...(row.history ?? [])];
+  }
+
+  async recordRead(connectionId, profileId, memoryId) {
+    const now = Date.now();
+    try {
+      await this.client.send(new UpdateCommand({
+        TableName: this.table, Key: this.key(connectionId ? remoteKey(connectionId) : 'SETTINGS#DESKTOP'),
+        ConditionExpression: 'profileId = :profile' + (connectionId ? ' AND attribute_not_exists(revokedAt) AND expiresAt > :now' : ''),
+        UpdateExpression: memoryId ? 'SET lastLookupAt = :now, lastLookupId = :id' : 'SET lastSearchAt = :now',
+        ExpressionAttributeValues: { ':now': now, ':profile': profileId, ...(memoryId ? { ':id': memoryId } : {}) },
+      }));
+      return true;
+    } catch (error) { if (canceled(error)) return false; throw error; }
+  }
+
+  async importMemories(profileId, items, preview, actor, now) {
+    for (let retry = 0; retry < 4; retry++) {
+      const rows = await this.readPrefix(memoryPrefix(profileId), {
+        ProjectionExpression: 'id, #kind, #title, #body',
+        ExpressionAttributeNames: { '#kind': 'kind', '#title': 'title', '#body': 'body' },
+      });
+      const contents = new Set(rows.map(contentKey));
+      const ids = new Set(rows.map(row => row.id));
+      const writes = [];
+      for (const item of items) {
+        const key = contentKey(item);
+        if (contents.has(key)) continue;
+        let attempt = 0;
+        let id = importedId(key, attempt);
+        while (ids.has(id)) id = importedId(key, ++attempt);
+        ids.add(id);
+        contents.add(key);
+        writes.push(this.put(memoryKey(profileId, id), { ...item, id, source: 'user', sourceLabel: actor, createdAt: now, updatedAt: now, version: 1 }));
+      }
+      if (preview || !writes.length) return writes.length;
+      try {
+        if (await this.transact(writes)) return writes.length;
+      } catch (error) {
+        if (error.name !== 'TransactionCanceledException' || !error.CancellationReasons?.some(r => r.Code === 'TransactionConflict')) throw error;
+      }
+      await delay(40 * 2 ** retry);
+    }
+    return null;
+  }
 
   async createMemory(profileId, input, source, sourceLabel, now) {
     const id = randomUUID();
@@ -232,14 +298,7 @@ export class DynamoStore {
     } };
     if (memoryId) {
       if (connection.permission !== 'edit') return null;
-      const previous = await this.memory(connection.profileId, memoryId);
-      if (!previous || previous.version !== input.version) return null;
-      const memory = { ...previous, ...input, version: input.version + 1, updatedAt: now };
-      const put = this.put(memoryKey(connection.profileId, memoryId), memory);
-      put.Put.ConditionExpression = '#version = :version';
-      put.Put.ExpressionAttributeNames = { '#version': 'version' };
-      put.Put.ExpressionAttributeValues = { ':version': input.version };
-      return await this.transact([check, put]) ? memory : null;
+      return this.editMemory(connection.profileId, memoryId, input, now, connection.label, [check]);
     }
     if (!['write', 'edit'].includes(connection.permission)) return null;
     const memory = { ...input, id: randomUUID(), source: 'agent', sourceLabel: connection.label,
@@ -247,17 +306,17 @@ export class DynamoStore {
     return await this.transact([check, this.put(memoryKey(connection.profileId, memory.id), memory)]) ? memory : null;
   }
 
-  async editMemory(profileId, id, { title, body, kind, version }, now) {
-    try {
-      const { Attributes } = await this.client.send(new UpdateCommand({
-        TableName: this.table, Key: this.key(memoryKey(profileId, id)), ReturnValues: 'ALL_NEW',
-        ConditionExpression: 'version = :version',
-        UpdateExpression: 'SET #title = :title, #body = :body, #kind = :kind, updatedAt = :now, version = :next',
-        ExpressionAttributeNames: { '#title': 'title', '#body': 'body', '#kind': 'kind' },
-        ExpressionAttributeValues: { ':title': title, ':body': body, ':kind': kind, ':now': now, ':version': version, ':next': version + 1 },
-      }));
-      return fields(Attributes);
-    } catch (error) { if (canceled(error)) return null; throw error; }
+  async editMemory(profileId, id, input, now, editor, checks = []) {
+    const key = memoryKey(profileId, id);
+    const row = await this.read(key);
+    if (!row || row.version !== input.version) return null;
+    const memory = { ...visibleMemory(row), ...input, updatedAt: now, version: input.version + 1 };
+    const history = priorVersions(row.history ?? [], snapshot(row, row.editor));
+    const put = this.put(key, { ...memory, history, editor });
+    put.Put.ConditionExpression = '#version = :version';
+    put.Put.ExpressionAttributeNames = { '#version': 'version' };
+    put.Put.ExpressionAttributeValues = { ':version': input.version };
+    return await this.transact([...checks, put]) ? memory : null;
   }
 
   deleteMemory(profileId, id) {

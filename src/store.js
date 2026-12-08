@@ -2,12 +2,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DEFAULT_PROFILES, summarizeMemory } from './workspace-records.js';
+import { DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions } from './workspace-records.js';
 
 const memoryColumns = `m.id, m.title, m.body, m.kind, m.source, m.source_label AS sourceLabel,
   m.created_at AS createdAt, m.updated_at AS updatedAt, m.version`;
 const grantColumns = `g.id, g.profile_id AS profileId, g.label, CASE WHEN g.can_edit = 1 THEN 'edit' ELSE g.permission END AS permission, g.created_at AS createdAt,
-  g.expires_at AS expiresAt, g.revoked_at AS revokedAt`;
+  g.expires_at AS expiresAt, g.revoked_at AS revokedAt, g.last_search AS lastSearchAt, g.last_lookup AS lastLookupAt, g.last_memory AS lastLookupId`;
 
 export class Store {
   constructor(path) {
@@ -68,6 +68,12 @@ export class Store {
       }
       if (!this.db.prepare("PRAGMA table_info(grants)").all().some(column => column.name === 'can_edit')) {
         this.db.exec('ALTER TABLE grants ADD COLUMN can_edit INTEGER NOT NULL DEFAULT 0');
+      }
+      if (!this.db.prepare('PRAGMA table_info(grants)').all().some(column => column.name === 'last_search')) {
+        this.db.exec('ALTER TABLE grants ADD COLUMN last_search INTEGER; ALTER TABLE grants ADD COLUMN last_lookup INTEGER; ALTER TABLE grants ADD COLUMN last_memory TEXT;');
+      }
+      if (!this.db.prepare('PRAGMA table_info(memories)').all().some(column => column.name === 'history')) {
+        this.db.exec("ALTER TABLE memories ADD COLUMN history TEXT NOT NULL DEFAULT '[]'; ALTER TABLE memories ADD COLUMN edited_by TEXT;");
       }
     });
   }
@@ -208,7 +214,7 @@ export class Store {
   editAgentMemory(hash, id, input) {
     return this.transaction(() => {
       const grant = this.grant(hash, Date.now());
-      return grant?.permission === 'edit' ? this.editMemory(grant.profileId, id, input, Date.now()) : null;
+      return grant?.permission === 'edit' ? this.editMemory(grant.profileId, id, input, Date.now(), grant.label) : null;
     });
   }
 
@@ -222,10 +228,40 @@ export class Store {
     });
   }
 
-  editMemory(profileId, id, input, now) {
-    const result = this.db.prepare(`UPDATE memories SET title = ?, body = ?, kind = ?, updated_at = ?, version = version + 1
-      WHERE profile_id = ? AND id = ? AND version = ?`).run(input.title, input.body, input.kind, now, profileId, id, input.version);
+  history(profileId, id) {
+    const row = this.db.prepare(`SELECT ${memoryColumns}, m.history, m.edited_by AS editor FROM memories m
+      WHERE m.profile_id = ? AND m.id = ?`).get(profileId, id);
+    return row && [snapshot(row, row.editor), ...JSON.parse(row.history)];
+  }
+
+  editMemory(profileId, id, input, now, editor) {
+    const [previous, ...older] = this.history(profileId, id) ?? [];
+    if (!previous || previous.version !== input.version) return null;
+    const result = this.db.prepare(`UPDATE memories SET title = ?, body = ?, kind = ?, updated_at = ?, version = version + 1,
+      history = ?, edited_by = ? WHERE profile_id = ? AND id = ? AND version = ?`)
+      .run(input.title, input.body, input.kind, now, JSON.stringify(priorVersions(older, previous)), editor ?? null, profileId, id, input.version);
     return result.changes ? this.memory(profileId, id) : null;
+  }
+
+  importMemories(profileId, items, preview, actor, now) {
+    return this.transaction(() => {
+      const exists = this.db.prepare('SELECT 1 FROM memories WHERE profile_id = ? AND kind = ? AND title = ? AND body = ? LIMIT 1');
+      let added = 0;
+      for (const item of items) {
+        if (exists.get(profileId, item.kind, item.title, item.body)) continue;
+        if (!preview) this.createMemory(profileId, item, 'user', actor, now);
+        added++;
+      }
+      return added;
+    });
+  }
+
+  recordRead(connectionId, profileId, memoryId) {
+    const now = Date.now();
+    const update = memoryId ? 'last_lookup = ?, last_memory = ?' : 'last_search = ?';
+    const args = memoryId ? [now, memoryId] : [now];
+    return this.db.prepare(`UPDATE grants SET ${update} WHERE id = ? AND profile_id = ? AND revoked_at IS NULL AND expires_at > ?`)
+      .run(...args, connectionId, profileId, now).changes > 0;
   }
 
   deleteMemory(profileId, id) {
@@ -244,11 +280,11 @@ export class Store {
 
   grants(userId) {
     return this.db.prepare(`SELECT ${grantColumns}, p.name AS profileName FROM grants g
-      JOIN profiles p ON p.id = g.profile_id WHERE p.user_id = ? ORDER BY g.created_at DESC, g.rowid DESC LIMIT 100`).all(userId);
+      JOIN profiles p ON p.id = g.profile_id WHERE p.user_id = ? ORDER BY g.created_at DESC, g.rowid DESC`).all(userId);
   }
 
   grant(hash, now) {
-    return this.db.prepare(`SELECT ${grantColumns}, p.user_id AS userId FROM grants g JOIN profiles p ON p.id = g.profile_id
+    return this.db.prepare(`SELECT ${grantColumns}, p.user_id AS userId, p.name AS profileName FROM grants g JOIN profiles p ON p.id = g.profile_id
       WHERE g.token_hash = ? AND g.revoked_at IS NULL AND g.expires_at > ?`).get(hash, now);
   }
 
