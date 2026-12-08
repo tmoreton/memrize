@@ -8,6 +8,7 @@
   <title>Memeriz · Shared memory for your agents</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/landing.css">
+  <script type="module" src="/landing.js"></script>
 </head>
 <body class="landing">
   <header class="site-header">
@@ -20,7 +21,7 @@
       <p>Save a decision in Claude Code. Pick it up in Codex.<br class="wide-break"> Keep your notes, preferences, and workflows in one place.</p>
       <div class="hero-actions">
         <a class="button primary" href="{{startUrl}}">{{startLabel}} <span aria-hidden="true">↗</span></a>
-        <a class="button secondary" href="{{downloadUrl}}" download>Download locally <span aria-hidden="true">↓</span></a>
+        <a class="button secondary" href="#local">Run locally <span aria-hidden="true">↓</span></a>
       </div>
     </section>
     <figure class="preview" aria-label="Example of a shared Work profile">
@@ -40,12 +41,13 @@
       <article><h2>Export your memories</h2><p>Download a profile as JSON, including full notes, sources, and timestamps.</p></article>
     </section>
     <section id="local" class="local">
-      <div><h2>Run it locally.</h2><p>Use the same workspace on your computer with Node.js 22.13+ and SQLite.</p>
-        <a href="{{downloadUrl}}" class="text-link">Download source ZIP <span aria-hidden="true">↓</span></a></div>
-      <div class="terminal"><pre><code>cd memeriz
+      <div><h2>Run it locally.</h2><p>Paste the setup prompt into Codex or Claude Code to install Memeriz on your computer. Your memories stay in a local SQLite database.</p>
+        <div id="local-prompt"></div>
+        <a id="local-download" href="{{downloadUrl}}" class="text-link" download>Download source ZIP <span aria-hidden="true">↓</span></a></div>
+      <div class="terminal"><h3>Install manually</h3><pre><code>cd memeriz
 npm ci
 npm run invite -- you@example.com
-npm start</code></pre><p>Open the one-time link printed in your terminal.</p></div>
+npm start</code></pre><p>Use Node.js 22.13 or later. Open the one-time link printed in your terminal.</p></div>
     </section>
   </main>
   <footer><a href="/welcome" class="wordmark">Memeriz</a><span>Apache 2.0</span></footer>

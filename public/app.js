@@ -1,3 +1,5 @@
+import { hostedSetup, privateFilePrompt, promptControl, serverName } from './setup.js';
+
 const $ = selector => document.querySelector(selector);
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
 const app = { profiles: [], profileId: null, page: 'memories', items: [], nextOffset: null, hosted: false, desktop: false, remote: false };
@@ -240,7 +242,7 @@ function dialog({ title, description = '', controls = [], extra = [], action = '
   confirm.hidden = !submit;
   $('#dialog-cancel').textContent = submit ? 'Cancel' : 'Done';
   if (!modal.open) modal.showModal();
-  const firstField = $('#dialog-content input:not([readonly]), #dialog-content textarea, #dialog-content select');
+  const firstField = $('#dialog-content .prompt-control button') ?? $('#dialog-content input:not([readonly]), #dialog-content textarea, #dialog-content select');
   if (firstField) firstField.focus();
   else $('#dialog-cancel').focus();
 }
@@ -350,7 +352,9 @@ async function refreshConnections() {
           element('span', {}, profileName ?? 'Profile'), element('span', {}, permission === 'edit' ? 'Read, add and edit' : permission === 'write' ? 'Read and add' : 'Read only'),
           element('span', { class: active ? 'connection-status' : '' }, status),
           ...(active ? [element('span', {}, `Expires ${dateShort.format(connection.expiresAt)}`)] : []))),
-      ...(active ? [button('Revoke', () => revokeConnection(connection, profileName), 'secondary delete-button', { 'aria-label': `Revoke ${connection.label}` })] : []));
+      ...(active ? [element('div', { class: 'connection-actions' },
+        ...(app.remote ? [button('Set up', () => reopenSetup(connection))] : []),
+        button('Revoke', () => revokeConnection(connection, profileName), 'secondary delete-button', { 'aria-label': `Revoke ${connection.label}` }))] : []));
     }) : [empty('No agent connections yet', 'Create a connection to give an agent access to one profile.')]));
     if (app.remote && app.desktop) {
       $('#connection-list').append(button('Manage existing helper access', manageDesktopAccess));
@@ -378,66 +382,77 @@ async function manageDesktopAccess() {
   }
 }
 
+const agents = [['codex', 'Codex'], ['claude', 'Claude Code'], ['token', 'Other MCP client / Stash']];
+
+function manualSetup(...controls) {
+  return element('details', { class: 'setup-details' }, element('summary', {}, 'Manual setup'), element('div', {}, ...controls));
+}
+
+function downloadJSON(filename, data) {
+  const file = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(file);
+  const link = element('a', { href: url, download: filename });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+function showFileSetup(client, connection, url, token) {
+  const name = serverName(connection.id);
+  const filename = `memeriz-${connection.id}.json`;
+  dialog({ title: 'Connect your agent',
+    description: 'Save the private connection file, then paste the copied prompt into your agent on this computer. The file contains the access token.',
+    controls: [promptControl(privateFilePrompt(client, name, filename), {
+      label: 'Save file & copy prompt', beforeCopy: () => downloadJSON(filename, { url, token }),
+    }), manualSetup(copyField('MCP URL', url), copyField('Authorization header', `Bearer ${token}`),
+      ...(!app.hosted ? [copyField('REST URL', `${location.origin}/api/agent/memories`)] : []))] });
+}
+
+function showChatSetup(client, { connection, setup }) {
+  const picker = select('client', agents.slice(0, 2), client);
+  const content = element('div', { class: 'setup-instructions' });
+  function update() {
+    const selected = picker.value;
+    const { name, config, prompt } = hostedSetup(selected, connection.id, setup);
+    const command = selected === 'claude' ? `claude mcp add-json ${name} '${config}' --scope user` : null;
+    content.replaceChildren(promptControl(prompt), manualSetup(
+      command ? copyField('Setup command', command, true) : copyField('Codex user configuration', config, true),
+      copyField('Sign-in command', `${selected} mcp login ${name}`)));
+  }
+  picker.addEventListener('change', update);
+  update();
+  dialog({ title: 'Set up your agent',
+    description: 'Paste the prompt into a chat on your computer. Your agent will configure the connection and open Memeriz sign-in.',
+    controls: [field('Agent', picker), content] });
+}
+
+async function reopenSetup(connection) {
+  try {
+    const details = await api(`/remote-connections/${connection.id}/setup`);
+    showChatSetup(/claude/iu.test(connection.label) ? 'claude' : 'codex', details);
+  } catch (error) { notice(error.message, true); }
+}
+
 function newConnection() {
-  dialog({ title: 'New agent connection', description: 'Give one agent access to one profile for 30 days.',
-    controls: [field('Connection name', input('label', '', { maxlength: '60', placeholder: 'e.g. Laptop agent' })),
-      field('Profile', select('profileId', app.profiles.map(profile => [profile.id, profile.name]), app.profileId)),
-      field('Permission', select('permission', [['read', 'Read only'], ['write', 'Read and add'], ['edit', 'Read, add and edit']]))],
-    action: 'Create connection', submit: async ({ profileId, ...data }) => {
-      const { mcpUrl, token } = await api(`/profiles/${profileId}/connections`, 'POST', data);
-      dialog({ title: 'Connect your agent', description: 'Use Streamable HTTP for MCP. Copy the authorization header now.',
-        controls: [copyField('MCP URL', mcpUrl), copyField('REST URL', `${location.origin}/api/agent/memories`),
-          copyField('Authorization header', `Bearer ${token}`)] });
-      await refreshConnections();
-    },
-  });
-}
-
-function showRemoteSetup(client, { connection, key, setup }) {
-  const name = `memory-${connection.id.replaceAll('-', '').slice(0, 16)}`;
-  const headers = { 'X-Memory-Connection': key };
-  if (client === 'token') {
-    return dialog({ title: 'Connect an MCP agent', description: 'Save the token now. Set it as MEMERIZ_TOKEN in your agent’s environment.',
-      controls: [copyField('MCP URL', setup.url), copyField('Token', key),
-        copyField('Codex', `codex mcp add ${name} --url ${setup.url} --bearer-token-env-var MEMERIZ_TOKEN`),
-        copyField('Claude Code', `claude mcp add --transport http --scope user ${name} ${setup.url} --header "Authorization: Bearer \${MEMERIZ_TOKEN}"`),
-        copyField('Other clients', 'Streamable HTTP with Authorization: Bearer <your token>')] });
-  }
-  if (client === 'claude') {
-    const config = JSON.stringify({
-      type: 'http', url: setup.url, headers,
-      oauth: { clientId: setup.clientId, callbackPort: setup.claudeCallbackPort },
-    });
-    return dialog({ title: 'Connect Claude Code',
-      description: 'Run the setup command and paste the configuration. Press Enter, then Control+D. Run the sign-in command. Keep the configuration private.',
-      controls: [copyField('Setup command', `claude mcp add-json ${name} - --scope user`),
-        copyField('Connection configuration', config, true), copyField('Sign-in command', `claude mcp login ${name}`)] });
-  }
-  const config = [
-    `[mcp_servers.${name}]`,
-    `url = ${JSON.stringify(setup.url)}`,
-    `oauth_resource = ${JSON.stringify(setup.url)}`,
-    'scopes = ["openid"]',
-    `http_headers = { "X-Memory-Connection" = ${JSON.stringify(key)} }`,
-    '',
-    `[mcp_servers.${name}.oauth]`,
-    `client_id = ${JSON.stringify(setup.clientId)}`,
-    `callback_url = ${JSON.stringify(setup.codexCallback)}`,
-    `callback_port = ${new URL(setup.codexCallback).port}`,
-  ].join('\n');
-  return dialog({ title: 'Connect Codex',
-    description: 'Add this to your user config at ~/.codex/config.toml, then run the sign-in command. Keep the configuration private.',
-    controls: [copyField('Connection configuration', config, true), copyField('Sign-in command', `codex mcp login ${name}`)] });
-}
-
-function newRemoteConnection() {
-  dialog({ title: 'New agent connection', description: 'Choose what one agent can do in this profile for 30 days.',
-    controls: [field('Connection name', input('label', '', { maxlength: '60', placeholder: 'e.g. Work laptop' })),
-      field('Profile', select('profileId', app.profiles.map(({ id, name }) => [id, name]), app.profileId)),
+  const picker = select('client', agents);
+  const label = input('label', '', { maxlength: '60', placeholder: 'e.g. Work laptop' });
+  label.required = false;
+  dialog({ title: 'New agent connection', description: 'Choose the profile this agent can access for 30 days.',
+    controls: [field('Agent', picker), field('Profile', select('profileId', app.profiles.map(({ id, name }) => [id, name]), app.profileId)),
       field('Permission', select('permission', [['read', 'Read only'], ['write', 'Read and add'], ['edit', 'Read, add and edit']])),
-      field('Sign-in method', select('client', [['token', 'Agent token · Codex, Claude Code, Stash or other'], ['codex', 'Codex OAuth'], ['claude', 'Claude Code OAuth']]))],
-    action: 'Create connection', submit: async ({ client, ...data }) => {
-      showRemoteSetup(client, await api('/remote-connections', 'POST', { ...data, authentication: client === 'token' ? 'token' : 'oauth' }));
+      element('details', { class: 'setup-details' }, element('summary', {}, 'Name this connection'),
+        element('div', {}, field('Connection name (optional)', label)))],
+    action: 'Create connection', submit: async ({ client, profileId, permission, label }) => {
+      const data = { label: label.trim() || picker.selectedOptions[0].textContent, permission };
+      if (app.remote) {
+        const result = await api('/remote-connections', 'POST', { ...data, profileId, authentication: client === 'token' ? 'token' : 'oauth' });
+        if (client === 'token') showFileSetup(client, result.connection, result.setup.url, result.key);
+        else showChatSetup(client, result);
+      } else {
+        const result = await api(`/profiles/${profileId}/connections`, 'POST', data);
+        showFileSetup(client, result.connection, result.mcpUrl, result.token);
+      }
       await refreshConnections();
     },
   });
@@ -509,13 +524,7 @@ $('#export').addEventListener('click', async () => {
       memories.push(...page.items);
       after = page.next;
     } while (after);
-    const file = new Blob([JSON.stringify({ format: 'memeriz.v1', profile, memories }, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(file);
-    const link = element('a', { href: url, download: `memeriz-${profile.name.replace(/[^\p{L}\p{N}_-]/gu, '-')}.json` });
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    downloadJSON(`memeriz-${profile.name.replace(/[^\p{L}\p{N}_-]/gu, '-')}.json`, { format: 'memeriz.v1', profile, memories });
     notice(`Downloaded ${memories.length} ${memories.length === 1 ? 'memory' : 'memories'} from ${profile.name}.`);
   } catch (error) { notice(error.message, true); }
   finally { control.disabled = false; }
@@ -524,8 +533,7 @@ $('#new-profile').addEventListener('click', newProfile);
 $('#invite-nav').addEventListener('click', inviteUser);
 $('#page-action').addEventListener('click', () => {
   if (app.page === 'memories') return memoryEditor();
-  if (app.remote) return newRemoteConnection();
-  return app.desktop ? manageDesktopAccess() : newConnection();
+  return app.desktop && !app.remote ? manageDesktopAccess() : newConnection();
 });
 $('#connections-nav').addEventListener('click', () => {
   detailRequest += 1;

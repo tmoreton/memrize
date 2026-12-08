@@ -48,3 +48,6 @@
   .preview-heading h2 { font-size: 30px; }
   .features, .local { grid-template-columns: 1fr; gap: 24px; padding: 34px 0; }
 }
+#local-prompt { margin-top: 19px; }
+.local .prompt-control p { margin: 0; font-size: 13px; }
+.terminal h3 { margin: 0 0 10px; font-size: 14px; }
