@@ -8,6 +8,7 @@ async function check(path, status) {
 assert.match(await (await check('/', 200)).text(), /Create free workspace/u);
 assert.equal((await (await check('/health', 200)).json()).status, 'ok');
 assert.ok((await (await check('/connect.py', 200)).text()).includes('ORIGIN = ' + JSON.stringify(origin)));
+assert.ok((await (await check('/skill.py', 200)).text()).includes('ORIGIN = ' + JSON.stringify(origin)));
 const projectInstaller = await (await check('/project.py', 200)).text();
 assert.ok(projectInstaller.includes('ORIGIN = ' + JSON.stringify(origin)) && projectInstaller.includes('UserPromptSubmit'));
 assert.match(await (await check('/chatgpt', 200)).text(), /Share in this tab/u);

@@ -23,7 +23,11 @@ export function contentKey({ kind, title, body }) {
 
 // Retries from either agent converge on one record within the same profile.
 export function decisionId(profileId, input) {
-  const bytes = createHash('sha256').update(JSON.stringify([profileId, input.kind, input.body.toLowerCase()])).digest().subarray(0, 16);
+  return stableId([profileId, input.kind, input.body.toLowerCase()]);
+}
+
+export function stableId(parts) {
+  const bytes = createHash('sha256').update(JSON.stringify(parts)).digest().subarray(0, 16);
   bytes[6] = (bytes[6] & 15) | 128;
   bytes[8] = (bytes[8] & 63) | 128;
   return bytes.toString('hex').replace(/^(........)(....)(....)(....)(............)$/u, '$1-$2-$3-$4-$5');

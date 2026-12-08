@@ -20,6 +20,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 import webbrowser
 
+# INCLUDE_STASH_CLIENT
 ORIGIN = "MEMERIZ_ORIGIN"
 HOME = Path(__file__).resolve().parent if sys.argv[1:2] == ["hook"] else Path.home() / ".memrize"
 AGENTS = {"codex": "Codex", "claude": "Claude Code"}
@@ -167,7 +168,7 @@ def capture(conn, body, force=False):
 
 
 def handle(agent, event):
-    if event.get("hook_event_name") != "UserPromptSubmit" or not isinstance(event.get("cwd"), str) or not os.path.isabs(event["cwd"]):
+    if event.get("hook_event_name") not in ("UserPromptSubmit", "SessionStart") or not isinstance(event.get("cwd"), str) or not os.path.isabs(event["cwd"]):
         return None
     root = repo_key(event["cwd"])
     if not root:
@@ -176,6 +177,13 @@ def handle(agent, event):
     conn = read_json(path, {}).get("agents", {}).get(agent)
     if not conn:
         return None
+    if event["hook_event_name"] == "SessionStart":
+        mount = conn.get("mount")
+        if not mount or not re.fullmatch(r"memrize-[0-9a-f]{16}", mount):
+            return None
+        return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext":
+            "This project's approved Memrize tools are in Stash mount " + mount +
+            ". Use stash tool list " + mount + " to see your profile's memory and skill tools."}}
     prompt = event.get("prompt")
     if not isinstance(prompt, str):
         return None
@@ -240,11 +248,11 @@ def disable_project_diagnostics(root):
     save(path, settings)
 
 
-def install_hook(agent):
+def install_hook(agent, event="UserPromptSubmit"):
     path = hook_path(agent)
     command = shlex.join([sys.executable, "-I", str(HOME / "project.py"), "hook", agent])
     settings = read_json(path, {})
-    groups = settings.setdefault("hooks", {}).setdefault("UserPromptSubmit", [])
+    groups = settings.setdefault("hooks", {}).setdefault(event, [])
     if not any(h.get("command") == command for group in groups for h in group.get("hooks", [])):
         groups.append({"hooks": [{"type": "command", "command": command, "timeout": 12}]})
         save(path, settings)
@@ -281,6 +289,52 @@ def approved(connections):
     return ready
 
 
+def finish_setup(root, path, owner, profile, agents, clients):
+    binary = os.environ.get("MEMRIZE_STASH_BIN") or shutil.which("stash")
+    with locked(HOME / "install.lock"):
+        atomic_write(HOME / "project.py", Path(__file__).read_bytes())
+        old_agents = read_json(path, {}).get("agents", {})
+        for client, previous in old_agents.items():
+            if not previous.get("attached") or agents.get(client, {}).get("token") == previous["token"]:
+                continue
+            # A previous native registration can still call the old grant even if the
+            # Memrize hook switches profiles. Detach only a route we positively own.
+            if not binary:
+                raise RuntimeError("Changing this native binding needs Stash to detach its previous mount.")
+            status = subprocess.run([binary, "status", previous["mount"]], capture_output=True, text=True, timeout=20)
+            if status.returncode:
+                raise RuntimeError("Could not check the old Stash attachment. Restore the daemon and rerun setup.")
+            if any(line.strip().startswith(root + " [") for line in status.stdout.splitlines()):
+                subprocess.run([binary, "detach", root], check=True, timeout=45)
+        if "claude" in agents:
+            disable_project_diagnostics(root)
+        for client, conn in agents.items():
+            install_hook(client)
+            previous = old_agents.get(client, {})
+            if previous.get("token") == conn["token"]:
+                conn.update({k: previous[k] for k in ("mount", "attached") if k in previous})
+            if binary:
+                # Native attach sets a single project-wide route. Independent grants
+                # use independent mounts. Never replace an unrelated Stash route.
+                steering = [Path(root) / name for name in ("AGENTS.md", "CLAUDE.md", ".kiro/steering/strands-stash.md")]
+                marked = any(f.is_file() and "<!-- BEGIN strands-stash -->" in f.read_text() for f in steering)
+                attach = len(agents) == 1 and not marked
+                try:
+                    conn["mount"] = stash_mount(conn, root, [client], attach)
+                    previous = old_agents.get(client, {})
+                    conn["attached"] = attach or (previous.get("attached", False) and previous.get("mount") == conn["mount"])
+                    install_hook(client, "SessionStart")
+                    print(AGENTS[client] + " Stash mount: " + conn["mount"], flush=True)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                    print("Using the verified direct connection. " + str(exc), file=sys.stderr)
+        save(path, {"origin": ORIGIN, "owner": owner, "requestedProfile": profile, "clients": clients, "agents": agents})
+    print("Verified profile search for " + ", ".join(AGENTS[name] for name in agents) + ".", flush=True)
+    print("Linked to " + next(iter(agents.values()))["name"] + ". Start a fresh chat in this project.")
+    if "codex" in agents:
+        print("In Codex, open /hooks and trust the memrize.ai UserPromptSubmit hook to enable automatic recall.")
+    print("In the approval tab, choose Test memory, then paste its question into your new chat to verify recall.")
+
+
 def setup(owner, profile, cwd):
     root = select_project(cwd)
     clients = [name for name in AGENTS if shutil.which(name)]
@@ -291,6 +345,12 @@ def setup(owner, profile, cwd):
     path = binding_path(root)
     pending_path = path.with_suffix(".pending")
     with locked(path.with_suffix(".setup-lock")):
+        old = read_json(path, {})
+        if not pending_path.exists() and (old.get("origin"), old.get("owner"), old.get("requestedProfile"), old.get("clients")) == (ORIGIN, owner, profile, clients):
+            active = approved(old["agents"])
+            if set(active) == set(old["agents"]):
+                finish_setup(root, path, owner, profile, active, clients)
+                return
         pending = read_json(pending_path, {})
         if (pending.get("origin"), pending.get("owner"), pending.get("profile")) != (ORIGIN, owner, profile) or (
                 pending.get("deadline", 0) <= time.time() * 1000 and not approved(pending.get("connections", {}))):
@@ -316,19 +376,8 @@ def setup(owner, profile, cwd):
         agents = approved(pending["connections"])
         if not agents:
             raise RuntimeError("No active connections. Run setup again.")
-        with locked(HOME / "install.lock"):
-            atomic_write(HOME / "project.py", Path(__file__).read_bytes())
-            if "claude" in agents:
-                disable_project_diagnostics(root)
-            for client in agents:
-                install_hook(client)
-            save(path, {"agents": agents})
-        print("Verified profile search for " + ", ".join(AGENTS[name] for name in agents) + ".", flush=True)
+        finish_setup(root, path, owner, profile, agents, clients)
         pending_path.unlink(missing_ok=True)
-        print("Linked to " + next(iter(agents.values()))["name"] + ". Start a fresh chat in this project.")
-        if "codex" in agents:
-            print("In Codex, open /hooks and trust the memrize.ai UserPromptSubmit hook to enable automatic recall.")
-        print("In the approval tab, choose Test memory, then paste its question into your new chat to verify recall.")
 
 
 if __name__ == "__main__":

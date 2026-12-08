@@ -67,6 +67,10 @@ export class Store {
         token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
         revoked_at INTEGER
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS stash_imports (
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, id TEXT NOT NULL,
+        digest TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (profile_id, id)
+      ) STRICT;
       CREATE INDEX IF NOT EXISTS grants_by_profile ON grants(profile_id, created_at DESC);
     `);
     this.transaction(() => {
@@ -329,6 +333,24 @@ export class Store {
       return this.memory(profileId, id);
     };
     return this.inTransaction ? save() : this.transaction(save);
+  }
+
+  stashCursor(profile, id) {
+    return this.db.prepare('SELECT digest, version FROM stash_imports WHERE profile_id = ? AND id = ?').get(profile, id);
+  }
+
+  writeStashNote(profile, id, input, editor, now, digest, previous) {
+    return this.transaction(() => {
+      if (this.stashCursor(profile, id)?.version !== previous?.version) return false;
+      if (previous) {
+        if (!this.editMemory(profile, id, { ...input, version: previous.version }, now, editor)) return false;
+      } else {
+        if (this.memory(profile, id)) return false;
+        this.createMemory(profile, input, 'user', editor, now, id);
+      }
+      this.db.prepare('INSERT OR REPLACE INTO stash_imports VALUES (?, ?, ?, ?)').run(profile, id, digest, (previous?.version ?? 0) + 1);
+      return true;
+    });
   }
 
   importMemories(profileId, items, preview, actor, now) {

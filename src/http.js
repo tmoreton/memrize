@@ -1,4 +1,5 @@
-import { skillName, skillVersion, skillBundle } from './skills.js';
+import { skillName, skillVersion, publishableSkill } from './skills.js';
+import { importStashNote, stashNoteInput } from './stash-import.js';
 import { EmailLinkError } from './email-links.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -282,8 +283,12 @@ export function createApp(defaultStore, { hosted } = {}) {
       let hostedUser;
       if (hosted) response.setHeader('Strict-Transport-Security', 'max-age=31536000');
       if (method === 'GET') {
-        if ((hosted?.remote && path === '/connect.py') || ((!hosted || hosted.remote) && path === '/project.py')) {
-          const script = await readFile(new URL(path.slice(1), root), 'utf8');
+        if (path === '/skill.py' || (hosted?.remote && path === '/connect.py') || ((!hosted || hosted.remote) && path === '/project.py')) {
+          let script = await readFile(new URL(path.slice(1), root), 'utf8');
+          if (path === '/project.py') {
+            const helper = await readFile(new URL('stash-client.py', root), 'utf8');
+            script = script.replace('# INCLUDE_STASH_CLIENT', () => helper.split('if __name__ == "__main__":')[0]);
+          }
           response.setHeader('Content-Type', 'text/plain; charset=utf-8');
           return response.end(script.replace('"MEMERIZ_ORIGIN"', JSON.stringify(origin)));
         }
@@ -541,7 +546,7 @@ export function createApp(defaultStore, { hosted } = {}) {
         if (parts[3] === 'skills' && store.skills) {
           if (parts.length === 4 && method === 'GET') return send(response, 200, { skills: await store.skills.list(user.id, profileId) });
           if (parts.length === 4 && method === 'POST') {
-            const bundle = parse(skillBundle, await readJson(request, 300 * 1024));
+            const bundle = parse(publishableSkill, await readJson(request, 300 * 1024));
             return send(response, 201, await store.skills.publish(user.id, profileId, bundle));
           }
           if (parts.length === 6 && method === 'GET') {
@@ -590,6 +595,10 @@ export function createApp(defaultStore, { hosted } = {}) {
             offset = page.nextOffset;
           } while (offset !== null);
           throw new HttpError(409, 'The sample changed. Try again.');
+        }
+        if (parts[3] === 'import-stash' && parts.length === 4 && method === 'POST') {
+          const note = parse(stashNoteInput, await readJson(request));
+          return send(response, 200, { status: await importStashNote(store, profileId, note, user.email, now) });
         }
         if (parts[3] === 'import' && parts.length === 4 && method === 'POST') {
           const { memories, preview } = parse(z.strictObject({ preview: z.boolean(), memories: z.array(memoryInput).min(1).max(25) }),

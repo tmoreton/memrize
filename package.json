@@ -23,6 +23,7 @@
     "@codegenie/serverless-express": "4.17.1",
     "@modelcontextprotocol/sdk": "1.32.2",
     "aws-jwt-verify": "5.2.1",
+    "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "description": "A shared memory workspace for AI agents, available locally or on AWS.",

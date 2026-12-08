@@ -24,8 +24,8 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def tools_available(credential):
-    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode()
+def verified_profile(credential):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "search_memory", "arguments": {"query": "memrize setup verification", "limit": 1}}}).encode()
     req = Request(ORIGIN + "/mcp/device", data=body, headers={
         "Authorization": "Bearer " + credential, "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
@@ -36,9 +36,9 @@ def tools_available(credential):
             if response.headers.get_content_type() == "text/event-stream":
                 payload = next((s[5:].strip() for s in payload.splitlines() if s.startswith("data:")), "{}")
             result = json.loads(payload).get("result", {})
-            return any(t.get("name") == "search_memory" for t in result.get("tools", []))
+            return result.get("structuredContent", {}).get("profile", {}).get("id")
     except HTTPError as error:
-        if error.code == 403:
+        if error.code in (401, 403):
             return False
         raise RuntimeError("memrize.ai returned HTTP %s. Run setup again." % error.code) from None
 
@@ -109,7 +109,9 @@ def connect(agent, owner, connection, cwd):
         raise RuntimeError("An unrelated server already uses this name. Its settings were preserved.")
     prefix = "mzd_" + owner + "." + connection + "."
     existing = headers.get("Authorization", "").removeprefix("Bearer ")
-    if not (existing.startswith(prefix) and tools_available(existing)):
+    credential = existing
+    profile = verified_profile(existing) if existing.startswith(prefix) else None
+    if not profile:
         secret = secrets.token_urlsafe(32)
         credential = prefix + secret
         digest = hashlib.sha256(secret.encode()).hexdigest()
@@ -119,7 +121,8 @@ def connect(agent, owner, connection, cwd):
         print("Approve " + fingerprint[:4] + "-" + fingerprint[4:] + " in memrize.ai. If your browser doesn’t open, visit:\n" + link, flush=True)
         webbrowser.open(link)
         while time.time() < deadline:
-            if tools_available(credential):
+            profile = verified_profile(credential)
+            if profile:
                 break
             time.sleep(3)
         else:
@@ -155,6 +158,11 @@ def connect(agent, owner, connection, cwd):
         result = cli(exe, ["mcp", "get", name], cwd)
         if result.returncode or "Connected" not in result.stdout:
             raise RuntimeError("Settings saved. Restart Claude Code and check its memrize.ai tools.")
+    devices = Path.home() / ".memrize" / "devices"
+    devices.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=devices, delete=False, mode="w") as f:
+        json.dump({"url": url, "token": credential, "profile": profile, "client": agent}, f)
+    os.replace(f.name, devices / (connection + ".json"))
     print("Connected. Verified search_memory. Open a new agent chat to use memrize.ai.")
 
 

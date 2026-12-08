@@ -85,7 +85,7 @@ try {
   assert.equal(found.structuredContent.results[0].id, id);
   const { client: other } = await agent('read', profiles.find(p => p.name === 'Personal').id);
   if (config.skills) {
-    const bundle = { name: 'smoke-skill', files: [{ path: 'SKILL.md', data: Buffer.from('# Synthetic skill').toString('base64') }] };
+    const bundle = { name: 'smoke-skill', files: [{ path: 'SKILL.md', data: Buffer.from('---\nname: smoke-skill\ndescription: Test a hosted skill.\n---\n# Synthetic skill').toString('base64') }] };
     const pinned = await api(path + '/skills', 'POST', bundle);
     assert.deepEqual(await api(path + '/skills', 'POST', bundle), pinned);
     assert.deepEqual(await api(path + '/skills/' + pinned.name + '/' + pinned.version), bundle);

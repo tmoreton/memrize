@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../src/http.js';
@@ -39,6 +39,9 @@ test('project approval installs both native hook configurations and scopes actua
   await writeFile(join(repo, '.claude', 'settings.local.json'), JSON.stringify({ env: { EXISTING: 'ok' } }));
   const env = { ...process.env, HOME: dir, BROWSER: join(bin, 'browser'), CODEX_HOME: join(dir, '.codex'),
     CLAUDE_CONFIG_DIR: join(dir, '.claude'), PATH: bin + ':' + process.env.PATH };
+  env.STASH_DATA_ROOT = join(dir, 'stash-data');
+  env.STASH_CONTROL_ROOT = join(dir, 'control');
+  t.after(() => { try { execFileSync('stash', ['daemon','stop'], { env, stdio: 'ignore' }); } catch {} });
   await mkdir(env.CLAUDE_CONFIG_DIR);
   await writeFile(join(env.CLAUDE_CONFIG_DIR, 'settings.json'), JSON.stringify({ language: 'English' }));
   const { command, prompt } = projectSetup(user.id, work.id, origin);
@@ -83,6 +86,34 @@ test('project approval installs both native hook configurations and scopes actua
   assert.equal((await finished)[0], 0, errors + output);
   assert.match(output, /Verified profile search for Codex, Claude Code/u);
   assert.equal(store.listMemories(work.id, { query: 'Connection test', limit: 10, offset: 0 }).items.length, 0);
+  const again = spawn('sh', ['-c', command], { env, cwd: repo });
+  const repeated = once(again, 'close');
+  let rerun = '';
+  for await (const data of again.stdout) rerun += data;
+  assert.equal((await repeated)[0], 0);
+  assert.match(rerun, /Verified profile search/u);
+  assert.doesNotMatch(rerun, /#project=/u);
+  assert.equal(store.grants(user.id).length, 2);
+  const settings = JSON.parse(await readFile(join(env.CODEX_HOME, 'hooks.json'), 'utf8'));
+  assert.equal(settings.hooks.UserPromptSubmit.length, 1);
+  if (process.env.MEMRIZE_REQUIRE_NATIVE_TEST) {
+    assert.match(rerun, /Codex Stash mount: memrize-[a-f0-9]+/u);
+    assert.match(rerun, /Claude Code Stash mount: memrize-[a-f0-9]+/u);
+    assert.equal(settings.hooks.SessionStart.length, 1);
+    const otherProject = join(dir, 'single-agent');
+    await mkdir(otherProject);
+    const bindingRoot = join(dir, '.memrize', 'projects');
+    const binding = JSON.parse(await readFile(join(bindingRoot, (await readdir(bindingRoot)).find(n => n.endsWith('.json'))), 'utf8'));
+    const script = 'import runpy,sys,json; m=runpy.run_path("public/stash-client.py"); print(m["stash_mount"](json.load(sys.stdin),sys.argv[1],["codex"]))';
+    const native = spawn('python3', ['-I', '-c', script, otherProject], { env });
+    const done = once(native, 'close');
+    let error = '';
+    native.stderr.on('data', chunk => { error += chunk; });
+    native.stdin.end(JSON.stringify(binding.agents.codex));
+    assert.equal((await done)[0], 0, error);
+    assert.match(await readFile(join(otherProject, '.codex', 'config.toml'), 'utf8'), /stash/u);
+    assert.match(await readFile(join(otherProject, 'AGENTS.md'), 'utf8'), /BEGIN strands-stash/u);
+  }
   const localSettings = JSON.parse(await readFile(join(repo, '.claude', 'settings.local.json'), 'utf8'));
   assert.deepEqual(localSettings.env, { EXISTING: 'ok', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' });
   async function hook(agent, prompt, cwd = repo) {

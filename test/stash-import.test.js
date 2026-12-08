@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { importStashNote, stashNoteInput } from '../src/stash-import.js';
+import { Store } from '../src/store.js';
+
+test('native note imports update in place, preserve edited or deleted memories and isolate mounts, sessions and profiles', async t => {
+  const store = new Store(':memory:');
+  t.after(() => store.close());
+  const now = Date.now();
+  store.initialInvite('qa@example.test', 'hash', now, now + 60000);
+  const owner = store.acceptInvite('hash', 'hash', 'session', now, now + 60000);
+  const [work, personal] = store.profiles(owner.id);
+  const note = { mount: 'mac', path: 'session-one/decisions.md', body: '# Build\n## Decisions\nUse pnpm.' };
+  const read = (changes = {}, profile = work.id) => importStashNote(store, profile, stashNoteInput.parse({ ...note, ...changes }), owner.email, now);
+  assert.deepEqual((await Promise.all([read(), read()])).sort(), ['added', 'unchanged']);
+  assert.equal(await read(), 'unchanged');
+  assert.equal(await read({ body: 'Use npm.' }), 'updated');
+  const [memory] = store.exportPage(work.id).items;
+  assert.equal(store.history(work.id, memory.id)[1].body, note.body);
+  store.editMemory(work.id, memory.id, { ...memory, body: 'edited on dashboard' }, now, owner.email);
+  assert.equal(await read({ body: 'external edit' }), 'preserved');
+  assert.equal(store.memory(work.id, memory.id).body, 'edited on dashboard');
+  store.deleteMemory(work.id, memory.id);
+  assert.equal(await read({ body: 'another change' }), 'preserved');
+  assert.equal(store.exportPage(work.id).items.length, 0);
+  assert.equal(await read({ path: 'session-two/decisions.md' }), 'added');
+  assert.equal(await read({ mount: 'aws' }), 'added');
+  assert.equal(await read({}, personal.id), 'added');
+  assert.equal(stashNoteInput.safeParse({ ...note, path: '../secret.md' }).success, false);
+  assert.equal(stashNoteInput.safeParse({ ...note, path: 'memrize-00000000-0000-0000-0000-000000000000.md' }).success, false);
+});

@@ -28,19 +28,17 @@ stash search memrize "How do we install dependencies?" --path /agentcore-memory/
 
 The host needs AWS permissions to list, get, and retrieve memory records. The mount’s namespace setting controls what Stash displays. IAM controls what the host can access. Keep service-wide credentials on trusted infrastructure. Use the Memrize connection for user grants, edits, and automatic saves. [Stash AgentCore source](https://strandsagents.com/docs/user-guide/stash/sources/agentcore-memory/)
 
+## Import native Stash notes
+
+In a local or hosted profile, choose **Import → Stash notes**, select the mount folder containing `local/memories`, and give that source a distinct name such as `work-laptop`. Reuse the name on subsequent imports. Memrize reads only Markdown notes directly in that directory or its session subdirectories. Its own revision files are skipped. Imports keep each session and profile separate. Re-importing updates a previously imported note and keeps its history. Workspace edits and deletions take precedence. Empty notes and notes over the workspace limit of 4,000 characters are reported and can be split before import.
+
 ## Skills
 
-Open a profile and choose **Skills**. Publish a folder containing `SKILL.md`. Its folder name must be lowercase letters or numbers, optionally separated by hyphens. Each content change produces a new version. Local installations store the files in a directory. Hosted installations store versioned bundles in a private S3 bucket. Choose a saved version to download its JSON bundle. Agents with read access can use `list_skills` and `get_skill`.
+Choose **Skills** in the profile and publish a standard skill folder. Its `SKILL.md` must include YAML frontmatter with a `name` matching the folder and a nonempty `description`. Older published bundles are still downloadable. Local installations use files and hosted installations use private S3. Agents can read the profile’s pins with `list_skills` and `get_skill`.
 
-From the Memrize source directory install the downloaded version on the target machine.
+Select a version, pick the target, and copy the install command to the connected device. Run it inside the linked coding project or on a device paired through the current installer. For AWS, select **Strands**, set the skills directory, and pass `--connection /path/to/connection.json` when using a downloaded profile connection. Point the Strands AgentSkills plugin at that directory. The command checks the profile and full content hash before installing. Run it with a new pin to update. Local edits block replacement.
 
-```sh
-npm run skill:install -- ~/Downloads/example-skill-VERSION.json codex
-npm run skill:install -- ~/Downloads/example-skill-VERSION.json claude
-npm run skill:install -- ~/Downloads/example-skill-VERSION.json strands ./skills
-```
-
-The installer creates a new skill directory and preserves file contents, including binary assets. Move a previous installation aside before installing an update. Use the selected directory when configuring the Strands AgentSkills plugin. If an agent invokes a script directly, set its executable permission after review.
+For offline use, download the bundle and run `npm run skill:install -- BUNDLE.json codex`, `BUNDLE.json claude`, or `BUNDLE.json strands ./skills` from the source checkout. Installation uses Python 3.9+ on macOS or Linux. Skill scripts are installed without executable permissions. Review them before enabling direct execution.
 
 ## Monthly costs
 

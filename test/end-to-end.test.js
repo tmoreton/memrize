@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -145,11 +147,26 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   t.after(() => Promise.all([laptop.close(), desktop.close(), personalAgent.close()]));
   assert.deepEqual((await laptop.listTools()).tools.map(tool => tool.name).sort(),
     ['get_memory', 'get_skill', 'list_skills', 'search_memory']);
-  const skill = { name: 'workflow', files: [{ path: 'SKILL.md', data: Buffer.from('QA workflow').toString('base64') }] };
+  const skill = { name: 'workflow', files: [{ path: 'SKILL.md', data: Buffer.from('---\nname: workflow\ndescription: Test a workflow.\n---\nQA workflow').toString('base64') }] };
   const skillPath = '/profiles/' + work.id + '/skills';
   const pin = await api(skillPath, { ...owner, method: 'POST', body: skill });
   assert.equal(pin.status, 201);
-  assert.deepEqual((await api(skillPath, owner)).data.skills, [pin.data]);
+  const installer = join(directory, 'skill.py'), credentials = join(directory, 'connection.json'), target = join(directory, 'strands');
+  await writeFile(installer, await (await fetch(base + '/skill.py')).text());
+  await writeFile(credentials, JSON.stringify({ url: base + '/mcp', token: laptopGrant.token }));
+  const pull = (version, profile = work.id) => promisify(execFile)('python3', ['-I', installer, 'pull', skill.name, version,
+    profile, 'strands', target, '--connection', credentials]);
+  assert.match((await pull(pin.data.version)).stdout, /Installed/u);
+  assert.match((await pull(pin.data.version)).stdout, /Already installed/u);
+  await assert.rejects(pull(pin.data.version, personal.id), /selected profile/u);
+  const editedSkill = { ...skill, files: [...skill.files, { path: 'notes.txt', data: 'YWJj' }] };
+  const updatedPin = await api(skillPath, { ...owner, method: 'POST', body: editedSkill });
+  assert.match((await pull(updatedPin.data.version)).stdout, /Installed/u);
+  await writeFile(join(target, skill.name, 'notes.txt'), 'local edit');
+  await assert.rejects(pull(pin.data.version), /Local edits preserved/u);
+  assert.equal(await readFile(join(target, skill.name, 'notes.txt'), 'utf8'), 'local edit');
+  assert.equal((await api(skillPath, { ...owner, method: 'POST', body: { ...skill, files: [{ path: 'SKILL.md', data: 'YWJj' }] } })).status, 400);
+  assert.deepEqual(new Set((await api(skillPath, owner)).data.skills.map(s => s.version)), new Set([pin.data.version, updatedPin.data.version]));
   assert.deepEqual(JSON.parse((await desktop.callTool({ name: 'get_skill', arguments: pin.data })).content[0].text), skill);
   assert.equal((await personalAgent.callTool({ name: 'get_skill', arguments: pin.data })).isError, true);
   assert.ok((await personalAgent.listTools()).tools.some(tool => tool.name === 'auto_save_memory'));

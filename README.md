@@ -26,16 +26,18 @@ After sign-in, choose your agent or open **Agent connections → New connection*
 
 | Agent | How to connect |
 | --- | --- |
-| Codex or Claude Code | Choose your client and permissions, then follow the setup prompt on the computer running the agent. |
+| Codex or Claude Code | Choose **Coding project**, paste the prompt in the checkout, and approve each agent’s access. Use the device-wide option to connect without Git. |
 | ChatGPT desktop with site tools | Open the setup prompt in the built-in browser, choose a profile, and select **Share in this tab**. |
 | Strands Stash or another remote MCP client | Choose **Other MCP client / Stash** and configure its Streamable HTTP endpoint and bearer token. |
 | Text-only chat | Open a memory, choose **Copy for chat**, and paste that note into the conversation. |
 
-Choose **Test memory** on a connection and paste the question into a fresh agent chat to verify recall. Optional Git project hooks can capture standalone facts and preferences. [Agent setup and permissions](docs/agents.md)
+Choose **Test memory** on a connection and paste the question into a fresh agent chat to verify recall. Project hooks can capture standalone facts and preferences. [Agent setup and permissions](docs/agents.md)
 
 ## Your memories
 
 Open a profile to search, edit, or review previous versions of a memory. Export a profile as Markdown to read it elsewhere, or as JSON to import it into another workspace. Connections have their own permissions and can be revoked from the dashboard.
+
+Choose **Import → Stash notes** to bring notes from a native mount into the selected profile. Choose **Skills** to publish a standard skill folder or copy the install command for a pinned version. [Memory and skill storage](docs/storage.md)
 
 ## Development
 

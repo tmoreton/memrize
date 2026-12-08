@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
+import { parseDocument } from 'yaml';
 import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3';
 
 export const skillName = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u).max(64);
@@ -20,7 +21,24 @@ export const skillBundle = z.strictObject({ name: skillName, files: z.array(file
   }
 });
 
-function canonical(input) {
+// Existing pins remain readable even when an older upload lacks agent metadata.
+export const publishableSkill = skillBundle.superRefine(({ name, files }, ctx) => {
+  const md = files.find(f => f.path === 'SKILL.md');
+  if (!md) return;
+  const text = Buffer.from(md.data, 'base64').toString('utf8').replaceAll('\r\n', '\n');
+  const front = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/u.exec(text);
+  if (front) {
+    try {
+      const doc = parseDocument(front[1], { schema: 'core' });
+      const meta = doc.toJS({ maxAliasCount: 0 });
+      if (!doc.errors.length && meta?.name === name && typeof meta.description === 'string' &&
+          meta.description.trim() && [...meta.description].length <= 1024) return;
+    } catch { /* Report the same actionable validation error for malformed YAML. */ }
+  }
+  ctx.addIssue({ code: 'custom', path: ['files'], message: 'SKILL.md needs YAML frontmatter with a name matching the folder and a description of 1–1024 characters.' });
+});
+
+export function canonical(input) {
   const { name, files } = skillBundle.parse(input);
   const body = JSON.stringify({ name, files: files.toSorted((a,b) => a.path < b.path ? -1 : 1) });
   return { name, body, version: createHash('sha256').update(body).digest('hex') };
@@ -33,7 +51,7 @@ function scope(owner, profile) {
 export class LocalSkills {
   constructor(root) { this.root = root; }
   async publish(owner, profile, input) {
-    const { name, version } = canonical(input);
+    const { name, version } = canonical(publishableSkill.parse(input));
     const dir = join(this.root, scope(owner, profile), name);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const tmp = join(dir, '.upload-' + randomUUID());
@@ -81,7 +99,7 @@ async function directories(root) {
 export class CloudSkills {
   constructor(client, bucket) { this.client = client; this.bucket = bucket; }
   async publish(owner, profile, input) {
-    const { name, body, version } = canonical(input);
+    const { name, body, version } = canonical(publishableSkill.parse(input));
     await this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: 'skills/' + scope(owner, profile) + '/' + name + '/' + version,
       Body: body, ContentType: 'application/json' }));
     return { name, version };

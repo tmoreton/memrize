@@ -2,7 +2,7 @@ import { candidate, captureId, newConnectionAutoSave, priorCapture } from './aut
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { GetCommand, QueryCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
-import { decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, contentKey, searchTerms, rankMemories } from './workspace-records.js';
+import { stableId, decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, contentKey, searchTerms, rankMemories } from './workspace-records.js';
 
 function fields(row) {
   if (!row) return null;
@@ -17,13 +17,6 @@ export function visibleMemory(record, includeEditor = false) {
 }
 
 export const contentDigest = item => createHash('sha256').update(contentKey(item)).digest('hex');
-
-function importedId(key, attempt) {
-  const bytes = createHash('sha256').update(JSON.stringify([key, attempt])).digest().subarray(0, 16);
-  bytes[6] = (bytes[6] & 15) | 128;
-  bytes[8] = (bytes[8] & 63) | 128;
-  return bytes.toString('hex').replace(/^(........)(....)(....)(....)(............)$/u, '$1-$2-$3-$4-$5');
-}
 
 function canceled(error) {
   return error.name === 'ConditionalCheckFailedException'
@@ -333,6 +326,21 @@ export class DynamoStore {
       ExpressionAttributeNames: { '#kind': 'kind', '#title': 'title', '#body': 'body' } });
   }
 
+  stashCursor(profile, id) { return this.read('STASH_IMPORT#' + profile + '#' + id); }
+
+  async writeStashNote(profile, id, input, editor, now, digest, previous) {
+    const version = (previous?.version ?? 0) + 1;
+    const cursor = this.put('STASH_IMPORT#' + profile + '#' + id, { digest, version });
+    if (previous) {
+      cursor.Put.ConditionExpression = '#v = :previous';
+      cursor.Put.ExpressionAttributeNames = { '#v': 'version' };
+      cursor.Put.ExpressionAttributeValues = { ':previous': previous.version };
+      return this.editMemory(profile, id, { ...input, version: previous.version }, now, editor, [cursor]);
+    }
+    const record = { ...input, id, version, source: 'user', sourceLabel: editor, createdAt: now, updatedAt: now };
+    return this.transact([cursor, this.put(memoryKey(profile, id), record)]);
+  }
+
   async importMemories(profileId, items, preview, actor, now) {
     for (let retry = 0; retry < 4; retry++) {
       const rows = await this.importIndex(profileId);
@@ -344,8 +352,8 @@ export class DynamoStore {
         const fingerprint = contentDigest(item);
         if (contents.has(fingerprint)) continue;
         let attempt = 0;
-        let id = importedId(key, attempt);
-        while (ids.has(id)) id = importedId(key, ++attempt);
+        let id = stableId([key, attempt]);
+        while (ids.has(id)) id = stableId([key, ++attempt]);
         ids.add(id);
         contents.add(fingerprint);
         writes.push(this.put(memoryKey(profileId, id), { ...item, id, source: 'user', sourceLabel: actor, createdAt: now, updatedAt: now, version: 1 }));

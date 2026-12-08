@@ -662,7 +662,7 @@ async function manageDesktopAccess() {
 }
 
 const agents = [['codex', 'Codex'], ['claude', 'Claude Code'], ['token', 'Other MCP client / Stash']];
-const connectionTypes = [['chatgpt', 'ChatGPT desktop'], ...agents];
+const connectionTypes = [['project', 'Coding project · Codex or Claude Code'], ['chatgpt', 'ChatGPT desktop'], ...agents.map(([id, label]) => [id, id === 'token' ? label : label + ' · device-wide'])];
 
 function setupMethods(prompt, ...manualControls) {
   const manual = element('div', { class: 'manual-instructions', hidden: '' }, ...manualControls);
@@ -768,13 +768,16 @@ function renderFirstSetup() {
   const skip = button('Skip for now', skipSetup, 'text-button');
   function update() {
     $('#page-description').textContent = {
+      project: 'Connect the coding agents you use in this project.',
       chatgpt: 'Copy the setup prompt and paste it into ChatGPT desktop.',
       codex: 'Choose which memories Codex can access on this computer.',
       claude: 'Choose which memories Claude Code can access on this computer.',
       token: 'Choose a memory profile for your remote MCP client.',
     }[picker.value];
     let controls;
-    if (picker.value === 'chatgpt') {
+    if (picker.value === 'project') {
+      controls = projectSetupControls(app.profileId);
+    } else if (picker.value === 'chatgpt') {
       controls = promptSetupControls(chatgptPrompt(location.origin),
         element('a', { href: '/chatgpt', class: 'onboarding-link' }, 'Open ChatGPT setup'));
     } else {
@@ -786,12 +789,7 @@ function renderFirstSetup() {
   }
   picker.addEventListener('change', update);
   update();
-  $('#setup-page').replaceChildren(field('Agent', picker), content, advancedSetup());
-}
-
-function advancedSetup(profileField) {
-  return element('details', { class: 'onboarding-options' }, element('summary', {}, 'Advanced'),
-    button('Set up Git project hooks', () => showProjectSetup(profileField?.value ?? app.profileId)));
+  $('#setup-page').replaceChildren(field('Agent', picker), content);
 }
 
 function showProjectSetup(profileId = app.profileId) {
@@ -872,7 +870,7 @@ function newConnection({ client } = {}) {
   const nameGroup = element('div', {});
   const toggle = () => {
     profile.hidden = picker.value === 'chatgpt';
-    permission.hidden = nameGroup.hidden = profile.hidden;
+    permission.hidden = nameGroup.hidden = profile.hidden || picker.value === 'project';
   };
   picker.addEventListener('change', toggle);
   toggle();
@@ -880,9 +878,10 @@ function newConnection({ client } = {}) {
       element('details', { class: 'setup-details' }, element('summary', {}, 'Name this connection'),
         element('div', {}, field('Connection name (optional)', label))));
   dialog({ title: client ? 'Connect ' + agents.find(([id]) => id === client)[1] : 'New agent connection',
-    controls: [...(client ? [] : [field('Agent', picker)]), profile, permission, nameGroup, ...(client ? [] : [advancedSetup(profile.querySelector('select'))])],
+    controls: [...(client ? [] : [field('Agent', picker)]), profile, permission, nameGroup],
     action: 'Continue', submit: values => {
       values.client = picker.value;
+      if (values.client === 'project') return showProjectSetup(values.profileId);
       if (values.client === 'chatgpt') return dialog({ title: 'Connect ChatGPT', description: 'Paste the prompt in ChatGPT desktop and choose a profile in its browser.',
         controls: [promptControl(chatgptPrompt(location.origin)), element('a', { href: '/chatgpt' }, 'Open ChatGPT setup')] });
       return createConnection(values);
@@ -946,9 +945,47 @@ document.addEventListener('keydown', event => {
 });
 let importDestination;
 $('#import').addEventListener('click', () => {
+  $('#import-menu').open = false;
   importDestination = currentProfile();
   $('#import-file').value = '';
   $('#import-file').click();
+});
+
+$('#import-stash').addEventListener('click', () => {
+  $('#import-menu').open = false;
+  const profile = currentProfile();
+  const folder = element('input', { type: 'file', webkitdirectory: '', multiple: '', required: '' });
+  const mount = input('mount', '', { maxlength: '120', placeholder: 'e.g. work-laptop' });
+  let notes = [];
+  const status = element('p', { role: 'status' });
+  folder.addEventListener('change', () => {
+    notes = Array.from(folder.files, file => {
+      const [root, local, memories, ...parts] = file.webkitRelativePath.split('/');
+      const path = parts.join('/');
+      return local === 'local' && memories === 'memories' && /^(?:[\w-][\w.-]*\/)?[\w-][\w.-]*\.md$/u.test(path) &&
+        !/^memrize-[\da-f-]{36}\.md$/u.test(path) ? { file, path, root } : null;
+    }).filter(Boolean);
+    if (!mount.value && notes.length) mount.value = notes[0].root;
+    status.textContent = notes.length ? notes.length + ' Stash notes found.' : 'Choose the mount folder containing local/memories.';
+  });
+  dialog({ title: 'Import Stash notes', description: 'Choose a Stash mount for ' + profile.name + '. Reuse its source name to pick up edits later.',
+    controls: [field('Mount folder', folder), field('Source name', mount), status], action: 'Import',
+    submit: async () => {
+      if (!notes.length || !mount.value.trim()) throw new Error('Choose a mount containing notes and give it a source name.');
+      const counts = { added: 0, updated: 0, unchanged: 0, preserved: 0 };
+      const failures = [];
+      for (const { file, path } of notes) {
+        if (file.size > 16000) { failures.push(path); continue; }
+        const body = await file.text();
+        if (!body.trim() || body.trim().length > 4000) { failures.push(path); continue; }
+        const result = await api('/profiles/' + profile.id + '/import-stash', 'POST', { mount: mount.value.trim(), path, body });
+        counts[result.status]++;
+      }
+      if (app.profileId === profile.id) await refreshList();
+      const message = counts.added + ' added · ' + counts.updated + ' updated · ' + counts.unchanged + ' unchanged · ' + counts.preserved + ' workspace edits or deletions kept.';
+      if (failures.length) throw new Error(message + ' Empty or over 4,000 characters: ' + failures.join(', '));
+      notice(message);
+    } });
 });
 
 $('#import-file').addEventListener('change', async event => {
@@ -1035,11 +1072,23 @@ $('#skills').addEventListener('click', async () => {
     const { skills } = await api(path);
     if (profile.id !== app.profileId) return;
     const input = element('input', { type: 'file', webkitdirectory: '', multiple: '', required: '' });
-    const published = skills.map(({ name, version }) => button(name + ' · ' + version.slice(0, 8), async () => {
-      try { downloadJSON(name + '-' + version.slice(0, 8) + '.json', await api(path + '/' + name + '/' + version)); }
-      catch (error) { notice(error.message); }
-    }, 'secondary'));
-    dialog({ title: 'Skills in ' + profile.name, description: 'Publish a skill folder or download a saved version.',
+    const published = skills.map(({ name, version }) => button(name + ' · ' + version.slice(0, 8), () => {
+      const target = select('client', [['all', 'Installed coding agents'], ['codex', 'Codex'], ['claude', 'Claude Code'], ['strands', 'Strands']]);
+      const command = element('div', {});
+      const showCommand = () => {
+        const args = target.value === 'strands' ? 'strands ./skills' : target.value;
+        const line = `curl -fsS '${location.origin}/skill.py' | python3 -I - pull ${name} ${version} ${profile.id} ${args}`;
+        command.replaceChildren(copyField('Run on the connected device', line, true, 'Copy install command'));
+      };
+      target.addEventListener('change', showCommand);
+      showCommand();
+      dialog({ title: name, description: 'Install version ' + version.slice(0, 8) + ' from ' + profile.name + '.',
+        controls: [field('Install for', target), command], extra: [button('Download JSON', async () => {
+          try { downloadJSON(name + '-' + version.slice(0, 8) + '.json', await api(path + '/' + name + '/' + version)); }
+          catch (error) { notice(error.message, true); }
+        })] });
+    }));
+    dialog({ title: 'Skills in ' + profile.name, description: 'Choose a version to install, or publish a skill folder.',
       controls: [...published, element('label', {}, 'Skill folder', input)], action: 'Publish version',
       submit: async () => {
         const files = Array.from(input.files).filter(f => f.name !== '.DS_Store');
