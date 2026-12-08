@@ -60,11 +60,15 @@ test('HTTP API requests preserve the workspace login gate and Cognito redirect',
   assert.equal(landing.statusCode, 200);
   assert.match(landing.body, /Create free workspace/u);
   assert.equal((await handler(event('/app'))).headers.location, '/login');
-  const signup = new URL((await handler(event('/signup'))).headers.location);
-  assert.equal(signup.pathname, '/signup');
-  assert.equal(signup.searchParams.get('code_challenge_method'), 'S256');
-
-  const login = await handler(event('/login'));
+  for (const path of ['/login', '/signup', '/verify-email', '/forgot-password', '/reset-password']) {
+    const page = await handler(event(path));
+    assert.equal(page.statusCode, 200, path);
+    assert.match(page.body, /id="account-form"/u);
+    assert.match(page.headers['content-security-policy'], /connect-src 'self' https:\/\/cognito-idp.us-west-2.amazonaws.com/u);
+    assert.ok(!page.body.includes('{{'));
+  }
+  assert.equal((await handler(event('/login', { cookies: [session] }))).headers.location, '/app');
+  const login = await handler(event('/auth/managed'));
   const redirect = new URL(login.headers.location);
   assert.equal(redirect.origin, domain);
   assert.equal(redirect.searchParams.get('redirect_uri'), `${origin}/auth/callback`);
@@ -96,4 +100,12 @@ test('HTTP API forwards authenticated cookies and decodes JSON bodies', async ()
     ...create, headers: { ...create.headers, origin: 'https://other.example.test' },
   }));
   assert.equal(otherOrigin.statusCode, 403);
+});
+
+test('browser session handoff requires same-origin JSON and a valid ID token', async () => {
+  const post = { method: 'POST', headers: { origin, 'content-type': 'application/json' },
+    body: Buffer.from(JSON.stringify({ idToken: 'invalid' })).toString('base64') };
+  assert.equal((await handler(event('/api/auth/session', post))).statusCode, 401);
+  assert.equal((await handler(event('/api/auth/session', { ...post, headers: { 'content-type': 'application/json' } }))).statusCode, 403);
+  assert.equal((await handler(event('/api/auth/session', { ...post, headers: { origin, 'content-type': 'text/plain' } }))).statusCode, 415);
 });

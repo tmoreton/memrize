@@ -174,3 +174,14 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   personalRow.expiresAt = Date.now() - 1;
   assert.equal((await search(personalConnection.key)).status, 403);
 });
+
+test('browser session is issued only for a verified browser-client ID token', async () => {
+  const { auth, jwt } = authFixture();
+  const claims = { aud: 'browser', token_use: 'id', email: user.email, email_verified: true };
+  const cookie = await auth.sessionCookieFor(jwt(claims));
+  assert.match(cookie, /^__Host-memory-session=.+; Path=\/; Secure; HttpOnly; SameSite=Lax;/u);
+  assert.equal((await auth.user({ headers: { cookie: cookie.split(';')[0] } })).email, user.email);
+  for (const change of [{ aud: 'desktop' }, { email_verified: false }, { token_use: 'access' }, { exp: 0 }]) {
+    assert.equal(await auth.sessionCookieFor(jwt({ ...claims, ...change })), null);
+  }
+});
