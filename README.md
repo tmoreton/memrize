@@ -28,6 +28,8 @@ The local server only listens on your computer and stores data in `.data/memory.
 
 Open a profile and use **Download profile JSON** to save all its full memory records, including notes outside the current search or visible page.
 
+On your first sign-in, choose an agent, a profile, and a permission, then select **Continue to setup**. Choose **Use a prompt** or **Manual setup**. **Skip for now** opens your workspace, and you can return through **Agent connections → New connection** anytime. Existing workspaces keep their usual starting page.
+
 For local agents, open **Agent connections → New connection**. Choose an agent, profile, and access level. Select **Save file & copy prompt** and paste the prompt into that agent on the same computer. The private JSON download contains the token. **Manual setup** also provides the Streamable HTTP URL and authorization header. The default endpoint is `http://127.0.0.1:4317/mcp`. Keep `npm start` running. Revoke the connection from the dashboard when you’re done.
 
 ## Deploy to your AWS account
