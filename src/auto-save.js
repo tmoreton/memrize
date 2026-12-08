@@ -1,5 +1,10 @@
 import { decisionId } from './workspace-records.js';
 
+// Apply the default only when creating a connection. Existing grants keep their stored choice.
+export function newConnectionAutoSave(permission, requested = true) {
+  return (permission === 'write' || permission === 'edit') && requested;
+}
+
 // Only accept complete, first-person statements with an identifiable subject.
 // A stable subject lets us detect disagreements without interpreting a whole chat.
 const patterns = [

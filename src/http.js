@@ -45,7 +45,7 @@ const projectApproval = z.strictObject({
   // Cognito subjects are opaque identifiers and can use non-RFC UUID variant bits.
   owner: z.string().regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u), profileId: id, project: profileInput.shape.name, deadline: z.number().int().safe(),
   agents: z.array(z.strictObject({ client: z.enum(['codex', 'claude']), id, hash: z.string().regex(/^[a-f0-9]{64}$/u),
-    permission: grantInput.shape.permission, autoSave: z.boolean().optional() })).min(1).max(2),
+    permission: grantInput.shape.permission, autoSave: grantInput.shape.autoSave })).min(1).max(2),
 });
 const empty = z.object({});
 const listOptions = z.object({

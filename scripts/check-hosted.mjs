@@ -55,9 +55,9 @@ try {
   const work = profiles.find(p => p.name === 'Work');
   assert.ok(work && profiles.some(p => p.name === 'Personal'));
   const path = '/profiles/' + work.id;
-  async function agent(permission, profileId = work.id) {
+  async function agent(permission, profileId = work.id, autoSave) {
     const { key, connection } = await api('/remote-connections', 'POST', {
-      profileId, label: 'Smoke ' + permission, permission, authentication: 'token',
+      profileId, label: 'Smoke ' + permission, permission, autoSave, authentication: 'token',
     });
     const revoke = () => api('/remote-connections/' + connection.id, 'DELETE');
     cleanup.push(revoke);
@@ -127,9 +127,11 @@ try {
   assert.deepEqual((await search(other, 'How should I install dependencies here?')).structuredContent.results, []);
   const capture = statement => writer.callTool({ name: 'auto_save_memory', arguments: { statement } });
   const toggle = autoSave => api('/remote-connections/' + writerId, 'PATCH', { autoSave });
-  assert.ok(!(await writer.listTools()).tools.some(t => t.name === 'auto_save_memory'));
-  await toggle(true);
   assert.ok((await writer.listTools()).tools.some(t => t.name === 'auto_save_memory'));
+  assert.ok((await paired[0].listTools()).tools.some(t => t.name === 'auto_save_memory'));
+  assert.ok(!(await paired[1].listTools()).tools.some(t => t.name === 'auto_save_memory'));
+  const { client: optedOut } = await agent('write', work.id, false);
+  assert.ok(!(await optedOut.listTools()).tools.some(t => t.name === 'auto_save_memory'));
   const captureResults = await Promise.all([capture('I prefer dark mode.'), capture('I prefer dark theme.')]);
   assert.deepEqual(captureResults.map(r => r.structuredContent?.status).sort(), ['duplicate', 'saved']);
   const captureId = captureResults[0].structuredContent.id;
@@ -149,7 +151,7 @@ try {
   await toggle(false);
   assert.ok(!(await writer.listTools()).tools.some(t => t.name === 'auto_save_memory'));
   assert.ok((await capture('I prefer light mode.')).isError);
-  console.log('Live opt-in, simultaneous capture, deduplication, conflict protection, scope, source, undo and disable passed.');
+  console.log('Live default auto-save, explicit opt-out, simultaneous capture, deduplication, conflict protection, scope, source, undo and disable passed.');
   await revoke();
   await assert.rejects(reader.listTools());
   console.log('Live Cognito login, cross-agent question recall, profile isolation, sample verification, edit attribution, grouped project approval, idempotent decision capture, package-manager recall, export and revocation passed.');

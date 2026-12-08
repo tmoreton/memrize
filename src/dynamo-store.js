@@ -1,4 +1,4 @@
-import { candidate, captureId, priorCapture } from './auto-save.js';
+import { candidate, captureId, newConnectionAutoSave, priorCapture } from './auto-save.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { GetCommand, QueryCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
@@ -177,15 +177,16 @@ export class DynamoStore {
     }
   }
 
-  async createRemoteConnection({ profileId, label, permission, authentication }, tokenHash, now, expiresAt) {
+  async createRemoteConnection({ profileId, label, permission, authentication, autoSave: requested }, tokenHash, now, expiresAt) {
     const id = randomUUID();
-    const connection = { id, profileId, label, permission, authentication, tokenHash, createdAt: now, expiresAt };
+    const autoSave = newConnectionAutoSave(permission, requested);
+    const connection = { id, profileId, label, permission, autoSave, authentication, tokenHash, createdAt: now, expiresAt };
     return await this.transact([this.put(remoteKey(id), connection), { Update: this.completedSetupUpdate() }]) ? connection : null;
   }
 
   createProjectGrants(profileId, grants, now, expiresAt) {
     const writes = grants.map(({ id, label, permission, hash, autoSave }) => this.put(remoteKey(id), {
-      id, label, profileId, permission, autoSave: !!autoSave && permission !== 'read', project: true, authentication: 'token', tokenHash: hash, createdAt: now, expiresAt,
+      id, label, profileId, permission, autoSave: newConnectionAutoSave(permission, autoSave), project: true, authentication: 'token', tokenHash: hash, createdAt: now, expiresAt,
     }));
     return this.transact([...writes, { Update: this.completedSetupUpdate() }]);
   }

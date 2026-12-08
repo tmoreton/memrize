@@ -112,16 +112,18 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   assert.deepEqual((await api(`${workPath}?q=Wednesday`, owner)).data.items, []);
   assert.equal((await api(`${workPath}?q=Thursday&kind=Workflow`, owner)).data.items[0].id, record.id);
 
-  async function grant(profile, permission, label) {
-    const response = await api(`/profiles/${profile.id}/connections`, { ...owner, method: 'POST', body: { label, permission } });
+  async function grant(profile, permission, label, autoSave) {
+    const response = await api(`/profiles/${profile.id}/connections`, { ...owner, method: 'POST', body: { label, permission, autoSave } });
     assert.equal(response.status, 201);
     return response.data;
   }
-  const laptopGrant = await grant(work, 'read', 'Laptop');
+  const laptopGrant = await grant(work, 'read', 'Laptop', true);
   const desktopGrant = await grant(work, 'read', 'Desktop');
   const personalGrant = await grant(personal, 'write', 'Personal agent');
   const connections = (await api('/connections', owner)).data.connections;
   assert.equal(connections.length, 3);
+  assert.equal(personalGrant.connection.autoSave, true);
+  assert.equal(laptopGrant.connection.autoSave, false);
   assert.ok(!JSON.stringify(connections).includes(laptopGrant.token));
   assert.equal((await api(`/connections/${laptopGrant.connection.id}`, { ...member, method: 'DELETE' })).status, 404);
 
@@ -130,7 +132,7 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   const personalAgent = await connect(base, personalGrant.token, 'personal');
   t.after(() => Promise.all([laptop.close(), desktop.close(), personalAgent.close()]));
   assert.deepEqual((await laptop.listTools()).tools.map(tool => tool.name), ['search_memory', 'get_memory']);
-  assert.ok((await personalAgent.listTools()).tools.some(tool => tool.name === 'remember'));
+  assert.ok((await personalAgent.listTools()).tools.some(tool => tool.name === 'auto_save_memory'));
   for (const agent of [laptop, desktop]) {
     assert.equal((await search(agent, 'Thursday')).structuredContent.results[0].id, record.id);
     assert.equal((await get(agent, record.id)).structuredContent.memory.body, 'Deploy checkout on Thursday.');

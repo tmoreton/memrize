@@ -741,17 +741,8 @@ function showProjectSetup(profileId = app.profileId) {
 
 function approveProject({ owner, profileId, project, deadline, agents: detected }) {
   if (owner !== app.userId || deadline <= Date.now()) return notice('Run setup again from the signed-in workspace.', true);
-  const permissions = [['read', 'Read only'], ['write', 'Read and add'], ['edit', 'Read, add and edit'], ['off', 'Leave disconnected']];
-  const choices = detected.map(({ client, hash }) => {
-    const access = select(client, permissions, 'read');
-    const optIn = element('input', { type: 'checkbox', name: client + '-auto', disabled: '' });
-    access.addEventListener('change', () => {
-      optIn.disabled = !['write', 'edit'].includes(access.value);
-      if (optIn.disabled) optIn.checked = false;
-    });
-    return element('div', {}, field((client === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + hash.slice(0, 8).toUpperCase(), access),
-      element('label', { class: 'capture-choice' }, optIn, 'Auto-save useful memories'));
-  });
+  const choices = detected.map(({ client, hash }) => permissionField(
+    (client === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + hash.slice(0, 8).toUpperCase(), client, client + '-auto', true));
   const details = ['Access lasts 30 days.'];
   if (detected.length > 1) details.push('If you allow writing, setup saves a test note and checks that the other connected agent can find it.');
   if (detected.some(agent => agent.client === 'claude')) details.push('Connecting Claude Code turns off its optional usage metrics and error reporting for this checkout.');
@@ -778,13 +769,28 @@ async function reopenSetup(connection) {
   } catch (error) { notice(error.message, true); }
 }
 
-function accessFields() {
-  return [field('Profile', select('profileId', app.profiles.map(({ id, name }) => [id, name]), app.profileId)),
-    field('Permission', select('permission', [['read', 'Read only'], ['write', 'Read and add'], ['edit', 'Read, add and edit']]))];
+function permissionField(label, name, captureName, allowDisconnect = false) {
+  const permissions = [['write', 'Read and add'], ['read', 'Read only'], ['edit', 'Read, add and edit']];
+  if (allowDisconnect) permissions.push(['off', 'Leave disconnected']);
+  const permission = select(name, permissions);
+  const capture = element('input', { name: captureName, type: 'checkbox', checked: '' });
+  let preferred = true;
+  capture.addEventListener('change', () => { preferred = capture.checked; });
+  permission.addEventListener('change', () => {
+    capture.disabled = !['write', 'edit'].includes(permission.value);
+    capture.checked = preferred && !capture.disabled;
+  });
+  return element('div', {}, field(label, permission),
+    element('label', { class: 'capture-choice' }, capture, 'Auto-save useful memories'));
 }
 
-async function createConnection({ client, profileId, permission, label }) {
-  const data = { label: label?.trim() || agents.find(([id]) => id === client)[1], permission };
+function accessFields() {
+  return [field('Profile', select('profileId', app.profiles.map(({ id, name }) => [id, name]), app.profileId)),
+    permissionField('Permission', 'permission', 'autoSave')];
+}
+
+async function createConnection({ client, profileId, permission, label, autoSave }) {
+  const data = { label: label?.trim() || agents.find(([id]) => id === client)[1], permission, autoSave: !!autoSave };
   if (app.remote) {
     const result = await api('/remote-connections', 'POST', { ...data, profileId, authentication: client === 'token' ? 'token' : 'oauth' });
     if (client === 'token') showFileSetup(client, result.connection, result.setup.url, result.key);

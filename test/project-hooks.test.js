@@ -119,11 +119,10 @@ test('project approval installs both native hook configurations and scopes actua
   const writerId = req.agents.find(a => a.client === 'claude').id;
   const toggle = (id, autoSave) => fetch(origin + '/api/connections/' + id, { method: 'PATCH',
     headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ autoSave }) });
-  await hook('claude', claim);
   const lookup = () => store.listMemories(work.id, { query: 'Juniper', limit: 4, offset: 0 }).items;
   assert.equal(lookup().length, 0);
   assert.equal((await toggle(req.agents.find(a => a.client === 'codex').id, true)).status, 409);
-  assert.equal((await toggle(writerId, true)).status, 200);
+  assert.equal(store.grants(user.id).find(g => g.id === writerId).autoSave, 1);
   assert.match(await hook('claude', claim), /Saved to Work/u);
   assert.match(await hook('codex', 'What is my cat’s name?'), /Juniper/u);
   assert.match(await hook('claude', 'My cat is named Juniper'), /already saved/u);

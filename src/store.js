@@ -1,4 +1,4 @@
-import { candidate, captureId, priorCapture } from './auto-save.js';
+import { candidate, captureId, newConnectionAutoSave, priorCapture } from './auto-save.js';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -317,10 +317,11 @@ export class Store {
     return this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ?').run(profileId, id).changes > 0;
   }
 
-  createGrant(profileId, { label, permission }, hash, now, expiresAt) {
+  createGrant(profileId, { label, permission, autoSave: requested }, hash, now, expiresAt) {
     const id = randomUUID();
-    this.createProjectGrants(profileId, [{ id, label, permission, hash }], now, expiresAt);
-    return { id, profileId, label, permission, createdAt: now, expiresAt, revokedAt: null };
+    const autoSave = newConnectionAutoSave(permission, requested);
+    this.createProjectGrants(profileId, [{ id, label, permission, hash, autoSave }], now, expiresAt);
+    return { id, profileId, label, permission, autoSave, createdAt: now, expiresAt, revokedAt: null };
   }
 
   createProjectGrants(profileId, grants, now, expiresAt) {
@@ -331,7 +332,7 @@ export class Store {
         if (this.db.prepare('SELECT 1 FROM grants WHERE id = ? OR token_hash = ?').get(id, hash)) return false;
       }
       for (const { id, label, permission, hash, autoSave } of grants) {
-        insert.run(id, profileId, label, permission === 'edit' ? 'write' : permission, hash, now, expiresAt, Number(permission === 'edit'), Number(!!autoSave && permission !== 'read'));
+        insert.run(id, profileId, label, permission === 'edit' ? 'write' : permission, hash, now, expiresAt, Number(permission === 'edit'), Number(newConnectionAutoSave(permission, autoSave)));
       }
       this.db.prepare('UPDATE users SET agent_setup_pending = 0 WHERE id = (SELECT user_id FROM profiles WHERE id = ?)').run(profileId);
       return true;
