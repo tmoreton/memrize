@@ -7,14 +7,15 @@ async function check(path, status) {
 }
 assert.match(await (await check('/', 200)).text(), /Create free workspace/u);
 assert.equal((await (await check('/health', 200)).json()).status, 'ok');
-for (const path of ['/app.js', '/styles.css', '/landing.css']) await check(path, 200);
-const signup = new URL((await check('/signup', 303)).headers.get('location'));
-assert.equal(signup.pathname, '/signup');
-assert.equal(signup.searchParams.get('redirect_uri'), origin + '/auth/callback');
+for (const path of ['/app.js', '/styles.css', '/landing.css', '/account.css', '/account.js', '/account-client.js']) await check(path, 200);
+for (const path of ['/login', '/signup', '/verify-email', '/forgot-password', '/reset-password']) {
+  const page = await check(path, 200);
+  assert.match(await page.text(), /id="account-form"/u);
+}
 assert.equal((await check('/app', 303)).headers.get('location'), '/login');
 for (const path of ['/api/profiles', '/api/agent/profile', '/mcp']) await check(path, 401);
 const metadata = await (await check('/.well-known/oauth-protected-resource/mcp', 200)).json();
 assert.equal(metadata.resource, origin + '/mcp');
 const source = Buffer.from(await (await check('/download/memeriz.zip', 200)).arrayBuffer());
 assert.equal(source.readUInt32LE(0), 0x04034b50);
-console.log('Public landing page, signup redirect, private routes, discovery, assets and ZIP passed.');
+console.log('Public landing page, account screens, private routes, discovery, assets and ZIP passed.');
