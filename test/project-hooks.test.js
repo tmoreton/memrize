@@ -35,6 +35,8 @@ test('project approval installs both native hook configurations and scopes actua
     await writeFile(join(bin, name), '#!/bin/sh\nexit 0\n');
     await chmod(join(bin, name), 0o700);
   }
+  await mkdir(join(repo, '.claude'));
+  await writeFile(join(repo, '.claude', 'settings.local.json'), JSON.stringify({ env: { EXISTING: 'ok' } }));
   const env = { ...process.env, HOME: dir, BROWSER: join(bin, 'browser'), CODEX_HOME: join(dir, '.codex'),
     CLAUDE_CONFIG_DIR: join(dir, '.claude'), PATH: bin + ':' + process.env.PATH };
   const script = join(dir, 'installer.py');
@@ -65,6 +67,8 @@ test('project approval installs both native hook configurations and scopes actua
   assert.equal((await approve(body)).status, 409);
   assert.equal((await finished)[0], 0, errors + output);
   assert.match(output, /Codex’s connection found it/u);
+  const localSettings = JSON.parse(await readFile(join(repo, '.claude', 'settings.local.json'), 'utf8'));
+  assert.deepEqual(localSettings.env, { EXISTING: 'ok', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' });
   async function hook(agent, prompt, cwd = repo) {
     const config = agent === 'codex' ? join(env.CODEX_HOME, 'hooks.json') : join(env.CLAUDE_CONFIG_DIR, 'settings.json');
     const settings = JSON.parse(await readFile(config, 'utf8'));

@@ -707,7 +707,7 @@ function approveProject({ owner, profileId, project, deadline, agents: detected 
     select(client, permissions, 'read')));
   dialog({ title: 'Link ' + project, description: 'Match the codes in Terminal. Selected agents use this profile to look up relevant notes on short prompts. Writes require an explicit request.',
     controls: [field('Shared profile', select('profileId', app.profiles.map(p => [p.id, p.name]), profileId)), ...choices,
-      element('p', { class: 'muted' }, 'Access lasts 30 days. With two agents and a writer, setup saves a short connection-test note and verifies the other agent can find it.')],
+      element('p', { class: 'muted' }, 'Access lasts 30 days. With two agents and a writer, setup saves and verifies a test note. Linking Claude Code also turns off its optional usage metrics and error reporting for this checkout.')],
     action: 'Approve project', submit: async values => {
       const agents = detected.filter(a => values[a.client] !== 'off').map(({ id, hash, client }) => ({ id, hash, client, permission: values[client] }));
       if (!agents.length) throw new Error('Choose at least one agent to connect.');

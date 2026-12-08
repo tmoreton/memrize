@@ -20,6 +20,8 @@ In Claude, say **Remember this decision: We use pnpm for this project.** In Code
 
 Each local checkout has its own binding in `~/.memrize/projects`. Subdirectories share it. Link other clones and worktrees explicitly. Running setup again lets you choose another profile. Existing manual MCP connections keep their own scopes. Removing a binding stops automatic recall in that checkout. Revoke its project connections from the dashboard to invalidate credentials. To uninstall hooks, remove the memrize.ai command from the user’s Codex `hooks.json` and Claude Code `settings.json`.
 
+When you connect Claude Code, setup disables its optional usage telemetry and error reporting in this checkout’s `.claude/settings.local.json`. memrize.ai does not use Datadog. Hosted requests use your AWS workspace. Local requests use your local server.
+
 Project lookups send search words from short, single-line prompts to the selected workspace. Prompts containing common credential patterns, URLs, or email addresses skip automatic lookup. Explicit saves send the decision text. The helper keeps credentials in private user files outside the repository. A disconnected or unavailable workspace lets ordinary chats continue.
 
 ## Run locally

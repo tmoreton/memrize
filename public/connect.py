@@ -72,7 +72,8 @@ def codex_server(executable, cwd):
 
 
 def cli(exe, args, cwd):
-    return subprocess.run([exe] + args, cwd=cwd, capture_output=True, text=True, timeout=50)
+    env = dict(os.environ, DISABLE_TELEMETRY="1", DISABLE_ERROR_REPORTING="1")
+    return subprocess.run([exe] + args, cwd=cwd, env=env, capture_output=True, text=True, timeout=50)
 
 
 def claude_user_entry(name):

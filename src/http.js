@@ -36,7 +36,8 @@ const invitationToken = z.strictObject({ token: secret });
 const desktopSettings = z.strictObject({ profileId: id.nullable() });
 const desktopQuery = searchInput.extend({ limit: z.coerce.number().int().min(1).max(20).default(10) });
 const projectApproval = z.strictObject({
-  owner: id, profileId: id, project: profileInput.shape.name, deadline: z.number().int().safe(),
+  // Cognito subjects are opaque identifiers and can use non-RFC UUID variant bits.
+  owner: z.string().regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u), profileId: id, project: profileInput.shape.name, deadline: z.number().int().safe(),
   agents: z.array(z.strictObject({ client: z.enum(['codex', 'claude']), id, hash: z.string().regex(/^[a-f0-9]{64}$/u),
     permission: grantInput.shape.permission })).min(1).max(2),
 });
