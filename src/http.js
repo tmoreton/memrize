@@ -45,7 +45,7 @@ const projectApproval = z.strictObject({
   // Cognito subjects are opaque identifiers and can use non-RFC UUID variant bits.
   owner: z.string().regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u), profileId: id, project: profileInput.shape.name, deadline: z.number().int().safe(),
   agents: z.array(z.strictObject({ client: z.enum(['codex', 'claude']), id, hash: z.string().regex(/^[a-f0-9]{64}$/u),
-    permission: grantInput.shape.permission })).min(1).max(2),
+    permission: grantInput.shape.permission, autoSave: z.boolean().optional() })).min(1).max(2),
 });
 const empty = z.object({});
 const listOptions = z.object({
@@ -483,6 +483,12 @@ export function createApp(defaultStore, { hosted } = {}) {
         assert(await store.createProjectGrants(profileId, grants, now, now + GRANT_MS), 409, 'This request was already used. Check your terminal.');
         return send(response, 204);
       }
+      if (method === 'PATCH' && parts.length === 3 && parts[1] === (hosted?.remote ? 'remote-connections' : 'connections')) {
+        assert(request.headers.origin === origin, 403, 'Update access from your workspace.');
+        const { autoSave } = parse(z.strictObject({ autoSave: z.boolean() }), await readJson(request));
+        assert(await store.setAutoSave(user.id, parse(id, parts[2]), autoSave, now), 409, 'Choose an active connection with write access.');
+        return send(response, 200, { autoSave });
+      }
       if (hosted?.remote && parts[1] === 'remote-connections') {
         return await remoteConnections(request, response, parts, store, user, hosted.remote, now);
       }
@@ -528,6 +534,20 @@ export function createApp(defaultStore, { hosted } = {}) {
       if (parts[1] === 'profiles' && parts.length >= 4) {
         const profileId = parse(id, parts[2]);
         assert(await store.profile(user.id, profileId), 404, 'Profile not found.');
+        if (parts[3] === 'auto-save' && method === 'POST') {
+          assert(request.headers.origin === origin, 403, 'Use the connected workspace tab.');
+          if (parts.length === 4) {
+            const { statement } = parse(z.strictObject({ statement: z.string().min(1).max(160) }), await readJson(request));
+            const result = await store.autoSave(profileId, statement, 'ChatGPT');
+            assert(result, 409, 'The profile changed. Try again.');
+            return send(response, 200, result);
+          }
+          if (parts.length === 6 && parts[5] === 'undo') {
+            const { receipt } = parse(z.strictObject({ receipt: id }), await readJson(request));
+            assert(await store.undoCapture(profileId, parse(id, parts[4]), receipt), 409, 'This memory was edited or removed. Open it to review.');
+            return send(response, 200, { undone: true });
+          }
+        }
         if (parts.length === 4 && parts[3] === 'agent-access' && method === 'GET') {
           const grants = hosted ? (hosted.remote ? (await store.remoteConnections()).map(publicConnection) : []) : await store.grants(user.id);
           const connections = grants.filter(g => g.profileId === profileId && !g.revokedAt && g.expiresAt > now);

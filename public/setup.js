@@ -69,7 +69,7 @@ export function promptControl(value, { label = 'Copy setup prompt', beforeCopy }
 }
 
 export function chatgptPrompt(origin) {
-  return `Open ${origin}/chatgpt in the ChatGPT desktop app’s built-in browser. Let me sign in and choose the memory profile and access. Then use the memrize_profile site tool to verify my connection. Use the open tab when I ask about my memories. If this conversation has no browser tools, ask me to open a memory in memrize.ai and choose Copy for chat.`;
+  return `Open ${origin}/chatgpt in the ChatGPT desktop app’s built-in browser. Let me sign in and choose the memory profile and access. Then use the memrize_profile site tool to verify my connection. Use the open tab when I ask about my memories. If I enable auto-save, use auto_save_memory for my own clear, standalone facts, preferences and project conventions. Tell me when one is saved or needs review. If this conversation has no browser tools, ask me to open a memory in memrize.ai and choose Copy for chat.`;
 }
 
 export function projectSetup(owner, profile, origin) {

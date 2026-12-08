@@ -115,6 +115,26 @@ test('project approval installs both native hook configurations and scopes actua
   assert.match(await hook('claude', 'Remember this decision: We use npm for this project.'), /related note/u);
   assert.match(await hook('claude', 'Update decision ' + hits[0].id + ': We use yarn for this project.'), /Updated/u);
   assert.match(await hook('codex', 'How should I install dependencies here?'), /yarn/u);
+  const claim = 'My cat’s name is Juniper.';
+  const writerId = req.agents.find(a => a.client === 'claude').id;
+  const toggle = (id, autoSave) => fetch(origin + '/api/connections/' + id, { method: 'PATCH',
+    headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ autoSave }) });
+  await hook('claude', claim);
+  const lookup = () => store.listMemories(work.id, { query: 'Juniper', limit: 4, offset: 0 }).items;
+  assert.equal(lookup().length, 0);
+  assert.equal((await toggle(req.agents.find(a => a.client === 'codex').id, true)).status, 409);
+  assert.equal((await toggle(writerId, true)).status, 200);
+  assert.match(await hook('claude', claim), /Saved to Work/u);
+  assert.match(await hook('codex', 'What is my cat’s name?'), /Juniper/u);
+  assert.match(await hook('claude', 'My cat is named Juniper'), /already saved/u);
+  assert.match(await hook('claude', 'My cat is named Ivy'), /conflicts/u);
+  assert.match(await hook('claude', 'We use npm for this repo'), /conflicts/u);
+  const [captured] = lookup();
+  assert.match(captured.sourceLabel, /Claude Code/u);
+  assert.equal(captured.version, 1);
+  assert.equal((await toggle(writerId, false)).status, 200);
+  await hook('claude', 'I live in Lisbon.');
+  assert.equal(store.listMemories(work.id, { query: 'Lisbon', limit: 4, offset: 0 }).items.length, 0);
   store.revokeGrant(user.id, req.agents.find(a => a.client === 'codex').id, Date.now());
   assert.equal(await hook('codex', 'How should I install dependencies here?'), '');
 });

@@ -21,16 +21,17 @@ test('ChatGPT reads only the shared profile, stages changes for review, and stop
   const saved = store.createMemory(work.id, note, 'user', user.email, now);
   const privateNote = store.createMemory(personal.id, note, 'user', user.email, now);
 
-  async function api(path) {
-    const res = await fetch(origin + '/api' + path, { headers: { Cookie: 'memory_session=' + cookie } });
+  async function api(path, method = 'GET', data) {
+    const res = await fetch(origin + '/api' + path, { method, headers: { Cookie: 'memory_session=' + cookie, Origin: origin, 'Content-Type': 'application/json' }, body: data && JSON.stringify(data) });
     if (!res.ok) throw new Error('Workspace HTTP ' + res.status);
     return res.json();
   }
   const drafts = [];
-  async function connect(allowDrafts) {
+  const captures = [];
+  async function connect(allowDrafts, autoSave = false) {
     const tools = new Map(), controller = new AbortController();
     await registerMemoryTools({ registerTool(def) { tools.set(def.name, def.execute); } },
-      { profile: work, allowDrafts, api, review: draft => drafts.push(draft), signal: controller.signal });
+      { profile: work, allowDrafts, autoSave, api, onCapture: outcome => captures.push(outcome), review: draft => drafts.push(draft), signal: controller.signal });
     return { tools, controller };
   }
   const { tools, controller } = await connect(false);
@@ -49,6 +50,26 @@ test('ChatGPT reads only the shared profile, stages changes for review, and stop
   assert.equal(drafts[1].previous.version, saved.version);
   assert.deepEqual((await api('/profiles/' + work.id + '/memories')).items.map(m => m.id), [saved.id]);
   assert.equal(store.memory(work.id, saved.id).body, note.body);
+  assert.equal(writable.has('auto_save_memory'), false);
+  assert.equal((await connect(false, true)).tools.has('auto_save_memory'), false);
+  const optedIn = await connect(true, true);
+  const capture = statement => optedIn.tools.get('auto_save_memory')({ statement });
+  const { id: newId, status } = await capture('I prefer dark mode.');
+  assert.equal(status, 'saved');
+  assert.equal(store.memory(work.id, newId).sourceLabel, 'ChatGPT');
+  assert.equal(store.memory(personal.id, newId), undefined);
+  assert.equal((await capture('I prefer dark theme')).status, 'duplicate');
+  assert.equal((await capture('I prefer light mode')).status, 'conflict');
+  assert.equal(store.memory(work.id, newId).body, 'I prefer dark mode.');
+  const undo = (profileId, receipt) => api('/profiles/' + profileId + '/auto-save/' + newId + '/undo', 'POST', { receipt });
+  await assert.rejects(undo(personal.id, captures[0].receipt), /409/u);
+  assert.deepEqual(await undo(work.id, captures[0].receipt), { undone: true });
+  await capture('I prefer light mode');
+  await assert.rejects(undo(work.id, captures[0].receipt), /409/u);
+  store.editMemory(work.id, newId, { title: 'Theme', body: 'I prefer light mode.', kind: 'Preference', version: 1 }, now, user.email);
+  await assert.rejects(undo(work.id, captures.at(-1).receipt), /409/u);
+  optedIn.controller.abort();
+  await assert.rejects(capture('I live in Denver.'), { name: 'AbortError' });
   const setup = projectSetup(user.id, work.id, origin);
   assert.ok(setup.prompt.includes(chatgptPrompt(origin)) && setup.prompt.includes(setup.command));
   assert.ok(!chatgptPrompt(origin).includes(cookie));

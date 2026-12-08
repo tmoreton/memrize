@@ -18,11 +18,16 @@
     <div id="signin" hidden><a class="button primary" id="login" href="/app">Sign in to memrize.ai</a></div>
     <form id="share" class="setup-instructions" hidden>
       <label class="dialog-field">Profile<select id="profile" required></select></label>
-      <label class="dialog-field">Access<select id="access"><option value="read">Read only</option><option value="draft">Read and propose changes</option></select></label>
+      <label class="dialog-field">Access<select id="access"><option value="read">Read only</option><option value="draft">Read and propose changes</option><option value="auto">Read and auto-save useful memories</option></select></label>
       <button class="button primary">Share in this tab</button>
     </form>
     <div id="connected" class="setup-instructions" hidden>
       <button class="button secondary" id="stop" type="button">Stop sharing</button>
+      <div id="capture-actions" class="setup-instructions" hidden>
+        <p id="capture-status" role="status"></p>
+        <button class="button secondary" id="undo" type="button">Undo auto-save</button>
+        <button class="button secondary" id="review-conflict" type="button">Review existing memory</button>
+      </div>
       <form class="setup-instructions" id="draft" hidden>
         <label class="dialog-field">Review proposed memory<textarea id="body" maxlength="4000" rows="5" required></textarea></label>
         <button class="button primary">Save memory</button>

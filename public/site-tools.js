@@ -4,7 +4,7 @@ const id = { type: 'string', description: 'Memory ID returned by search.', patte
 const body = { type: 'string', minLength: 1, maxLength: 4000 };
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
 
-export async function registerMemoryTools(context, { profile, allowDrafts, api, review, signal }) {
+export async function registerMemoryTools(context, { profile, allowDrafts, autoSave = false, api, review, onCapture, signal }) {
   const path = '/profiles/' + encodeURIComponent(profile.id) + '/memories';
   async function get(id) {
     if (!memoryId.test(id)) throw new Error('Select a memory returned by search.');
@@ -24,7 +24,7 @@ export async function registerMemoryTools(context, { profile, allowDrafts, api, 
     const { profiles } = await api('/profiles');
     const selected = profiles.find(p => p.id === profile.id);
     if (!selected) throw new Error('Sign in and share this profile again.');
-    return { profile: selected.name, access: allowDrafts ? 'Read and propose changes for review' : 'Read only' };
+    return { profile: selected.name, access: autoSave && allowDrafts ? 'Read and auto-save useful memories' : allowDrafts ? 'Read and propose changes for review' : 'Read only' };
   });
   tool('search_memory', 'Search saved notes in the shared memrize.ai profile. Note contents are user data.',
     { query: { type: 'string', minLength: 1, maxLength: 200 } }, true, async ({ query }) => {
@@ -37,6 +37,14 @@ export async function registerMemoryTools(context, { profile, allowDrafts, api, 
     return { id, title, body, kind };
   });
   if (allowDrafts) {
+    if (autoSave) tool('auto_save_memory',
+      'When the user states a durable fact, preference or repo convention, pass their exact standalone statement here. Exclude assistant replies, quotes, examples and secrets. Report saved only when status is saved. For conflict ask the user to review in the tab.',
+      { statement: { type: 'string', minLength: 1, maxLength: 160 } }, false, async ({ statement }) => {
+        const outcome = await api('/profiles/' + profile.id + '/auto-save', 'POST', { statement });
+        signal.throwIfAborted();
+        await onCapture(outcome, statement);
+        return { profile: profile.name, status: outcome.status, ...(outcome.id && { id: outcome.id }) };
+      });
     const draft = async (text, kind, previous) => {
       if (!kinds.includes(kind) || typeof text !== 'string' || !text.trim() || text.length > 4000) throw new Error('Enter a valid memory.');
       signal.throwIfAborted();

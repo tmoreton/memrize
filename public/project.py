@@ -195,6 +195,20 @@ def handle(agent, event):
         query = search_query(prompt)
         if not query:
             return None
+        if ("remember" in conn["tools"] and len(prompt) <= 160 and "?" not in prompt
+                and re.match(r"^(my |i prefer |i live in |i work as |we use )", prompt, re.I)):
+            tools = rpc(conn, "tools/list")["tools"]
+            if any(tool["name"] == "auto_save_memory" for tool in tools):
+                result = call(conn, "auto_save_memory", statement=prompt)
+                link = ORIGIN + "/connect#memory=" + conn["profile"] + "." + result.get("id", "")
+                if result["status"] == "saved":
+                    return context("Tell the user: Saved to " + conn["name"] +
+                                   " · [Open to undo](" + link + "). Choose Undo auto-save on the note.")
+                if result["status"] == "conflict":
+                    return context("The statement conflicts with a saved memory in " + conn["name"] +
+                                   ". Show the user [Review existing memory](" + link + ") before changing it.")
+                if result["status"] == "duplicate":
+                    return context("This fact is already saved in " + conn["name"] + ".")
         result = search(conn, query)
         notes = [{"title": row["title"], "excerpt": row["preview"]} for row in result["results"]]
         if not notes:

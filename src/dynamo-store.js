@@ -1,3 +1,4 @@
+import { candidate, captureId, priorCapture } from './auto-save.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { GetCommand, QueryCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
@@ -11,8 +12,8 @@ function fields(row) {
 
 function visibleMemory(record, includeEditor = false) {
   if (!record) return null;
-  const { history, editor, ...memory } = record;
-  return includeEditor ? { ...memory, lastEditor: editor ?? null } : memory;
+  const { history, editor, autoReceipt, ...memory } = record;
+  return includeEditor ? { ...memory, ...(autoReceipt && { autoReceipt }), lastEditor: editor ?? null } : memory;
 }
 
 function importedId(key, attempt) {
@@ -183,10 +184,56 @@ export class DynamoStore {
   }
 
   createProjectGrants(profileId, grants, now, expiresAt) {
-    const writes = grants.map(({ id, label, permission, hash }) => this.put(remoteKey(id), {
-      id, label, profileId, permission, project: true, authentication: 'token', tokenHash: hash, createdAt: now, expiresAt,
+    const writes = grants.map(({ id, label, permission, hash, autoSave }) => this.put(remoteKey(id), {
+      id, label, profileId, permission, autoSave: !!autoSave && permission !== 'read', project: true, authentication: 'token', tokenHash: hash, createdAt: now, expiresAt,
     }));
     return this.transact([...writes, { Update: this.completedSetupUpdate() }]);
+  }
+
+  async setAutoSave(userId, id, enabled, now) {
+    if (userId !== this.userId) return false;
+    return this.transact([{ Update: { TableName: this.table, Key: this.key(remoteKey(id)),
+      UpdateExpression: 'SET autoSave = :enabled',
+      ConditionExpression: 'attribute_not_exists(revokedAt) AND expiresAt > :now AND #permission IN (:w, :e)',
+      ExpressionAttributeNames: { '#permission': 'permission' },
+      ExpressionAttributeValues: { ':enabled': enabled, ':now': now, ':w': 'write', ':e': 'edit' } } }]);
+  }
+
+  async autoSave(profileId, statement, label, connection) {
+    const checks = connection ? [{ ConditionCheck: { TableName: this.table, Key: this.key(remoteKey(connection.id)),
+      ConditionExpression: 'profileId = :p AND autoSave = :yes AND attribute_not_exists(revokedAt) AND expiresAt > :now AND #permission IN (:w, :e)',
+      ExpressionAttributeNames: { '#permission': 'permission' },
+      ExpressionAttributeValues: { ':p': profileId, ':yes': true, ':now': Date.now(), ':w': 'write', ':e': 'edit' } } }] : [];
+    const entry = candidate(statement);
+    if (!entry) return { status: 'skipped' };
+    const id = captureId(profileId, entry);
+    const existing = await this.memory(profileId, id);
+    const rows = existing ? [existing] : await this.readPrefix(memoryPrefix(profileId), {
+      ProjectionExpression: '#id, #body', ExpressionAttributeNames: { '#id': 'id', '#body': 'body' },
+    });
+    const prior = priorCapture(entry, rows, id);
+    if (prior) return !checks.length || await this.transact(checks) ? prior : null;
+    const receipt = randomUUID(), now = Date.now();
+    const put = this.put(memoryKey(profileId, id), { ...entry.input, id, version: 1, source: 'agent',
+      sourceLabel: connection?.label ?? label, createdAt: now, updatedAt: now, autoReceipt: receipt });
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        if (await this.transact([...checks, put])) return { status: 'saved', id, receipt };
+        if (checks.length && !await this.transact(checks)) return null;
+        const winner = await this.memory(profileId, id);
+        if (winner) return priorCapture(entry, [winner], id);
+      } catch (err) {
+        if (!err.CancellationReasons?.some(r => r.Code === 'TransactionConflict') || attempt === 3) throw err;
+      }
+      await delay(30 * (attempt + 1));
+    }
+    return null;
+  }
+
+  undoCapture(profileId, id, receipt) {
+    return this.transact([{ Delete: { TableName: this.table, Key: this.key(memoryKey(profileId, id)),
+      ConditionExpression: '#v = :one AND autoReceipt = :receipt', ExpressionAttributeNames: { '#v': 'version' },
+      ExpressionAttributeValues: { ':one': 1, ':receipt': receipt } } }]);
   }
 
   async revokeRemoteConnection(id, now) {

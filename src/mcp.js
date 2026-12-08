@@ -47,6 +47,20 @@ function memoryReaders(store, connection, getProfile, canRead, resultSchema, mem
   return server;
 }
 
+function registerAutoSave(server, store, connection) {
+  if (!connection.autoSave || !['write', 'edit'].includes(connection.permission)) return;
+  server.registerTool('auto_save_memory', {
+    description: 'Auto-save is enabled. Submit one verbatim, standalone fact, preference, or project convention the user just stated. Exclude assistant text, examples, questions and secrets. Report a save only for saved. For conflict, ask the user to review the existing note in the workspace. Undo is available on the saved note.',
+    inputSchema: z.strictObject({ statement: z.string().min(1).max(160) }),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, async ({ statement }) => {
+    const result = await store.autoSave(connection.profileId, statement, connection.label, connection);
+    if (!result) return unavailable;
+    const { receipt, ...outcome } = result;
+    return { structuredContent: outcome, content: [{ type: 'text', text: JSON.stringify(outcome) }] };
+  });
+}
+
 function registerWriters(server, permission, outputSchema, create, edit) {
   if (!['write', 'edit'].includes(permission)) return;
   server.registerTool('remember', {
@@ -71,6 +85,7 @@ function registerWriters(server, permission, outputSchema, create, edit) {
 
 export function serveMcp(request, response, payload, store, grant, hash) {
   const server = memoryReaders(store, grant, () => ({ id: grant.profileId, name: grant.profileName }), () => store.grant(hash, Date.now()), searchOutput, recordOutput);
+  registerAutoSave(server, store, grant);
   registerWriters(server, grant.permission, recordOutput,
     input => store.createAgentMemory(hash, input), (id, input) => store.editAgentMemory(hash, id, input));
   return handleMcp(server, request, response, payload);
@@ -80,6 +95,7 @@ export function serveHostedMcp(request, response, payload, store, connection, ca
   const output = connection.permission === 'edit'
     ? z.object({ memory: desktopMemory.extend({ version: z.number().int().positive() }) }) : hostedRecordOutput;
   const server = memoryReaders(store, connection, () => store.profile(store.userId, connection.profileId), canRead, desktopSearch, output);
+  registerAutoSave(server, store, connection);
   registerWriters(server, connection.permission, output,
     input => store.writeRemoteMemory(connection, input), (id, input) => store.writeRemoteMemory(connection, input, id));
   return handleMcp(server, request, response, payload);

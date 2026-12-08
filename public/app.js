@@ -80,6 +80,13 @@ async function openWorkspace(user) {
   app.profiles = data.profiles;
   app.profileId = app.profiles[0]?.id;
   app.page = data.agentSetupPending && (!app.hosted || app.remote) ? 'setup' : 'memories';
+  const target = sessionStorage.getItem('memrize-open-memory');
+  sessionStorage.removeItem('memrize-open-memory');
+  const [targetProfile, targetMemory] = (target || '').split('.');
+  if (targetMemory && app.profiles.some(p => p.id === targetProfile)) {
+    app.profileId = targetProfile;
+    app.page = 'memories';
+  }
   app.items = [];
   $('#search').value = '';
   $('#kind-filter').value = '';
@@ -98,7 +105,8 @@ async function openWorkspace(user) {
     $('#first-agent-access').replaceChildren(...accessFields());
     $('#page-title').focus();
   } else await refreshList();
-  await checkPairing();
+  if (targetMemory && targetProfile === app.profileId) await loadMemory(targetMemory);
+  else await checkPairing();
 }
 
 function currentProfile() {
@@ -231,6 +239,17 @@ function showMemory(memory) {
         dialog({ title: 'Copy this memory', controls: [copyField('Memory to share in chat', note, true, 'Copy memory')] });
       }
     }),
+      ...(memory.autoReceipt && memory.version === 1 ? [button('Undo auto-save', async event => {
+        const trigger = event.currentTarget;
+        trigger.disabled = true;
+        try {
+          await api('/profiles/' + app.profileId + '/auto-save/' + memory.id + '/undo', 'POST', { receipt: memory.autoReceipt });
+          $('#dialog').close();
+          await refreshList();
+          notice('Auto-save undone.');
+        } catch (err) { notice(err.message, true); }
+        finally { trigger.disabled = false; }
+      })] : []),
       button('Edit', () => memoryEditor(memory)), button('History', () => showHistory(memory.id)),
       ...(!app.hosted || app.remote || app.desktop ? [button('Test recall', () => testRecall(memory))] : []),
       button('Delete', () => deleteMemory(memory), 'secondary delete-button')],
@@ -570,6 +589,16 @@ async function refreshConnections() {
           element('span', {}, connection.lastSearchAt ? 'Last search ' + dateLong.format(connection.lastSearchAt) : 'No recorded search'),
           ...(active ? [element('span', {}, `Expires ${dateShort.format(connection.expiresAt)}`)] : []))),
       ...(active ? [element('div', { class: 'connection-actions' },
+        ...(permission !== 'read' ? [button('Auto-save ' + (connection.autoSave ? 'on' : 'off'), async event => {
+          const trigger = event.currentTarget;
+          trigger.disabled = true;
+          try {
+            await api((app.remote ? '/remote-connections/' : '/connections/') + connection.id, 'PATCH', { autoSave: !connection.autoSave });
+            await refreshConnections();
+            notice(connection.autoSave ? 'Auto-save turned off.' : 'Auto-save enabled for ' + profileName + '.');
+          } catch (err) { notice(err.message, true); }
+          finally { trigger.disabled = false; }
+        }, 'secondary', { 'aria-pressed': String(!!connection.autoSave), 'aria-label': 'Auto-save useful memories for ' + connection.label })] : []),
         ...(app.remote && !connection.project ? [button('Set up', () => reopenSetup(connection))] : []),
         button('Test recall', () => offerSample(connection)),
         button('Revoke', () => revokeConnection(connection, profileName), 'secondary delete-button', { 'aria-label': `Revoke ${connection.label}` }))] : []));
@@ -713,8 +742,16 @@ function showProjectSetup(profileId = app.profileId) {
 function approveProject({ owner, profileId, project, deadline, agents: detected }) {
   if (owner !== app.userId || deadline <= Date.now()) return notice('Run setup again from the signed-in workspace.', true);
   const permissions = [['read', 'Read only'], ['write', 'Read and add'], ['edit', 'Read, add and edit'], ['off', 'Leave disconnected']];
-  const choices = detected.map(({ client, hash }) => field((client === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + hash.slice(0, 8).toUpperCase(),
-    select(client, permissions, 'read')));
+  const choices = detected.map(({ client, hash }) => {
+    const access = select(client, permissions, 'read');
+    const optIn = element('input', { type: 'checkbox', name: client + '-auto', disabled: '' });
+    access.addEventListener('change', () => {
+      optIn.disabled = !['write', 'edit'].includes(access.value);
+      if (optIn.disabled) optIn.checked = false;
+    });
+    return element('div', {}, field((client === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + hash.slice(0, 8).toUpperCase(), access),
+      element('label', { class: 'capture-choice' }, optIn, 'Auto-save useful memories'));
+  });
   const details = ['Access lasts 30 days.'];
   if (detected.length > 1) details.push('If you allow writing, setup saves a test note and checks that the other connected agent can find it.');
   if (detected.some(agent => agent.client === 'claude')) details.push('Connecting Claude Code turns off its optional usage metrics and error reporting for this checkout.');
@@ -722,7 +759,7 @@ function approveProject({ owner, profileId, project, deadline, agents: detected 
     controls: [field('Shared profile', select('profileId', app.profiles.map(p => [p.id, p.name]), profileId)), ...choices,
       element('p', { class: 'muted' }, details.join(' '))],
     action: 'Approve project', submit: async values => {
-      const agents = detected.filter(a => values[a.client] !== 'off').map(({ id, hash, client }) => ({ id, hash, client, permission: values[client] }));
+      const agents = detected.filter(a => values[a.client] !== 'off').map(({ id, hash, client }) => ({ id, hash, client, permission: values[client], autoSave: !!values[client + '-auto'] }));
       if (!agents.length) throw new Error('Choose at least one agent to connect.');
       await api('/project-approval', 'POST', { owner, profileId: values.profileId, project, deadline, agents });
       openConnections();
@@ -1006,6 +1043,8 @@ async function initialize() {
   if (location.pathname === '/connect') {
     // Preserve the request on our origin before any redirect to sign-in.
     if (projectRequest(location.hash) || pairingRequest(location.hash)) sessionStorage.setItem('memeriz-pair', location.hash);
+    const memory = /^#memory=([a-f0-9-]{36}\.[a-f0-9-]{36})$/u.exec(location.hash);
+    if (memory) sessionStorage.setItem('memrize-open-memory', memory[1]);
     location.replace('/app');
     return;
   }

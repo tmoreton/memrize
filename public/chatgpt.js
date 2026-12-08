@@ -4,7 +4,7 @@ import { registerMemoryTools } from './site-tools.js';
 
 const el = id => document.getElementById(id);
 const context = document.modelContext ?? navigator.modelContext;
-let profiles = [], sharing, selected, pending;
+let profiles = [], sharing, selected, pending, capture;
 
 async function api(path, method = 'GET', data) {
   const response = await fetch('/api' + path, { method, credentials: 'same-origin', cache: 'no-store',
@@ -34,7 +34,8 @@ function discard() {
 
 function reset() {
   sharing?.abort();
-  sharing = selected = null;
+  sharing = selected = capture = null;
+  el('capture-actions').hidden = true;
   discard();
   el('connected').hidden = true;
   el('share').hidden = !profiles.length;
@@ -43,7 +44,7 @@ function reset() {
 }
 
 el('login').addEventListener('click', () => sessionStorage.setItem('memrize-open-chatgpt', '1'));
-el('discard').addEventListener('click', discard);
+el('discard').addEventListener('click', () => { discard(); if (capture?.status === 'conflict') el('review-conflict').hidden = false; });
 el('stop').addEventListener('click', () => location.reload());
 window.addEventListener('pagehide', reset);
 window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
@@ -53,11 +54,20 @@ el('share').addEventListener('submit', async event => {
   if (sharing) return;
   const profile = profiles.find(p => p.id === el('profile').value);
   if (!profile) return;
-  const allowDrafts = el('access').value === 'draft';
+  const autoSave = el('access').value === 'auto';
+  const allowDrafts = autoSave || el('access').value === 'draft';
   const controller = new AbortController();
   sharing = controller;
   try {
-    await registerMemoryTools(context, { profile, allowDrafts, api, signal: controller.signal, review: value => {
+    await registerMemoryTools(context, { profile, allowDrafts, autoSave, api, signal: controller.signal, onCapture: (outcome, statement) => {
+      if (!['saved', 'conflict'].includes(outcome.status)) return;
+      capture = { ...outcome, statement };
+      const saved = outcome.status === 'saved';
+      el('capture-status').textContent = saved ? 'Saved to ' + profile.name + ' · ' + statement : 'A saved memory differs. Review it before replacing it.';
+      el('undo').hidden = !saved;
+      el('review-conflict').hidden = saved;
+      el('capture-actions').hidden = false;
+    }, review: value => {
       if (pending) throw new Error('Review or discard the current draft first.');
       pending = value;
       el('body').value = value.body;
@@ -67,9 +77,34 @@ el('share').addEventListener('submit', async event => {
     selected = profile;
     el('share').hidden = true;
     el('connected').hidden = false;
-    el('status').textContent = 'Sharing ' + profile.name + (allowDrafts ? ' for reading and reviewed changes.' : ' for reading.') + ' Keep this tab open. Ask ChatGPT which memrize.ai profile is connected.';
+    el('status').textContent = 'Sharing ' + profile.name + (autoSave ? ' with auto-save enabled.' : allowDrafts ? ' for reading and reviewed changes.' : ' for reading.') + ' Keep this tab open. Ask ChatGPT which memrize.ai profile is connected.';
     error();
   } catch (err) { reset(); error(err.message); }
+});
+
+el('undo').addEventListener('click', async () => {
+  const item = capture;
+  if (!selected || !item?.receipt) return;
+  try {
+    await api('/profiles/' + selected.id + '/auto-save/' + item.id + '/undo', 'POST', { receipt: item.receipt });
+    if (capture === item) { capture = null; el('capture-actions').hidden = true; }
+    el('status').textContent = 'Auto-save undone.';
+    error();
+  } catch (err) { error(err.message); }
+});
+el('review-conflict').addEventListener('click', async () => {
+  const item = capture;
+  if (!item || !selected) return;
+  try {
+    if (pending) throw new Error('Save or discard your current draft first.');
+    const { memory } = await api('/profiles/' + selected.id + '/memories/' + item.id);
+    if (item !== capture || !sharing || pending) return;
+    pending = { previous: memory, kind: memory.kind };
+    el('capture-status').textContent = 'Existing memory: ' + memory.body;
+    el('body').value = item.statement;
+    el('draft').hidden = false;
+    el('review-conflict').hidden = true;
+  } catch (err) { error(err.message); }
 });
 
 el('draft').addEventListener('submit', async event => {
@@ -86,6 +121,7 @@ el('draft').addEventListener('submit', async event => {
     const path = '/profiles/' + selected.id + '/memories';
     await api(previous ? path + '/' + previous.id : path, previous ? 'PATCH' : 'POST',
       { title, body, kind, ...(previous && { version: previous.version }) });
+    if (previous?.id === capture?.id && previous) { capture = null; el('capture-actions').hidden = true; }
     discard();
     el('status').textContent = 'Memory saved in ' + selected.name + '. ChatGPT can now find it.';
     error();

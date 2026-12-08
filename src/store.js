@@ -1,3 +1,4 @@
+import { candidate, captureId, priorCapture } from './auto-save.js';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
@@ -6,7 +7,7 @@ import { decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions,
 
 const memoryColumns = `m.id, m.title, m.body, m.kind, m.source, m.source_label AS sourceLabel,
   m.created_at AS createdAt, m.updated_at AS updatedAt, m.version`;
-const grantColumns = `g.id, g.profile_id AS profileId, g.label, CASE WHEN g.can_edit = 1 THEN 'edit' ELSE g.permission END AS permission, g.created_at AS createdAt,
+const grantColumns = `g.id, g.profile_id AS profileId, g.label, g.auto_save AS autoSave, CASE WHEN g.can_edit = 1 THEN 'edit' ELSE g.permission END AS permission, g.created_at AS createdAt,
   g.expires_at AS expiresAt, g.revoked_at AS revokedAt, g.last_search AS lastSearchAt, g.last_lookup AS lastLookupAt, g.last_memory AS lastLookupId, g.sample_search AS sampleSearchAt, g.sample_id AS sampleSearchId`;
 
 export class Store {
@@ -65,6 +66,12 @@ export class Store {
     this.transaction(() => {
       if (!this.db.prepare('PRAGMA table_info(users)').all().some(column => column.name === 'agent_setup_pending')) {
         this.db.exec('ALTER TABLE users ADD COLUMN agent_setup_pending INTEGER NOT NULL DEFAULT 0');
+      }
+      if (!this.db.prepare('PRAGMA table_info(grants)').all().some(c => c.name === 'auto_save')) {
+        this.db.exec('ALTER TABLE grants ADD COLUMN auto_save INTEGER NOT NULL DEFAULT 0');
+      }
+      if (!this.db.prepare('PRAGMA table_info(memories)').all().some(c => c.name === 'auto_receipt')) {
+        this.db.exec('ALTER TABLE memories ADD COLUMN auto_receipt TEXT');
       }
       if (!this.db.prepare("PRAGMA table_info(grants)").all().some(column => column.name === 'can_edit')) {
         this.db.exec('ALTER TABLE grants ADD COLUMN can_edit INTEGER NOT NULL DEFAULT 0');
@@ -202,7 +209,7 @@ export class Store {
   }
 
   memory(profileId, id, includeEditor = false) {
-    const columns = memoryColumns + (includeEditor ? ', m.edited_by AS lastEditor' : '');
+    const columns = memoryColumns + (includeEditor ? ', m.auto_receipt AS autoReceipt, m.edited_by AS lastEditor' : '');
     return this.db.prepare(`SELECT ${columns} FROM memories m WHERE m.profile_id = ? AND m.id = ?`).get(profileId, id);
   }
 
@@ -275,6 +282,37 @@ export class Store {
       .run(...args, connectionId, profileId, now).changes > 0;
   }
 
+  setAutoSave(userId, id, enabled, now) {
+    return this.db.prepare(`UPDATE grants SET auto_save = ? WHERE id = ? AND permission = 'write' AND revoked_at IS NULL
+      AND expires_at > ? AND profile_id IN (SELECT id FROM profiles WHERE user_id = ?)`).run(Number(enabled), id, now, userId).changes > 0;
+  }
+
+  autoSave(profileId, statement, label, connection) {
+    return this.transaction(() => {
+      if (connection) {
+        const active = this.db.prepare(`SELECT label FROM grants WHERE id = ? AND profile_id = ? AND permission = 'write'
+          AND auto_save = 1 AND revoked_at IS NULL AND expires_at > ?`).get(connection.id, profileId, Date.now());
+        if (!active) return null;
+        label = active.label;
+      }
+      const entry = candidate(statement);
+      if (!entry) return { status: 'skipped' };
+      const id = captureId(profileId, entry);
+      const rows = this.db.prepare('SELECT id, body FROM memories WHERE profile_id = ?').iterate(profileId);
+      const prior = priorCapture(entry, rows, id);
+      if (prior) return prior;
+      const receipt = randomUUID();
+      this.createMemory(profileId, entry.input, 'agent', label, Date.now(), id);
+      this.db.prepare('UPDATE memories SET auto_receipt = ? WHERE id = ?').run(receipt, id);
+      return { status: 'saved', id, receipt };
+    });
+  }
+
+  undoCapture(profileId, id, receipt) {
+    return this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ? AND version = 1 AND auto_receipt = ?')
+      .run(profileId, id, receipt).changes > 0;
+  }
+
   deleteMemory(profileId, id) {
     return this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ?').run(profileId, id).changes > 0;
   }
@@ -287,13 +325,13 @@ export class Store {
 
   createProjectGrants(profileId, grants, now, expiresAt) {
     return this.transaction(() => {
-      const insert = this.db.prepare(`INSERT INTO grants (id, profile_id, label, permission, token_hash, created_at, expires_at, can_edit)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+      const insert = this.db.prepare(`INSERT INTO grants (id, profile_id, label, permission, token_hash, created_at, expires_at, can_edit, auto_save)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
       for (const { id, hash } of grants) {
         if (this.db.prepare('SELECT 1 FROM grants WHERE id = ? OR token_hash = ?').get(id, hash)) return false;
       }
-      for (const { id, label, permission, hash } of grants) {
-        insert.run(id, profileId, label, permission === 'edit' ? 'write' : permission, hash, now, expiresAt, Number(permission === 'edit'));
+      for (const { id, label, permission, hash, autoSave } of grants) {
+        insert.run(id, profileId, label, permission === 'edit' ? 'write' : permission, hash, now, expiresAt, Number(permission === 'edit'), Number(!!autoSave && permission !== 'read'));
       }
       this.db.prepare('UPDATE users SET agent_setup_pending = 0 WHERE id = (SELECT user_id FROM profiles WHERE id = ?)').run(profileId);
       return true;
