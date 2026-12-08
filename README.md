@@ -5,7 +5,7 @@ Keep a private set of memories across Codex, Claude Code, Strands Stash, and oth
 | Use Memeriz | Get started |
 | --- | --- |
 | Free hosted workspace | Choose **Create free workspace** on the hosted landing page and verify your email. |
-| Free local workspace | Download the source ZIP from the landing page, extract it, and follow the commands below. SQLite stores the memories on your computer. |
+| Free local workspace | Choose **Copy local setup prompt** on the landing page, or download the ZIP for manual installation. SQLite stores the memories on your computer. |
 | Your own AWS deployment | Run the deployment script below to get a generated HTTPS address with Cognito signup. |
 
 [Open Memeriz](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com) · [Download the local edition](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/download/memeriz.zip)
@@ -148,7 +148,7 @@ Open the printed workspace URL and sign in using the temporary password in your 
 ## Connect Codex or Claude Code to your AWS workspace
 
 1. Open **Agent connections → New connection**, choose **Codex** or **Claude Code**, then select the profile and permissions. Read only is the default.
-2. Choose **Create connection → Copy setup prompt** and paste it into that agent on your computer. The prompt configures a user-level MCP server. Approve the local configuration if prompted and sign in to your Memeriz account in the browser. Use a current Codex release or Claude Code 2.1.327 or later.
+2. Choose **Create connection → Copy setup prompt** and paste it into that agent on your computer. The prompt configures a user-level MCP server. Approve the local configuration if prompted and sign in to your Memeriz account in the browser. Use a current Codex or Claude Code CLI.
 3. The agent can verify the connection by listing its MCP tools. If prompted, start a fresh chat to load them. **Read only** offers search and get, **Read and add** includes `remember`, and **Read, add and edit** includes version-checked `edit_memory`.
 
 Choose **Set up** on an existing active connection to copy its account-bound Codex or Claude Code prompt again. The prompt works only with the connection owner's OAuth sign-in. **Manual setup** offers the equivalent configuration. Revoke access from the same row. Connections expire 30 days after creation.
