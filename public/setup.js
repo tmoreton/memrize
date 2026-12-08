@@ -14,7 +14,7 @@ export function hostedSetup(client, id, setup) {
   } else {
     config = [
       `[mcp_servers.${name}]`, `url = ${JSON.stringify(setup.url)}`,
-      `oauth_resource = ${JSON.stringify(setup.url)}`, 'scopes = ["openid"]',
+      `scopes = ${JSON.stringify(["openid", setup.url + "/connect"])}`,
       `http_headers = { "X-Memory-Connection" = ${JSON.stringify(setup.reference)} }`, '',
       `[mcp_servers.${name}.oauth]`, `client_id = ${JSON.stringify(setup.clientId)}`,
       `callback_url = ${JSON.stringify(setup.codexCallback)}`,
@@ -22,7 +22,7 @@ export function hostedSetup(client, id, setup) {
     ].join('\n');
     instructions = `Configure Codex by merging these tables into the user config (normally ~/.codex/config.toml). Preserve other settings and update the existing entry if present.\n\n${config}\n\nRun: codex mcp login ${name}`;
   }
-  return { name, config, prompt: `Connect this agent to my Memeriz workspace. Apply the setup on this computer.\n\n${instructions}\n\nLet me sign in to Memeriz in the browser. Verify the connection by listing its MCP tools and checking for search_memory. If this chat needs a restart to load the tools, tell me.` };
+  return { name, config, prompt: `Connect this agent to my Memeriz workspace. Apply the setup on this computer.\n\n${instructions}\n\nUse an interactive terminal for login and let me sign in to Memeriz in the browser. Verify the connection by listing its MCP tools and checking for search_memory. If this chat needs a restart to load the tools, tell me.` };
 }
 
 export function localInstallPrompt(downloadUrl) {
@@ -33,7 +33,7 @@ export function privateFilePrompt(client, name, filename) {
   const config = client === 'codex'
     ? `Merge an entry named ${name} into the Codex user config. Set its url to the file’s url and its http_headers.Authorization to "Bearer " followed by the token. Preserve other settings.`
     : client === 'claude'
-      ? `Configure Claude Code at user scope. Use a local process to pass an HTTP MCP configuration containing the file’s url and Authorization bearer header to claude mcp add-json ${name} - --scope user on stdin. Reuse an existing matching entry.`
+      ? `Configure Claude Code at user scope. In the local script, construct {type: "http", url, headers: {Authorization: "Bearer " + token}} from the file. Invoke claude with the arguments ["mcp", "add-json", "${name}", JSON.stringify(config), "--scope", "user"] using a child process with shell expansion disabled. Reuse an existing matching entry.`
       : `Configure the current MCP client with the file’s url using Streamable HTTP and a bearer token in its private credential settings. For Strands Stash, use an MCP source on the intended mount and make the token available through a private environment variable.`;
   return `Connect my agent to Memeriz on this computer using the private file ${filename} that I just downloaded. Look in Downloads or ask me for its location. Read its JSON fields url and token within a local script, keeping the token out of chat, command output and project files. ${config} Verify that the server offers search_memory, and tell me if I need to restart the client.`;
 }
