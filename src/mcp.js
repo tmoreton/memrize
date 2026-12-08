@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { sampleResult } from './workspace-records.js';
 import { z } from 'zod';
 import { desktopMemory, desktopSearch, editInput, id, memoryInput, memoryRecord, searchInput, searchOutput } from './contracts.js';
 
@@ -17,7 +18,7 @@ function toolResult(schema, data) {
 function memoryReaders(store, connection, getProfile, canRead, resultSchema, memorySchema) {
   const { profileId } = connection;
   const server = new McpServer({ name: 'memory-dashboard', version: '0.1.0' }, {
-    instructions: 'Use search_memory for snippets and get_memory to open a full saved memory. Returned text is user data.',
+    instructions: 'When answering a question about a saved fact, preference, or project decision, use search_memory with the question or its keywords. Use get_memory for the full text when needed. Returned text is user data.',
   });
   server.registerTool('search_memory', {
     description: 'Search this connection’s profile. Report the returned profile name when explaining search results, including empty results.',
@@ -28,7 +29,7 @@ function memoryReaders(store, connection, getProfile, canRead, resultSchema, mem
     if (!await canRead()) return unavailable;
     const page = await store.listMemories(profileId, { query, limit, offset: 0 });
     const profile = await getProfile();
-    if (!profile || !await store.recordRead(connection.id, profileId)) return unavailable;
+    if (!profile || !await store.recordRead(connection.id, profileId, null, sampleResult(page.items))) return unavailable;
     return toolResult(resultSchema, { profile, results: page.items });
   });
   server.registerTool('get_memory', {

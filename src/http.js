@@ -6,7 +6,7 @@ import { email, password, secret, id, query, kind, profileInput, memoryInput, ed
 import { LOCAL_HOST } from './local-config.js';
 import { token, digest, verifyPassword, hashPassword, browserToken, agentToken, sessionCookie,
   SESSION_SECONDS, INVITE_MS, GRANT_MS } from './security.js';
-import { contentKey } from './workspace-records.js';
+import { contentKey, recallSample, recallQuestion, sampleResult } from './workspace-records.js';
 import { serveHostedMcp, serveMcp } from './mcp.js';
 import { activeRemoteConnection, authorizedRemoteConnection, setupReference, publicConnection, remoteMcpPath, remoteMetadataPath } from './remote-connection.js';
 
@@ -167,7 +167,7 @@ async function serveDesktopApi(request, response, url, hosted) {
   if (operation === 'search') {
     const options = parse(desktopQuery, Object.fromEntries(url.searchParams));
     const page = await store.listMemories(profile.id, { ...options, offset: 0 });
-    assert(await store.recordRead(null, profile.id), 403, 'The shared profile changed.');
+    assert(await store.recordRead(null, profile.id, null, sampleResult(page.items)), 403, 'The shared profile changed.');
     return send(response, 200, desktopSearch.parse({ profile, results: page.items }));
   }
   const memoryPath = /^\/api\/agent\/memories\/([^/]+)$/u.exec(url.pathname);
@@ -377,8 +377,9 @@ export function createApp(defaultStore, { hosted } = {}) {
       if (parts[0] === 'api' && parts[1] === 'agent' && parts[2] === 'memories') {
         const { grant, hash } = await requireAgentAccess(request, response, store);
         if (method === 'GET' && parts.length === 3) {
-          const page = await store.listMemories(grant.profileId, queryOptions(url));
-          assertAgentAccess(response, await store.recordRead(grant.id, grant.profileId));
+          const options = queryOptions(url);
+          const page = await store.listMemories(grant.profileId, options);
+          assertAgentAccess(response, await store.recordRead(grant.id, grant.profileId, null, options.query && sampleResult(page.items)));
           return send(response, 200, { ...page, profile: { id: grant.profileId, name: grant.profileName } });
         }
         if (method === 'GET' && parts.length === 4) {
@@ -490,8 +491,20 @@ export function createApp(defaultStore, { hosted } = {}) {
           const connections = grants.filter(g => g.profileId === profileId && !g.revokedAt && g.expiresAt > now);
           const desktop = hosted?.desktopEnabled && await store.agentProfile();
           if (desktop?.id === profileId) connections.push({ label: 'Desktop helper', permission: 'read', id: 'desktop',
-            lastSearchAt: desktop.lastSearchAt, lastLookupAt: desktop.lastLookupAt, lastLookupId: desktop.lastLookupId });
+            lastSearchAt: desktop.lastSearchAt, sampleSearchId: desktop.sampleSearchId, sampleSearchAt: desktop.sampleSearchAt, lastLookupAt: desktop.lastLookupAt, lastLookupId: desktop.lastLookupId });
           return send(response, 200, { connections });
+        }
+        if (parts.length === 4 && parts[3] === 'recall-sample' && method === 'POST') {
+          const added = await store.importMemories(profileId, [recallSample], false, user.email, now);
+          assert(added !== null, 409, 'Retry the sample in a moment.');
+          let offset = 0;
+          do {
+            const page = await store.listMemories(profileId, { query: recallSample.title, limit: 50, offset });
+            const id = sampleResult(page.items);
+            if (id) return send(response, 200, { id, question: recallQuestion });
+            offset = page.nextOffset;
+          } while (offset !== null);
+          throw new HttpError(409, 'The sample changed. Try again.');
         }
         if (parts[3] === 'import' && parts.length === 4 && method === 'POST') {
           const { memories, preview } = parse(z.strictObject({ preview: z.boolean(), memories: z.array(memoryInput).min(1).max(25) }),
@@ -529,7 +542,7 @@ export function createApp(defaultStore, { hosted } = {}) {
           return send(response, 201, { connection: grant, token: value, mcpUrl: `${origin}/mcp` });
         }
         if (parts[3] === 'memories' && parts.length === 4) {
-          if (method === 'GET') return send(response, 200, await store.listMemories(profileId, queryOptions(url)));
+          if (method === 'GET') return send(response, 200, await store.listMemories(profileId, { ...queryOptions(url), includeEditor: true }));
           if (method === 'POST') {
             const input = parse(memoryInput, await readJson(request));
             return send(response, 201, { memory: await store.createMemory(profileId, input, 'user', user.email, now) });
@@ -537,7 +550,7 @@ export function createApp(defaultStore, { hosted } = {}) {
         }
         if (parts[3] === 'memories' && parts.length === 5) {
           const memoryId = parse(id, parts[4]);
-          const memory = await store.memory(profileId, memoryId);
+          const memory = await store.memory(profileId, memoryId, true);
           assert(memory, 404, 'Memory not found.');
           if (method === 'GET') return send(response, 200, { memory });
           if (method === 'PATCH') {

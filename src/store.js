@@ -2,12 +2,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions } from './workspace-records.js';
+import { DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, searchTerms, rankMemories } from './workspace-records.js';
 
 const memoryColumns = `m.id, m.title, m.body, m.kind, m.source, m.source_label AS sourceLabel,
   m.created_at AS createdAt, m.updated_at AS updatedAt, m.version`;
 const grantColumns = `g.id, g.profile_id AS profileId, g.label, CASE WHEN g.can_edit = 1 THEN 'edit' ELSE g.permission END AS permission, g.created_at AS createdAt,
-  g.expires_at AS expiresAt, g.revoked_at AS revokedAt, g.last_search AS lastSearchAt, g.last_lookup AS lastLookupAt, g.last_memory AS lastLookupId`;
+  g.expires_at AS expiresAt, g.revoked_at AS revokedAt, g.last_search AS lastSearchAt, g.last_lookup AS lastLookupAt, g.last_memory AS lastLookupId, g.sample_search AS sampleSearchAt, g.sample_id AS sampleSearchId`;
 
 export class Store {
   constructor(path) {
@@ -71,6 +71,9 @@ export class Store {
       }
       if (!this.db.prepare('PRAGMA table_info(grants)').all().some(column => column.name === 'last_search')) {
         this.db.exec('ALTER TABLE grants ADD COLUMN last_search INTEGER; ALTER TABLE grants ADD COLUMN last_lookup INTEGER; ALTER TABLE grants ADD COLUMN last_memory TEXT;');
+      }
+      if (!this.db.prepare('PRAGMA table_info(grants)').all().some(column => column.name === 'sample_search')) {
+        this.db.exec('ALTER TABLE grants ADD COLUMN sample_search INTEGER; ALTER TABLE grants ADD COLUMN sample_id TEXT');
       }
       if (!this.db.prepare('PRAGMA table_info(memories)').all().some(column => column.name === 'history')) {
         this.db.exec("ALTER TABLE memories ADD COLUMN history TEXT NOT NULL DEFAULT '[]'; ALTER TABLE memories ADD COLUMN edited_by TEXT;");
@@ -175,26 +178,32 @@ export class Store {
     return result.changes ? { id, name } : null;
   }
 
-  listMemories(profileId, { query, kind, limit, offset }) {
+  listMemories(profileId, { query, kind, limit, offset, includeEditor = false }) {
     const parameters = [profileId];
     let where = 'WHERE m.profile_id = ?';
-    if (query) {
-      const terms = query.match(/[\p{L}\p{N}\p{M}]+/gu).slice(0, 12);
-      where += ' AND m.rowid IN (SELECT rowid FROM memory_fts WHERE memory_fts MATCH ?)';
-      parameters.push(terms.map(term => `"${term}"*`).join(' AND '));
-    }
     if (kind) {
       where += ' AND m.kind = ?';
       parameters.push(kind);
     }
-    const rows = this.db.prepare(`SELECT ${memoryColumns} FROM memories m ${where}
-      ORDER BY m.updated_at DESC, m.id DESC LIMIT ? OFFSET ?`).all(...parameters, limit + 1, offset);
+    const columns = memoryColumns + (includeEditor ? ', m.edited_by AS lastEditor' : '');
+    let rows;
+    if (query) {
+      const terms = searchTerms(query);
+      if (!terms.length) return { items: [], nextOffset: null };
+      const candidates = this.db.prepare(`SELECT ${columns} FROM memories m ${where}
+        AND m.rowid IN (SELECT rowid FROM memory_fts WHERE memory_fts MATCH ?)`)
+        .all(...parameters, terms.map(term => `"${term}"*`).join(' OR '));
+      rows = rankMemories(candidates, terms).slice(offset, offset + limit + 1);
+    } else {
+      rows = this.db.prepare(`SELECT ${columns} FROM memories m ${where}
+        ORDER BY m.updated_at DESC, m.id DESC LIMIT ? OFFSET ?`).all(...parameters, limit + 1, offset);
+    }
     return { items: rows.slice(0, limit).map(summarizeMemory), nextOffset: rows.length > limit ? offset + limit : null };
   }
 
-  memory(profileId, id) {
-    return this.db.prepare(`SELECT ${memoryColumns} FROM memories m WHERE m.profile_id = ? AND m.id = ?`)
-      .get(profileId, id);
+  memory(profileId, id, includeEditor = false) {
+    const columns = memoryColumns + (includeEditor ? ', m.edited_by AS lastEditor' : '');
+    return this.db.prepare(`SELECT ${columns} FROM memories m WHERE m.profile_id = ? AND m.id = ?`).get(profileId, id);
   }
 
   createMemory(profileId, input, source, sourceLabel, now) {
@@ -256,10 +265,10 @@ export class Store {
     });
   }
 
-  recordRead(connectionId, profileId, memoryId) {
+  recordRead(connectionId, profileId, memoryId, sampleId) {
     const now = Date.now();
-    const update = memoryId ? 'last_lookup = ?, last_memory = ?' : 'last_search = ?';
-    const args = memoryId ? [now, memoryId] : [now];
+    const update = memoryId ? 'last_lookup = ?, last_memory = ?' : sampleId ? 'last_search = ?, sample_search = ?, sample_id = ?' : 'last_search = ?';
+    const args = memoryId ? [now, memoryId] : sampleId ? [now, now, sampleId] : [now];
     return this.db.prepare(`UPDATE grants SET ${update} WHERE id = ? AND profile_id = ? AND revoked_at IS NULL AND expires_at > ?`)
       .run(...args, connectionId, profileId, now).changes > 0;
   }

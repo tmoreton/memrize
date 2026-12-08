@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { GetCommand, QueryCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
-import { DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, contentKey } from './workspace-records.js';
+import { DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, contentKey, searchTerms, rankMemories } from './workspace-records.js';
 
 function fields(row) {
   if (!row) return null;
@@ -9,10 +9,10 @@ function fields(row) {
   return record;
 }
 
-function visibleMemory(record) {
+function visibleMemory(record, includeEditor = false) {
   if (!record) return null;
   const { history, editor, ...memory } = record;
-  return memory;
+  return includeEditor ? { ...memory, lastEditor: editor ?? null } : memory;
 }
 
 function importedId(key, attempt) {
@@ -34,8 +34,6 @@ const memoryPrefix = id => `MEMORY#${id}#`;
 const memoryKey = (profileId, id) => `${memoryPrefix(profileId)}${id}`;
 const remotePrefix = 'REMOTE_CONNECTION#';
 const remoteKey = id => `${remotePrefix}${id}`;
-const words = value => value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-
 export class DynamoStore {
   constructor(client, table, userId) {
     this.client = client;
@@ -131,8 +129,8 @@ export class DynamoStore {
     if (!preference?.profileId) return null;
     const profile = await this.profile(this.userId, preference.profileId);
     if (!profile) return null;
-    const { lastSearchAt, lastLookupAt, lastLookupId } = preference;
-    return { ...profile, lastSearchAt, lastLookupAt, lastLookupId };
+    const { lastSearchAt, sampleSearchId, sampleSearchAt, lastLookupAt, lastLookupId } = preference;
+    return { ...profile, lastSearchAt, sampleSearchId, sampleSearchAt, lastLookupAt, lastLookupId };
   }
 
   async agentSetupPending() {
@@ -151,7 +149,7 @@ export class DynamoStore {
   async setAgentProfile(profileId) {
     await this.client.send(new UpdateCommand({
       TableName: this.table, Key: this.key('SETTINGS#DESKTOP'),
-      UpdateExpression: 'SET profileId = :profile REMOVE lastSearchAt, lastLookupAt, lastLookupId',
+      UpdateExpression: 'SET profileId = :profile REMOVE lastSearchAt, sampleSearchId, sampleSearchAt, lastLookupAt, lastLookupId',
       ExpressionAttributeValues: { ':profile': profileId },
     }));
   }
@@ -209,17 +207,12 @@ export class DynamoStore {
     return written ? { id, name } : null;
   }
 
-  async listMemories(profileId, { query, kind, limit, offset }) {
-    const terms = query ? words(query).slice(0, 12) : [];
-    const matches = (await this.readPrefix(memoryPrefix(profileId))).filter(memory => {
-      if (kind && memory.kind !== kind) return false;
-      if (!terms.length) return true;
-      const typed = words(`${memory.title} ${memory.body}`);
-      return terms.every(term => typed.some(word => word.startsWith(term)));
-    });
-    matches.sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id));
+  async listMemories(profileId, { query, kind, limit, offset, includeEditor = false }) {
+    const rows = (await this.readPrefix(memoryPrefix(profileId))).filter(row => !kind || row.kind === kind);
+    const matches = query ? rankMemories(rows, searchTerms(query))
+      : rows.sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id));
     const end = offset + limit;
-    return { items: matches.slice(offset, end).map(row => summarizeMemory(visibleMemory(row))), nextOffset: matches.length > end ? end : null };
+    return { items: matches.slice(offset, end).map(row => summarizeMemory(visibleMemory(row, includeEditor))), nextOffset: matches.length > end ? end : null };
   }
 
   async exportPage(profileId, after) {
@@ -232,21 +225,21 @@ export class DynamoStore {
     return { items: Items.map(row => visibleMemory(fields(row))), next: LastEvaluatedKey?.sk.slice(memoryPrefix(profileId).length) ?? null };
   }
 
-  async memory(profileId, id) { return visibleMemory(await this.read(memoryKey(profileId, id))); }
+  async memory(profileId, id, includeEditor = false) { return visibleMemory(await this.read(memoryKey(profileId, id)), includeEditor); }
 
   async history(profileId, id) {
     const row = await this.read(memoryKey(profileId, id));
     return row && [snapshot(row, row.editor), ...(row.history ?? [])];
   }
 
-  async recordRead(connectionId, profileId, memoryId) {
+  async recordRead(connectionId, profileId, memoryId, sampleId) {
     const now = Date.now();
     try {
       await this.client.send(new UpdateCommand({
         TableName: this.table, Key: this.key(connectionId ? remoteKey(connectionId) : 'SETTINGS#DESKTOP'),
         ConditionExpression: 'profileId = :profile' + (connectionId ? ' AND attribute_not_exists(revokedAt) AND expiresAt > :now' : ''),
-        UpdateExpression: memoryId ? 'SET lastLookupAt = :now, lastLookupId = :id' : 'SET lastSearchAt = :now',
-        ExpressionAttributeValues: { ':now': now, ':profile': profileId, ...(memoryId ? { ':id': memoryId } : {}) },
+        UpdateExpression: memoryId ? 'SET lastLookupAt = :now, lastLookupId = :id' : sampleId ? 'SET lastSearchAt = :now, sampleSearchId = :sample, sampleSearchAt = :now' : 'SET lastSearchAt = :now',
+        ExpressionAttributeValues: { ':now': now, ':profile': profileId, ...(memoryId ? { ':id': memoryId } : sampleId ? { ':sample': sampleId } : {}) },
       }));
       return true;
     } catch (error) { if (canceled(error)) return false; throw error; }

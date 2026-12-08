@@ -189,6 +189,16 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
     assert.equal((await search(agent, 'Thursday')).structuredContent.results.length, 0);
     assert.equal((await get(agent, record.id)).isError, true);
   }
+  const samplePath = `/profiles/${work.id}/recall-sample`;
+  assert.equal((await api(samplePath, { ...member, method: 'POST', body: {} })).status, 404);
+  const sample = (await api(samplePath, { ...owner, method: 'POST', body: {} })).data;
+  assert.equal((await api(samplePath, { ...owner, method: 'POST', body: {} })).data.id, sample.id);
+  assert.deepEqual((await search(personalAgent, sample.question)).structuredContent.results, []);
+  assert.equal((await search(laptop, sample.question)).structuredContent.results[0].id, sample.id);
+  await search(laptop, 'no matches');
+  const receipts = (await api(accessPath, owner)).data.connections;
+  assert.equal(receipts.find(c => c.id === laptopGrant.connection.id).sampleSearchId, sample.id);
+  assert.equal(receipts.find(c => c.id === desktopGrant.connection.id).sampleSearchAt, null);
   assert.equal((await api(`/connections/${laptopGrant.connection.id}`, { ...owner, method: 'DELETE' })).status, 204);
   assert.equal((await api('/agent/memories', { bearer: laptopGrant.token })).status, 401);
   await assert.rejects(laptop.listTools(), { code: 401 });
@@ -223,4 +233,25 @@ test('file-backed records and keyword index survive a restart', async t => {
   } finally {
     store.close();
   }
+});
+
+test('ordinary questions rank relevant memories inside the selected profile', () => {
+  const store = new Store(':memory:');
+  try {
+    const now = Date.now();
+    const hash = digest(token());
+    store.initialInvite('qa@example.test', hash, now, now + INVITE_MS);
+    const owner = store.acceptInvite(hash, 'unused', digest(token()), now, now + 5000);
+    const [work, personal] = store.profiles(owner.id);
+    const make = (profile, title, body, time) => store.createMemory(profile.id, { kind: 'Fact', title, body }, 'agent', 'Claude Code', time);
+    const jack = make(personal, 'My dogs name is Jack', 'My dogs name is Jack.', 1);
+    make(personal, 'Family notes', "My dog's name is Jack.", 2);
+    make(personal, 'My cat’s name is Matthew', 'My cat’s name is Matthew.', 3);
+    const find = (profile, query, offset = 0) => store.listMemories(profile.id, { query, offset, limit: 1 }).items;
+    for (const query of ["What's my dog's name?", 'whats my dogs name', 'What are my dogs named?']) {
+      assert.equal(find(personal, query)[0].id, jack.id);
+      assert.equal(find(personal, query, 1)[0].title, 'Family notes');
+      assert.deepEqual(find(work, query), []);
+    }
+  } finally { store.close(); }
 });

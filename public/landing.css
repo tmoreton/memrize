@@ -11,19 +11,14 @@
 .hero > p { color: var(--muted); line-height: 1.55; font-size: clamp(16px, 1.7vw, 19px); margin: 22px auto 25px; max-width: 550px; }
 .hero-actions { justify-content: center; gap: 10px; flex-wrap: wrap; }
 .hero-actions .button { min-height: 44px; padding-inline: 19px; }
-.preview { display: grid; grid-template-columns: minmax(142px, 23%) 1fr; margin: 0; overflow: hidden; border: 1px solid var(--edge); border-radius: 18px; box-shadow: 0 5px 22px rgb(0 0 0 / 5%); }
-.preview-sidebar { display: flex; flex-direction: column; align-items: stretch; padding: 23px 14px; background: var(--sidebar); border-right: 1px solid var(--edge); }
-.preview-sidebar .wordmark { margin: 0 8px 28px; font-size: 16px; }
-.preview-label, .preview-link, .preview-current { padding: 7px 10px; font-size: 13px; }
-.preview-label, .preview-heading > span { color: var(--muted); font-size: 12px; }
-.preview-current { background: var(--selected); border-radius: 7px; font-weight: 600; }
-.preview-main { padding: clamp(19px, 3.8vw, 40px); min-width: 0; }
-.preview-heading { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 18px; }
-.preview-heading h2, .local h2 { font: 400 36px/1.1 var(--serif); letter-spacing: -.045em; }
-.sample-note { border-top: 1px solid var(--edge); padding: 14px 0 8px; }
-.sample-note + .sample-note { margin-top: 10px; }
-.sample-note h3 { margin: 7px 0 3px; font-size: 16px; letter-spacing: -.025em; font-weight: 600; }
-.sample-note p, .features p, .local p { color: var(--muted); line-height: 1.55; }
+.preview { display: grid; grid-template-columns: 1fr 1fr; margin: 0; overflow: hidden; border: 1px solid var(--edge); border-radius: 16px; }
+.exchange { padding: clamp(22px, 4vw, 40px); }
+.exchange + .exchange { border-left: 1px solid var(--edge); background: var(--sidebar); }
+.exchange h2 { font-size: 13px; color: var(--muted); font-weight: 550; }
+.exchange blockquote { margin: 14px 0; font: 400 clamp(23px, 3vw, 32px)/1.22 var(--serif); letter-spacing: -.035em; }
+.exchange p, .features p, .local p { color: var(--muted); line-height: 1.55; }
+.exchange strong { color: var(--ink); }
+.local h2 { font: 400 36px/1.1 var(--serif); letter-spacing: -.045em; }
 .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; padding: 42px 0 60px; }
 .features h2 { font-size: 16px; font-weight: 600; letter-spacing: -.025em; margin-bottom: 6px; }
 .features p { font-size: 14px; }
@@ -42,10 +37,7 @@
   .hero { padding-top: 48px; }
   .wide-break { display: none; }
   .preview { grid-template-columns: 1fr; }
-  .preview-sidebar { flex-direction: row; align-items: center; padding: 12px 16px; border-right: 0; border-bottom: 1px solid var(--edge); }
-  .preview-sidebar .wordmark { margin: 0; }
-  .preview-sidebar .preview-label, .preview-sidebar .preview-current, .preview-sidebar .preview-link { display: none; }
-  .preview-heading h2 { font-size: 30px; }
+  .exchange + .exchange { border-left: 0; border-top: 1px solid var(--edge); }
   .features, .local { grid-template-columns: 1fr; gap: 24px; padding: 34px 0; }
 }
 #local-prompt { margin-top: 19px; }
