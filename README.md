@@ -12,7 +12,7 @@ Keep a private set of memories across Codex, Claude Code, Strands Stash, and oth
 
 ## Run locally
 
-On the [homepage](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/#local), choose **Copy local setup prompt** and paste it into a coding agent with terminal access on your computer. The prompt walks the agent through installing Memeriz and opening your workspace.
+On the [homepage](https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/welcome#local), choose **Copy local setup prompt** and paste it into a coding agent with terminal access on your computer. The prompt walks the agent through installing Memeriz and opening your workspace.
 
 For manual setup, install Node.js 22.13 or later, then run the following commands. Use an email address you’ll remember for local sign-in.
 
@@ -28,7 +28,7 @@ The local server only listens on your computer and stores data in `.data/memory.
 
 Open a profile and use **Download profile JSON** to save all its full memory records, including notes outside the current search or visible page.
 
-On your first sign-in, choose an agent, a profile, and a permission, then select **Continue to setup**. Choose **Use a prompt** or **Manual setup**. **Skip for now** opens your workspace, and you can return through **Agent connections → New connection** anytime. Existing workspaces keep their usual starting page.
+On your first sign-in, choose an agent, a profile, and a permission, then select **Continue to setup**. For a hosted workspace, use the terminal command or the agent-chat prompt. Local workspaces also offer **Manual setup**. **Skip for now** opens your workspace, and you can return through **Agent connections → New connection** anytime. Existing workspaces keep their usual starting page.
 
 For local agents, open **Agent connections → New connection**. Choose an agent, profile, and access level. Select **Save file & copy prompt** and paste the prompt into that agent on the same computer. The private JSON download contains the token. **Manual setup** also provides the Streamable HTTP URL and authorization header. The default endpoint is `http://127.0.0.1:4317/mcp`. Keep `npm start` running. Revoke the connection from the dashboard when you’re done.
 
@@ -150,10 +150,10 @@ Open the printed workspace URL and sign in using the temporary password in your 
 ## Connect Codex or Claude Code to your AWS workspace
 
 1. Open **Agent connections → New connection**, choose **Codex** or **Claude Code**, then select the profile and permissions. Read only is the default.
-2. Choose **Create connection → Copy setup prompt** and paste it into that agent on your computer. The prompt configures a user-level MCP server. Approve the local configuration if prompted and sign in to your Memeriz account in the browser. Use a current Codex or Claude Code CLI.
-3. The agent can verify the connection by listing its MCP tools. If prompted, start a fresh chat to load them. **Read only** offers search and get, **Read and add** includes `remember`, and **Read, add and edit** includes version-checked `edit_memory`.
+2. Choose **Copy terminal command** and paste it into Terminal on the computer that runs your agent. Use Python 3.9+, curl, and the Codex or Claude Code CLI. To use chat instead, expand **Set up from agent chat** and copy the prompt. Both use the same command.
+3. Match the code in Terminal to the one on Memeriz, then choose **Approve connection**. If needed, sign in on the Memeriz page first. Wait for **Verified search_memory** in Terminal and open a new chat. **Read only** offers search and get, **Read and add** includes `remember`, and **Read, add and edit** includes version-checked `edit_memory`.
 
-Choose **Set up** on an existing active connection to copy its account-bound Codex or Claude Code prompt again. The prompt works only with the connection owner's OAuth sign-in. **Manual setup** offers the equivalent configuration. Revoke access from the same row. Connections expire 30 days after creation.
+Choose **Set up** on an existing active connection to install it on this computer, including one previously configured with OAuth. The command contains public identifiers. The installer generates a private device token locally and the dashboard approves its fingerprint for that connection. Revoking the connection removes access for all paired devices. Connections expire 30 days after creation.
 
 For Stash or another bearer-token client choose **Other MCP client / Stash**. **Save file & copy prompt** downloads private credentials and copies instructions for the agent to apply on that computer. The token stays in the file. Keep it private. For manual Stash setup, put this source in your mount configuration and set `MEMERIZ_TOKEN` in the daemon environment.
 
