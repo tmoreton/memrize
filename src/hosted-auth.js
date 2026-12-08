@@ -45,7 +45,7 @@ function accessSubject(verifier, audience) {
 
 export function hostedAuthentication({ origin, domain, clientId, userPoolId, desktopClientId, remoteClientId }, { jwksCache } = {}) {
   const callback = `${origin}/auth/callback`;
-  const verifier = CognitoJwtVerifier.create({ userPoolId, tokenUse: 'id', clientId });
+  const verifier = CognitoJwtVerifier.create({ userPoolId, tokenUse: 'id', clientId }, { jwksCache });
   if (desktopClientId === clientId) throw new Error('The desktop app requires its own Cognito client.');
   // Accept Cognito access tokens issued to the desktop client only.
   const desktopVerifier = desktopClientId
@@ -128,6 +128,10 @@ export function hostedAuthentication({ origin, domain, clientId, userPoolId, des
 
   return {
     origin,
+    browserClient: { clientId, endpoint: `https://cognito-idp.${userPoolId.split('_')[0]}.amazonaws.com` },
+    async sessionCookieFor(idToken) {
+      return await identity(idToken) ? setCookie(sessionCookie, idToken, browserLifetime) : null;
+    },
     signIn,
     finishSignIn,
     logoutUrl,

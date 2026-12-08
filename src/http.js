@@ -14,8 +14,16 @@ const assets = new Map([
   ['/app', ['index.html', 'text/html; charset=utf-8']],
   ['/landing.css', ['landing.css', 'text/css; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
+  ['/account.css', ['account.css', 'text/css; charset=utf-8']],
+  ['/account.js', ['account.js', 'text/javascript; charset=utf-8']],
+  ['/account-client.js', ['account-client.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
 ]);
+const accountHeadings = new Map([
+  ['/login', 'Welcome back'], ['/signup', 'Create your workspace'], ['/verify-email', 'Check your email'],
+  ['/forgot-password', 'Forgot your password?'], ['/reset-password', 'Reset your password'], ['/new-password', 'Choose a password'],
+]);
+const hostedSessionInput = z.strictObject({ idToken: z.string().min(1).max(3900) });
 const maxBytes = 32 * 1024;
 const loginInput = z.strictObject({ email, password });
 const invitePassword = z.strictObject({ token: secret, password });
@@ -271,7 +279,29 @@ export function createApp(defaultStore, { hosted } = {}) {
         if (hosted.desktopEnabled && parts[0] === 'api' && parts[1] === 'agent') {
           return await serveDesktopApi(request, response, url, hosted);
         }
-        if (method === 'GET' && (path === '/login' || path === '/signup' && hosted.publicSignup)) return hosted.signIn(response, path === '/signup');
+        if (method === 'GET' && accountHeadings.has(path)) {
+          assert(path !== '/signup' || hosted.publicSignup, 404, 'Public signup is closed.');
+          if ((path === '/login' || path === '/signup') && await hosted.user(request)) {
+            response.writeHead(303, { Location: '/app' });
+            return response.end();
+          }
+          const { clientId, endpoint } = hosted.browserClient;
+          const markup = await readFile(new URL('account.html', root), 'utf8');
+          response.setHeader('Content-Type', 'text/html; charset=utf-8');
+          response.setHeader('Referrer-Policy', 'same-origin');
+          response.setHeader('Content-Security-Policy', `${response.getHeader('Content-Security-Policy')}; connect-src 'self' ${endpoint}`);
+          return response.end(markup.replaceAll('{{heading}}', accountHeadings.get(path))
+            .replace('{{client}}', clientId).replace('{{endpoint}}', endpoint).replace('{{signup}}', String(hosted.publicSignup)));
+        }
+        if (method === 'GET' && path === '/auth/managed') return hosted.signIn(response);
+        if (method === 'POST' && path === '/api/auth/session') {
+          assert(request.headers.origin === origin, 403, 'Use the workspace sign-in page.');
+          const { idToken } = parse(hostedSessionInput, await readJson(request));
+          const cookie = await hosted.sessionCookieFor(idToken);
+          assert(cookie, 401, 'Sign in with a verified workspace account.');
+          response.setHeader('Set-Cookie', cookie);
+          return send(response, 204);
+        }
         if (method === 'GET' && path === '/auth/callback') return await hosted.finishSignIn(request, response, url);
         if (method === 'POST' && path === '/api/auth/logout') {
           parse(empty, await readJson(request));
