@@ -112,7 +112,7 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   assert.match(anonymous.headers['www-authenticate'], /^Bearer resource_metadata=/u);
   const metadata = await request('/.well-known/oauth-protected-resource/mcp');
   assert.deepEqual(metadata.data, { resource, authorization_servers: [issuer],
-    scopes_supported: ['openid'], bearer_methods_supported: ['header'] });
+    scopes_supported: ['openid', resource + '/connect'], bearer_methods_supported: ['header'] });
   assert.equal((await request(path, { method: 'POST', browser, body: { label: 'Wrong', profileId: otherProfile } })).status, 404);
 
   async function add(label, profileId) {
