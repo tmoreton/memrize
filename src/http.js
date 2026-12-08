@@ -157,7 +157,7 @@ async function landing(response, hosted) {
   response.setHeader('Content-Type', 'text/html; charset=utf-8');
   response.end(markup.replaceAll('{{startUrl}}', signup ? '/signup' : '/app')
     .replaceAll('{{startLabel}}', signup ? 'Create free workspace' : 'Open workspace')
-    .replaceAll('{{downloadUrl}}', hosted ? '/download/memeriz.zip' : 'https://ssldpim4cf.execute-api.us-east-2.amazonaws.com/download/memeriz.zip'));
+    .replaceAll('{{downloadUrl}}', hosted ? '/download/memeriz.zip' : 'https://memrize.ai/download/memeriz.zip'));
 }
 
 async function serveDesktopApi(request, response, url, hosted) {

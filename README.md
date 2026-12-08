@@ -5,7 +5,7 @@ Keep a private set of memories across Codex, Claude Code, Strands Stash, and oth
 | Use memrize.ai | Get started |
 | --- | --- |
 | Free hosted workspace | Choose **Create free workspace** on the hosted landing page and verify your email. |
-| Free local workspace | Choose **Copy local setup prompt** on the landing page, or download the ZIP for manual installation. SQLite stores the memories on your computer. |
+| Free local workspace | Choose **Run locally**, then **Copy setup prompt** or **Install manually**. SQLite stores the memories on your computer. |
 | Your own AWS deployment | Run the deployment script below to get a generated HTTPS address with Cognito signup. |
 
 [Open memrize.ai](https://memrize.ai) · [Download the local edition](https://memrize.ai/download/memeriz.zip)
@@ -40,7 +40,7 @@ Project lookups send search words from short, single-line prompts to the selecte
 
 ## Run locally
 
-On the [homepage](https://memrize.ai/welcome#local), choose **Copy local setup prompt** and paste it into a coding agent with terminal access on your computer. The prompt walks the agent through installing memrize.ai and opening your workspace.
+On the [homepage](https://memrize.ai/welcome#local), choose **Copy setup prompt** and paste it into a coding agent with terminal access on your computer. The prompt walks the agent through installing memrize.ai and opening your workspace.
 
 For manual setup, install Node.js 22.13 or later, then run the following commands. Use an email address you’ll remember for local sign-in.
 

@@ -1,45 +1,87 @@
-.landing { font-size: 15px; }
-.site-header, .landing footer { display: flex; align-items: center; justify-content: space-between; padding: 20px clamp(20px, 5vw, 80px); }
-.site-header nav, .hero-actions { display: flex; align-items: center; gap: 20px; }
-.site-header nav > a:first-child, .text-link { font-weight: 550; }
-.site-header nav > a:first-child:hover, .text-link:hover { text-decoration: underline; text-underline-offset: 4px; }
-.site-header .button { min-height: 36px; }
-.landing main { max-width: 940px; margin: auto; padding-inline: 24px; }
-.hero { text-align: center; padding: clamp(52px, 7.5vw, 106px) 0 clamp(42px, 5vw, 65px); }
-.hero h1 { font-size: clamp(50px, 6.5vw, 88px); letter-spacing: -.057em; line-height: 1.02; }
-.hero h1 em { font-weight: 400; }
-.hero > p { color: var(--muted); line-height: 1.55; font-size: clamp(16px, 1.7vw, 19px); margin: 22px auto 25px; max-width: 550px; }
-.hero-actions { justify-content: center; gap: 10px; flex-wrap: wrap; }
-.hero-actions .button { min-height: 44px; padding-inline: 19px; }
-.preview { display: grid; grid-template-columns: 1fr 1fr; margin: 0; overflow: hidden; border: 1px solid var(--edge); border-radius: 16px; }
-.exchange { padding: clamp(22px, 4vw, 40px); }
-.exchange + .exchange { border-left: 1px solid var(--edge); background: var(--sidebar); }
-.exchange h2 { font-size: 13px; color: var(--muted); font-weight: 550; }
-.exchange blockquote { margin: 14px 0; font: 400 clamp(23px, 3vw, 32px)/1.22 var(--serif); letter-spacing: -.035em; }
-.exchange p, .features p, .local p { color: var(--muted); line-height: 1.55; }
-.exchange strong { color: var(--ink); }
-.local h2 { font: 400 36px/1.1 var(--serif); letter-spacing: -.045em; }
-.features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; padding: 42px 0 60px; }
-.features h2 { font-size: 16px; font-weight: 600; letter-spacing: -.025em; margin-bottom: 6px; }
-.features p { font-size: 14px; }
-.local { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 40px; padding: 55px 0; border-top: 1px solid var(--edge); }
-.local p { margin-top: 12px; max-width: 36ch; }
-.text-link { display: inline-block; margin-top: 18px; }
-.terminal { background: var(--sidebar); padding: 20px 24px; border-radius: 13px; }
-.terminal pre { margin: 0; font: 13px/1.8 ui-monospace, monospace; overflow-x: auto; }
-.terminal p { max-width: none; font-size: 12px; }
-.landing footer { border-top: 1px solid var(--edge); color: var(--muted); font-size: 12px; }
-.landing footer .wordmark { color: var(--ink); font-size: 16px; }
-@media (max-width: 620px) {
-  .landing main { padding-inline: 18px; }
-  .site-header { padding: 15px 18px; }
-  .site-header nav { gap: 14px; font-size: 13px; }
-  .hero { padding-top: 48px; }
-  .wide-break { display: none; }
-  .preview { grid-template-columns: 1fr; }
-  .exchange + .exchange { border-left: 0; border-top: 1px solid var(--edge); }
-  .features, .local { grid-template-columns: 1fr; gap: 24px; padding: 34px 0; }
+.landing {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100svh;
+  font-size: 15px;
 }
-#local-prompt { margin-top: 19px; }
-.local .prompt-control p { margin: 0; font-size: 13px; }
-.terminal h3 { margin: 0 0 10px; font-size: 14px; }
+.site-header, .landing footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: min(100%, 80rem);
+  margin-inline: auto;
+  padding: 16px clamp(20px, 5vw, 68px);
+}
+.sign-in, .local-link, .close-local, .landing footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 550;
+}
+.landing :is(.sign-in, .local-link, .close-local, footer a):hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.landing main {
+  flex: 1;
+  width: min(100%, 820px);
+  margin-inline: auto;
+  padding: 0 clamp(20px, 4vw, 40px) clamp(32px, 6vh, 68px);
+}
+.hero {
+  text-align: center;
+  padding: clamp(48px, 9vh, 104px) 0 clamp(32px, 6vh, 68px);
+}
+.hero h1 {
+  font-size: clamp(46px, 7.2vw, 88px);
+  font-weight: 400;
+  letter-spacing: -.055em;
+  line-height: 1.01;
+}
+.hero h1 em { font-weight: inherit; }
+.hero > p {
+  max-width: 44ch;
+  margin: 22px auto 24px;
+  color: var(--muted);
+  font-size: clamp(16px, 2vw, 19px);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.hero-actions { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px 22px; }
+.hero-actions .primary { min-height: 46px; padding-inline: 22px; }
+.local-link { gap: 6px; }
+.example, .local-panel { border: 1px solid var(--edge); border-radius: 16px; }
+.example { display: grid; grid-template-columns: 1fr 1fr; margin: 0; }
+.exchange { min-width: 0; padding: clamp(20px, 3vw, 32px); }
+.exchange + .exchange { border-left: 1px solid var(--edge); }
+.exchange h2 { margin: 0 0 12px; color: var(--muted); font-size: 13px; font-weight: 550; }
+.exchange blockquote, .exchange p { margin: 0; font: 400 clamp(21px, 2.15vw, 27px)/1.3 var(--serif); letter-spacing: -.03em; }
+.exchange code { padding: .12em .32em; border-radius: 4px; background: var(--hover); font: 500 .68em/1.3 ui-monospace, monospace; white-space: nowrap; letter-spacing: 0; }
+.local-panel {
+  display: none;
+  margin-bottom: 22px;
+  padding: clamp(18px, 3vw, 30px);
+  scroll-margin-top: 16px;
+  background: var(--sidebar);
+}
+.local-panel:target { display: block; }
+.local-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.local-heading h2 { font: 400 30px/1.2 var(--serif); letter-spacing: -.035em; }
+.close-local, .manual summary { font-size: 14px; }
+.local-panel p { max-width: 58ch; color: var(--muted); line-height: 1.55; }
+#local-prompt { margin-top: 16px; }
+.manual { margin-top: 16px; border-top: 1px solid var(--edge); }
+.manual summary { width: fit-content; padding-block: 14px; cursor: pointer; font-weight: 550; }
+.manual a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.manual pre { margin: 12px 0; padding: 12px 16px; border: 1px solid var(--edge); border-radius: 8px; background: var(--page); overflow-x: auto; font: 13px/1.65 ui-monospace, monospace; }
+.landing footer { color: var(--muted); font-size: 13px; }
+@media (max-width: 560px) {
+  .site-header, .landing footer { padding-block: 10px; }
+  .hero { padding-block: 42px 32px; }
+  .hero > p { margin-block: 18px 20px; }
+  .example { grid-template-columns: 1fr; }
+  .exchange + .exchange { border-left: 0; border-top: 1px solid var(--edge); }
+  .exchange h2 { margin-bottom: 5px; }
+}

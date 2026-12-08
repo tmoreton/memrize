@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="Keep the project decisions, preferences, and workflows you want your AI agents to remember.">
+  <meta name="description" content="Share preferences and project decisions across ChatGPT, Codex, and Claude Code. Create a free workspace or run memrize.ai locally.">
   <title>memrize.ai · Shared memory for your agents</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/landing.css">
@@ -13,44 +13,47 @@
 <body class="landing">
   <header class="site-header">
     <a class="wordmark" href="/welcome"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
-    <nav aria-label="Main navigation"><a href="#local">Run locally</a><a class="button secondary" href="/app">Sign in</a></nav>
+    <a class="sign-in" href="/app">Sign in</a>
   </header>
   <main>
     <section class="hero" aria-labelledby="headline">
-      <h1 id="headline">Shared memory for<br>your <em>AI agents.</em></h1>
-      <p>Save a project decision in Claude Code. Recall it in Codex.<br class="wide-break"> Free hosted or local, with separate permissions for each agent.</p>
+      <h1 id="headline">Shared memory for<br><em>your AI agents.</em></h1>
+      <p>Save preferences and project decisions once. Recall them in ChatGPT, Codex, or Claude Code.</p>
       <div class="hero-actions">
-        <a class="button primary" href="{{startUrl}}">{{startLabel}} <span aria-hidden="true">↗</span></a>
-        <a class="button secondary" href="#local">Run locally <span aria-hidden="true">↓</span></a>
+        <a class="button primary" href="{{startUrl}}">{{startLabel}}</a>
+        <a id="local-link" class="local-link" href="#local">Run locally <span aria-hidden="true">↓</span></a>
       </div>
     </section>
-    <figure class="preview" aria-label="Example of a memory shared across agents in the Work profile">
+
+    <section id="local" class="local-panel" tabindex="-1" aria-labelledby="local-title">
+      <div class="local-heading">
+        <h2 id="local-title">Local setup</h2>
+        <a href="#local-link" class="close-local" aria-label="Close local setup">Close</a>
+      </div>
+      <p>Paste the setup prompt into Codex or Claude Code. Your memories stay on this computer.</p>
+      <div id="local-prompt"></div>
+      <details class="manual">
+        <summary>Install manually</summary>
+        <p><a id="local-download" href="{{downloadUrl}}" download>Download the ZIP</a> and unzip it. With Node.js 22.13 or later installed, run these commands using your email address.</p>
+        <pre><code>cd memeriz
+npm ci
+npm run invite -- you@example.com
+npm start</code></pre>
+        <p>Open the invitation link printed in Terminal.</p>
+      </details>
+    </section>
+
+    <figure class="example" aria-label="Example of one project memory shared between two agents">
       <div class="exchange">
         <h2>Saved in Claude Code</h2>
-        <blockquote>“Remember this decision: we use pnpm for this project.”</blockquote>
-        <p>Saved to <strong>Work</strong></p>
+        <blockquote>“We use pnpm for this repo.”</blockquote>
       </div>
       <div class="exchange">
         <h2>Recalled in Codex</h2>
-        <blockquote>“How should I install dependencies here?”</blockquote>
-        <p>Use <strong>pnpm</strong> for this repo.</p>
+        <p>Install dependencies with <code>pnpm install</code>.</p>
       </div>
     </figure>
-    <section class="features" aria-label="Workspace features">
-      <article><h2>Connect a Git project</h2><p>Run one command in your project. Choose a shared profile and approve what each installed agent can do.</p></article>
-      <article><h2>Use memories in ChatGPT</h2><p>Open a profile in ChatGPT’s desktop browser to search your notes or review a suggested edit.</p><a class="text-link" href="/chatgpt">Connect ChatGPT <span aria-hidden="true">→</span></a></article>
-      <article><h2>Export your memories</h2><p>Take your notes into a repo as Markdown, or back up a profile as JSON.</p></article>
-    </section>
-    <section id="local" class="local">
-      <div><h2>Run it locally.</h2><p>Paste the setup prompt into Codex or Claude Code to install memrize.ai on your computer. Your memories stay in a local SQLite database.</p>
-        <div id="local-prompt"></div>
-        <a id="local-download" href="{{downloadUrl}}" class="text-link" download>Download source ZIP <span aria-hidden="true">↓</span></a></div>
-      <div class="terminal"><h3>Install manually</h3><pre><code>cd memeriz
-npm ci
-npm run invite -- you@example.com
-npm start</code></pre><p>Use Node.js 22.13 or later. Open the one-time link printed in your terminal.</p></div>
-    </section>
   </main>
-  <footer><a href="/welcome" class="wordmark">memrize.ai</a><span>Apache 2.0</span></footer>
+  <footer><span>Apache 2.0</span><a href="/chatgpt">ChatGPT setup</a></footer>
 </body>
 </html>
