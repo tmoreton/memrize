@@ -78,7 +78,8 @@ async function openWorkspace(user) {
   const data = await api('/profiles');
   app.userId = user.id;
   app.profiles = data.profiles;
-  app.profileId = app.profiles[0]?.id;
+  const previousProfile = sessionStorage.getItem('memrize-profile-' + user.id);
+  app.profileId = app.profiles.find(p => p.id === previousProfile)?.id ?? lastChatGPTProfile(app.profiles)?.id ?? app.profiles[0]?.id;
   app.page = data.agentSetupPending && (!app.hosted || app.remote) ? 'setup' : 'memories';
   const target = sessionStorage.getItem('memrize-open-memory');
   sessionStorage.removeItem('memrize-open-memory');
@@ -105,6 +106,10 @@ async function openWorkspace(user) {
   } else await refreshList();
   if (targetMemory && targetProfile === app.profileId) await loadMemory(targetMemory);
   else await checkPairing();
+}
+
+function lastChatGPTProfile(profiles) {
+  return profiles.filter(p => p.chatgptSharedAt).sort((a, b) => b.chatgptSharedAt - a.chatgptSharedAt)[0];
 }
 
 function currentProfile() {
@@ -149,7 +154,7 @@ async function renderProfileAccess() {
   try {
     const { connections } = await api(`/profiles/${profile.id}/agent-access`);
     if (app.page !== 'memories' || app.profileId !== profile.id) return;
-    const labels = [...new Set(connections.map(c => c.label))];
+    const labels = [...new Set(connections.map(c => c.id === 'chatgpt' ? 'ChatGPT · last shared ' + dateLong.format(c.sharedAt) : c.label))];
     const connect = button('Connect an agent', app.desktop && !app.remote ? manageDesktopAccess : newConnection, 'text-button');
     heading.replaceChildren(element('span', {}, labels.length ? 'Agent access · ' + labels.join(', ') : 'No agents connected'), connect);
   } catch {
@@ -163,9 +168,9 @@ function setMenu(open) {
 }
 
 function changeProfile(profileId) {
-  app.recallConnection = null;
   clearTimeout(searchTimer);
   app.profileId = profileId;
+  sessionStorage.setItem('memrize-profile-' + app.userId, profileId);
   app.page = 'memories';
   app.items = [];
   app.nextOffset = null;
@@ -287,7 +292,7 @@ async function showHistory(id) {
   } catch (error) { notice(error.message, true); }
 }
 
-async function testRecall(memory, connection = app.recallConnection, sample = false) {
+async function testRecall(memory, connection = null, sample = false) {
   const profile = app.profiles.find(p => p.id === (connection?.profileId ?? app.profileId));
   const path = `/profiles/${profile.id}/agent-access`;
   const previous = activeDialog;
@@ -301,14 +306,16 @@ async function testRecall(memory, connection = app.recallConnection, sample = fa
       return;
     }
     const agent = connection?.label ?? 'an agent connected to ' + profile.name;
-    const baseline = new Map(recipients.map(c => [c.id, (sample ? c.sampleSearchAt : c.lastLookupAt) ?? 0]));
-    const prompt = sample ? memory.question
+    const baseline = new Map(recipients.map(c => [c.id, c]));
+    const prompt = sample ? 'Use memrize.ai to answer this question. ' + memory.question
       : `Use memrize.ai get_memory with ID ${memory.id} in the ${profile.name} profile. Tell me what the saved memory says.`;
-    const status = element('p', { role: 'status', class: 'muted' }, sample ? 'Waiting for your agent to find the sample.' : 'Waiting for the agent to open this memory.');
-    dialog({ title: sample ? 'Try your first recall' : 'Test agent recall',
-      description: `Paste ${sample ? 'the question' : 'the prompt'} into a fresh chat with ${agent}. This result updates automatically.`,
+    const status = element('p', { role: 'status', class: 'muted' }, 'Waiting for ' + agent + '…');
+    const checkButton = button('Check result', () => check(true));
+    checkButton.hidden = true;
+    dialog({ title: sample ? 'Test memory' : 'Test agent recall',
+      description: `Paste this ${sample ? 'question' : 'prompt'} into ${agent}.${agent === 'ChatGPT' ? ' Keep the shared tab open.' : ''}`,
       controls: [copyField(sample ? 'Test question' : 'Test prompt', prompt, true, sample ? 'Copy test question' : 'Copy test prompt'), status],
-      extra: [button('Check result', () => check(true))] });
+      extra: [checkButton] });
     const current = activeDialog;
     let polling = false;
     let done = false;
@@ -319,22 +326,25 @@ async function testRecall(memory, connection = app.recallConnection, sample = fa
       try {
         const result = await api(path);
         if (activeDialog !== current || !$('#dialog').open) return;
-        const verified = result.connections.find(c => baseline.has(c.id) && (sample
-          ? c.sampleSearchId === memory.id && c.sampleSearchAt > baseline.get(c.id)
-          : c.lastLookupId === memory.id && c.lastLookupAt > baseline.get(c.id)));
+        const verified = result.connections.find(c => {
+          const prior = baseline.get(c.id);
+          return prior && ((c.lastLookupId === memory.id && c.lastLookupAt > (prior.lastLookupAt ?? 0))
+            || (sample && c.sampleSearchId === memory.id && c.sampleSearchAt > (prior.sampleSearchAt ?? 0)));
+        });
         if (verified) {
           done = true;
-          status.textContent = sample ? `Verified · ${verified.label} found the sample in ${profile.name}.` : `Verified · ${verified.label} opened this memory in ${profile.name}.`;
+          checkButton.hidden = true;
+          status.textContent = sample ? `${verified.label} found the test memory in ${profile.name}.` : `Verified · ${verified.label} opened this memory in ${profile.name}.`;
           current.cleanup();
         } else if (manual) status.textContent = sample ? 'No matching search from this agent yet.' : 'No new lookup for this memory yet.';
-      } catch (error) { if (manual) status.textContent = error.message; }
+      } catch (error) { if (activeDialog === current) { checkButton.hidden = false; status.textContent = error.message; } }
       finally { polling = false; }
     }
     const resume = () => void check();
     const timer = setInterval(() => {
       if (Date.now() < deadline) return resume();
       clearInterval(timer);
-      if (!done) status.textContent = 'Still waiting. After your agent answers, choose Check result.';
+      if (!done) { checkButton.hidden = false; status.textContent = 'Still waiting. After your agent answers, choose Check result.'; }
     }, 3000);
     document.addEventListener('visibilitychange', resume);
     window.addEventListener('focus', resume);
@@ -343,28 +353,30 @@ async function testRecall(memory, connection = app.recallConnection, sample = fa
       document.removeEventListener('visibilitychange', resume);
       window.removeEventListener('focus', resume);
     };
-  } catch (error) { notice(error.message, true); }
+  } catch (error) {
+    if (previous === activeDialog && $('#dialog').open) {
+      dialog({ title: 'Test memory', description: error.message, extra: [button('Try again', () => testRecall(memory, connection, sample))] });
+    }
+  }
 }
 
-// Adding the sample is optional and repeatable, including on read-only agent connections.
-function offerSample(connection, title = 'Try a sample memory', next = '') {
-  const profile = app.profiles.find(p => p.id === connection.profileId);
-  dialog({ title, description: [next, `Test recall with a sample note in ${profile.name} using ${connection.label}.`].filter(Boolean).join(' '),
-    action: 'Use sample memory', submit: async () => {
-      const previous = activeDialog;
-      const sample = await api(`/profiles/${profile.id}/recall-sample`, 'POST', {});
-      if (previous !== activeDialog || !$('#dialog').open) return;
-      await testRecall(sample, connection, true);
-      if (app.page === 'memories' && app.profileId === profile.id) void refreshList();
-    },
-    extra: [button('Choose my own memory', () => pickRecallMemory(profile.id, connection))] });
+async function startMemoryTest(connection) {
+  dialog({ title: 'Test memory', description: 'Preparing your test question…' });
+  const current = activeDialog;
+  try {
+    const sample = await api(`/profiles/${connection.profileId}/recall-sample`, 'POST', {});
+    if (current !== activeDialog || !$('#dialog').open) return;
+    await testRecall(sample, connection, true);
+    if (app.page === 'memories' && app.profileId === connection.profileId) void refreshList();
+  } catch (error) {
+    if (current === activeDialog && $('#dialog').open) {
+      dialog({ title: 'Test memory', description: error.message, extra: [button('Try again', () => startMemoryTest(connection))] });
+    }
+  }
 }
 
-function pickRecallMemory(profileId, connection) {
-  $('#dialog').close();
-  changeProfile(profileId);
-  app.recallConnection = connection;
-  notice('Open a saved memory and choose Test recall. If this profile is empty, add a memory first.');
+function connectionApproved(connection, title, description) {
+  dialog({ title, description, extra: [button('Test memory', () => startMemoryTest(connection))] });
 }
 
 async function loadMemory(memoryId) {
@@ -414,9 +426,22 @@ function refreshOnReturn() {
   if (document.hidden || $('#workspace').hidden) return;
   refreshTimer = setTimeout(() => {
     lastForegroundCheck = Date.now();
-    if (app.page === 'memories' && !$('#more').disabled) void refreshList({ preserveCount: true });
+    if (app.page === 'memories') {
+      void renderProfileAccess();
+      if (!$('#more').disabled) void refreshList({ preserveCount: true });
+    }
+    if (app.page === 'setup') void syncOnboarding();
     if (app.page === 'connections') void refreshConnections();
   }, 150);
+}
+
+async function syncOnboarding() {
+  try {
+    const data = await api('/profiles');
+    if (app.page !== 'setup' || data.agentSetupPending || $('#dialog').open) return;
+    app.profiles = data.profiles;
+    changeProfile(lastChatGPTProfile(app.profiles)?.id ?? app.profileId);
+  } catch { /* Retry when the workspace returns to the foreground. */ }
 }
 
 window.addEventListener('pageshow', refreshOnReturn);
@@ -569,13 +594,20 @@ async function refreshConnections() {
             element('div', { class: 'connection-info' },
               element('span', {}, profile ? profile.name : 'Access off'),
               ...(profile ? [element('span', { class: 'connection-status' }, 'Read only'), element('span', {}, profile.lastSearchAt ? 'Last search ' + dateLong.format(profile.lastSearchAt) : 'No recorded search')] : []))),
-          ...(profile ? [button('Test recall', () => offerSample({ id: 'desktop', profileId: profile.id, label: 'Desktop helper' }))] : [])),
+          ...(profile ? [button('Test memory', () => startMemoryTest({ id: 'desktop', profileId: profile.id, label: 'Desktop helper' }))] : [])),
         element('p', { class: 'muted' }, 'After sharing, sign in through the memrize.ai MCP helper in your terminal.'));
       return;
     }
-    const { connections } = await api(app.remote ? '/remote-connections' : '/connections');
+    const [{ connections }, { profiles }] = await Promise.all([api(app.remote ? '/remote-connections' : '/connections'), api('/profiles')]);
     if (request !== connectionsRequest || app.page !== 'connections') return;
-    $('#connection-list').replaceChildren(...(connections.length ? connections.map(connection => {
+    app.profiles = profiles;
+    const shares = profiles.filter(p => p.chatgptSharedAt).map(p => {
+      const connection = { id: 'chatgpt', label: 'ChatGPT', profileId: p.id };
+      return element('article', { class: 'connection-row' }, element('div', { class: 'connection-details' },
+        element('strong', {}, 'ChatGPT'), element('div', { class: 'connection-info' }, p.name + ' · Last shared ' + dateLong.format(p.chatgptSharedAt))),
+        button('Test memory', () => startMemoryTest(connection)));
+    });
+    $('#connection-list').replaceChildren(...shares, ...(connections.length ? connections.map(connection => {
       const profileName = app.remote ? app.profiles.find(profile => profile.id === connection.profileId)?.name : connection.profileName;
       const permission = connection.permission ?? 'read';
       const active = !connection.revokedAt && connection.expiresAt > Date.now();
@@ -598,9 +630,9 @@ async function refreshConnections() {
           finally { trigger.disabled = false; }
         }, 'secondary', { 'aria-pressed': String(!!connection.autoSave), 'aria-label': 'Auto-save useful memories for ' + connection.label })] : []),
         ...(app.remote && !connection.project ? [button('Set up', () => reopenSetup(connection))] : []),
-        button('Test recall', () => offerSample(connection)),
+        button('Test memory', () => startMemoryTest(connection)),
         button('Revoke', () => revokeConnection(connection, profileName), 'secondary delete-button', { 'aria-label': `Revoke ${connection.label}` }))] : []));
-    }) : [empty('No agent connections yet', 'Create a connection to give an agent access to one profile.')]));
+    }) : shares.length ? [] : [empty('No agent connections yet', 'Create a connection to give an agent access to one profile.')]));
     if (app.remote && app.desktop) {
       const helper = element('details', { class: 'setup-details helper-settings' }, element('summary', {}, 'Desktop helper settings'),
         element('div', {}, button('Manage existing helper access', manageDesktopAccess)));
@@ -630,7 +662,7 @@ async function manageDesktopAccess() {
 }
 
 const agents = [['codex', 'Codex'], ['claude', 'Claude Code'], ['token', 'Other MCP client / Stash']];
-const connectionTypes = [['chatgpt', 'ChatGPT desktop'], ...agents, ['project', 'Git project hooks']];
+const connectionTypes = [['chatgpt', 'ChatGPT desktop'], ...agents];
 
 function setupMethods(prompt, ...manualControls) {
   const manual = element('div', { class: 'manual-instructions', hidden: '' }, ...manualControls);
@@ -667,7 +699,7 @@ function showFileSetup(client, connection, url, token) {
   const filename = `memrize-${connection.id}.json`;
   dialog({ title: 'Connect your agent',
     description: 'Use your agent’s chat or configure its MCP settings yourself. Save the private connection details before closing this window.',
-    extra: [button('Test after setup', () => offerSample(connection))],
+    extra: [button('Test memory', () => startMemoryTest(connection))],
     controls: [setupMethods(element('div', { class: 'setup-step' },
       element('p', {}, 'Save the connection file to this computer, then paste the copied prompt into your agent. The token stays in the file.'),
       promptControl(privateFilePrompt(client, name, filename), {
@@ -678,19 +710,13 @@ function showFileSetup(client, connection, url, token) {
 }
 
 function showChatSetup(client, { connection }) {
-  const picker = select('client', agents.slice(0, 2), client);
-  const content = element('div', { class: 'setup-instructions' });
-  function update() {
-    const { command, prompt } = hostedSetup(picker.value, connection.id, app.userId, location.origin);
-    content.replaceChildren(...promptSetupControls(prompt,
-      copyField('Terminal command', command, true, 'Copy terminal command')));
-  }
-  picker.addEventListener('change', update);
-  update();
-  dialog({ title: 'Connect your agent',
-    description: connection.label + ' · ' + (app.profiles.find(p => p.id === connection.profileId)?.name ?? 'Workspace'),
-    extra: [button('Test after setup', () => offerSample(connection))],
-    controls: [field('Agent', picker), content] });
+  const agent = agents.find(([id]) => id === client)[1];
+  const { command, prompt } = hostedSetup(client, connection.id, app.userId, location.origin);
+  const profile = app.profiles.find(p => p.id === connection.profileId)?.name;
+  const access = { read: 'Read only', write: 'Read and add', edit: 'Read, add and edit' }[connection.permission];
+  dialog({ title: 'Connect ' + agent, description: [profile, access].filter(Boolean).join(' · '),
+    extra: [button('Test memory', () => startMemoryTest(connection))],
+    controls: promptSetupControls(prompt, copyField('Terminal command', command, true, 'Copy terminal command')) });
 }
 
 async function checkPairing() {
@@ -719,7 +745,7 @@ async function checkPairing() {
         element('p', { class: 'muted' }, [connection.label, profile, permissions[connection.permission], 'Expires ' + dateShort.format(connection.expiresAt)].join(' · '))],
       action: 'Approve connection', submit: async () => {
         await api(`/remote-connections/${id}/devices`, 'POST', { hash, deadline });
-        offerSample(connection, 'Connection approved');
+        connectionApproved(connection, 'Connection approved', 'Return to your agent to finish setup.');
       } });
   } catch (error) { notice(error.message, true); }
 }
@@ -746,14 +772,11 @@ function renderFirstSetup() {
       codex: 'Choose which memories Codex can access on this computer.',
       claude: 'Choose which memories Claude Code can access on this computer.',
       token: 'Choose a memory profile for your remote MCP client.',
-      project: 'Connect a Git checkout for automatic recall in Codex or Claude Code.',
     }[picker.value];
     let controls;
     if (picker.value === 'chatgpt') {
       controls = promptSetupControls(chatgptPrompt(location.origin),
         element('a', { href: '/chatgpt', class: 'onboarding-link' }, 'Open ChatGPT setup'));
-    } else if (picker.value === 'project') {
-      controls = projectSetupControls(app.profileId);
     } else {
       controls = [element('div', { class: 'onboarding-actions' },
         button('Choose access', () => newConnection({ client: picker.value }), 'primary'))];
@@ -763,7 +786,12 @@ function renderFirstSetup() {
   }
   picker.addEventListener('change', update);
   update();
-  $('#setup-page').replaceChildren(field('Agent', picker), content);
+  $('#setup-page').replaceChildren(field('Agent', picker), content, advancedSetup());
+}
+
+function advancedSetup(profileField) {
+  return element('details', { class: 'onboarding-options' }, element('summary', {}, 'Advanced'),
+    button('Set up Git project hooks', () => showProjectSetup(profileField?.value ?? app.profileId)));
 }
 
 function showProjectSetup(profileId = app.profileId) {
@@ -775,7 +803,6 @@ function approveProject({ owner, profileId, project, deadline, agents: detected 
   const choices = detected.map(({ client, hash }) => permissionField(
     (client === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + hash.slice(0, 8).toUpperCase(), client, client + '-auto', true));
   const details = ['Access lasts 30 days.'];
-  if (detected.length > 1) details.push('If you allow writing, setup saves a test note and checks that the other connected agent can find it.');
   if (detected.some(agent => agent.client === 'claude')) details.push('Connecting Claude Code turns off its optional usage metrics and error reporting for this checkout.');
   dialog({ title: 'Link ' + project, description: 'Match the codes shown during setup, then choose what each agent can do.',
     controls: [field('Shared profile', select('profileId', app.profiles.map(p => [p.id, p.name]), profileId)), ...choices,
@@ -787,7 +814,7 @@ function approveProject({ owner, profileId, project, deadline, agents: detected 
       openConnections();
       const reader = agents.find(agent => agent.permission === 'read') ?? agents[0];
       const label = (reader.client === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + project;
-      offerSample({ id: reader.id, profileId: values.profileId, label }, 'Project approved',
+      connectionApproved({ id: reader.id, profileId: values.profileId, label }, 'Project approved',
         'Let setup finish in your project, then open a fresh chat.' +
         (reader.client === 'codex' ? ' In Codex, open /hooks and trust the memrize.ai hook.' : ''));
     } });
@@ -796,7 +823,11 @@ function approveProject({ owner, profileId, project, deadline, agents: detected 
 async function reopenSetup(connection) {
   try {
     const details = await api(`/remote-connections/${connection.id}/setup`);
-    showChatSetup(/claude/iu.test(connection.label) ? 'claude' : 'codex', details);
+    const client = connection.client ?? (/claude/iu.test(connection.label) ? 'claude' : /codex/iu.test(connection.label) ? 'codex' : null);
+    if (client === 'codex' || client === 'claude') return showChatSetup(client, details);
+    const picker = select('client', agents.slice(0, 2));
+    dialog({ title: 'Choose your agent', controls: [field('Agent', picker)],
+      action: 'Continue', submit: () => showChatSetup(picker.value, details) });
   } catch (error) { notice(error.message, true); }
 }
 
@@ -823,7 +854,7 @@ function accessFields() {
 async function createConnection({ client, profileId, permission, label, autoSave }) {
   const data = { label: label?.trim() || agents.find(([id]) => id === client)[1], permission, autoSave: !!autoSave };
   if (app.remote) {
-    const result = await api('/remote-connections', 'POST', { ...data, profileId, authentication: client === 'token' ? 'token' : 'oauth' });
+    const result = await api('/remote-connections', 'POST', { ...data, profileId, client, authentication: client === 'token' ? 'token' : 'oauth' });
     if (client === 'token') showFileSetup(client, result.connection, result.setup.url, result.key);
     else showChatSetup(client, result);
   } else {
@@ -841,7 +872,7 @@ function newConnection({ client } = {}) {
   const nameGroup = element('div', {});
   const toggle = () => {
     profile.hidden = picker.value === 'chatgpt';
-    permission.hidden = nameGroup.hidden = profile.hidden || picker.value === 'project';
+    permission.hidden = nameGroup.hidden = profile.hidden;
   };
   picker.addEventListener('change', toggle);
   toggle();
@@ -849,12 +880,12 @@ function newConnection({ client } = {}) {
       element('details', { class: 'setup-details' }, element('summary', {}, 'Name this connection'),
         element('div', {}, field('Connection name (optional)', label))));
   dialog({ title: client ? 'Connect ' + agents.find(([id]) => id === client)[1] : 'New agent connection',
-    controls: [...(client ? [] : [field('Connect', picker)]), profile, permission, nameGroup],
+    controls: [...(client ? [] : [field('Agent', picker)]), profile, permission, nameGroup, ...(client ? [] : [advancedSetup(profile.querySelector('select'))])],
     action: 'Continue', submit: values => {
       values.client = picker.value;
       if (values.client === 'chatgpt') return dialog({ title: 'Connect ChatGPT', description: 'Paste the prompt in ChatGPT desktop and choose a profile in its browser.',
         controls: [promptControl(chatgptPrompt(location.origin)), element('a', { href: '/chatgpt' }, 'Open ChatGPT setup')] });
-      return values.client === 'project' ? showProjectSetup(values.profileId) : createConnection(values);
+      return createConnection(values);
     },
   });
 }

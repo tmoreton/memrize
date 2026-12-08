@@ -81,7 +81,8 @@ test('project approval installs both native hook configurations and scopes actua
   assert.equal((await approve(body)).status, 204);
   assert.equal((await approve(body)).status, 409);
   assert.equal((await finished)[0], 0, errors + output);
-  assert.match(output, /Codex’s connection found it/u);
+  assert.match(output, /Verified profile search for Codex, Claude Code/u);
+  assert.equal(store.listMemories(work.id, { query: 'Connection test', limit: 10, offset: 0 }).items.length, 0);
   const localSettings = JSON.parse(await readFile(join(repo, '.claude', 'settings.local.json'), 'utf8'));
   assert.deepEqual(localSettings.env, { EXISTING: 'ok', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' });
   async function hook(agent, prompt, cwd = repo) {
@@ -99,7 +100,7 @@ test('project approval installs both native hook configurations and scopes actua
   const sample = await (await fetch(origin + '/api/profiles/' + work.id + '/recall-sample', {
     method: 'POST', headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' }, body: '{}',
   })).json();
-  assert.match(output, /Use sample memory/u);
+  assert.match(output, /Test memory/u);
   assert.match(await hook('codex', sample.question), /Trailhead/u);
   const access = await (await fetch(origin + '/api/profiles/' + work.id + '/agent-access', { headers: { Cookie: cookie } })).json();
   assert.equal(access.connections.find(c => c.id === req.agents.find(a => a.client === 'codex').id).sampleSearchId, sample.id);

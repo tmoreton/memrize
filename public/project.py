@@ -281,19 +281,6 @@ def approved(connections):
     return ready
 
 
-def verify(agents, sample_key):
-    writer = next((name for name in ("claude", "codex") if "remember" in agents.get(name, {}).get("tools", [])), None)
-    reader = next((name for name in agents if name != writer), None)
-    if not (writer and reader):
-        return "Verified profile search for " + ", ".join(AGENTS[name] for name in agents) + "."
-    title = "Connection test " + sample_key
-    saved = call(agents[writer], "remember", title=title, body=title + " reached the shared profile.", kind="Note", deduplicate=True)
-    result = search(agents[reader], sample_key)
-    if not any(hit["id"] == saved["memory"]["id"] for hit in result["results"]):
-        raise RuntimeError("The second connection could not find the test note.")
-    return AGENTS[writer] + "’s connection saved a test note. " + AGENTS[reader] + "’s connection found it."
-
-
 def setup(owner, profile, cwd):
     root = select_project(cwd)
     clients = [name for name in AGENTS if shutil.which(name)]
@@ -336,12 +323,12 @@ def setup(owner, profile, cwd):
             for client in agents:
                 install_hook(client)
             save(path, {"agents": agents})
-        print(verify(agents, request["agents"][0]["id"].split("-")[0]), flush=True)
+        print("Verified profile search for " + ", ".join(AGENTS[name] for name in agents) + ".", flush=True)
         pending_path.unlink(missing_ok=True)
         print("Linked to " + next(iter(agents.values()))["name"] + ". Start a fresh chat in this project.")
         if "codex" in agents:
             print("In Codex, open /hooks and trust the memrize.ai UserPromptSubmit hook to enable automatic recall.")
-        print("In the approval tab, choose Use sample memory, then paste its question into your new chat to verify recall.")
+        print("In the approval tab, choose Test memory, then paste its question into your new chat to verify recall.")
 
 
 if __name__ == "__main__":

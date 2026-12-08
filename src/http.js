@@ -535,7 +535,8 @@ export function createApp(defaultStore, { hosted } = {}) {
       }
       if (parts[1] === 'profiles' && parts.length >= 4) {
         const profileId = parse(id, parts[2]);
-        assert(await store.profile(user.id, profileId), 404, 'Profile not found.');
+        const profile = await store.profile(user.id, profileId, parts[3] === 'agent-access');
+        assert(profile, 404, 'Profile not found.');
         if (parts[3] === 'auto-save' && method === 'POST') {
           assert(request.headers.origin === origin, 403, 'Use the connected workspace tab.');
           if (parts.length === 4) {
@@ -550,9 +551,16 @@ export function createApp(defaultStore, { hosted } = {}) {
             return send(response, 200, { undone: true });
           }
         }
+        if (parts.length === 4 && parts[3] === 'chatgpt-share' && method === 'POST') {
+          assert(request.headers.origin === origin, 403, 'Share from your workspace tab.');
+          assert(await store.recordChatGPTShare(user.id, profileId, now), 409, 'Try sharing the profile again.');
+          return send(response, 200, { shared: true });
+        }
         if (parts.length === 4 && parts[3] === 'agent-access' && method === 'GET') {
           const grants = hosted ? (hosted.remote ? (await store.remoteConnections()).map(publicConnection) : []) : await store.grants(user.id);
           const connections = grants.filter(g => g.profileId === profileId && !g.revokedAt && g.expiresAt > now);
+          const share = profile.chatgptShare;
+          if (share) connections.push({ id: 'chatgpt', label: 'ChatGPT', profileId, ...share });
           const desktop = hosted?.desktopEnabled && await store.agentProfile();
           if (desktop?.id === profileId) connections.push({ label: 'Desktop helper', permission: 'read', id: 'desktop',
             lastSearchAt: desktop.lastSearchAt, sampleSearchId: desktop.sampleSearchId, sampleSearchAt: desktop.sampleSearchAt, lastLookupAt: desktop.lastLookupAt, lastLookupId: desktop.lastLookupId });
@@ -605,18 +613,28 @@ export function createApp(defaultStore, { hosted } = {}) {
           const grant = await store.createGrant(profileId, input, digest(value), now, now + GRANT_MS);
           return send(response, 201, { connection: grant, token: value, mcpUrl: `${origin}/mcp` });
         }
-        if (parts[3] === 'memories' && parts.length === 4) {
-          if (method === 'GET') return send(response, 200, await store.listMemories(profileId, { ...queryOptions(url), includeEditor: true }));
+        const siteRead = parts[3] === 'chatgpt-memories' && method === 'GET' && request.headers['x-memrize-client'] === 'chatgpt';
+        if ((parts[3] === 'memories' || siteRead) && parts.length === 4) {
+          if (method === 'GET') {
+            const options = queryOptions(url);
+            const page = await store.listMemories(profileId, { ...options, includeEditor: true });
+            const found = siteRead && options.query && sampleResult(page.items);
+            if (found) await store.recordRead('chatgpt', profileId, null, found);
+            return send(response, 200, page);
+          }
           if (method === 'POST') {
             const input = parse(memoryInput, await readJson(request));
             return send(response, 201, { memory: await store.createMemory(profileId, input, 'user', user.email, now) });
           }
         }
-        if (parts[3] === 'memories' && parts.length === 5) {
+        if ((parts[3] === 'memories' || siteRead) && parts.length === 5) {
           const memoryId = parse(id, parts[4]);
           const memory = await store.memory(profileId, memoryId, true);
           assert(memory, 404, 'Memory not found.');
-          if (method === 'GET') return send(response, 200, { memory });
+          if (method === 'GET') {
+            if (siteRead) await store.recordRead('chatgpt', profileId, memoryId);
+            return send(response, 200, { memory });
+          }
           if (method === 'PATCH') {
             const edited = await store.editMemory(profileId, memoryId, parse(editInput, await readJson(request)), now, user.email);
             assert(edited, 409, 'This memory changed. Reopen it before saving.');

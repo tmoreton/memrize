@@ -6,9 +6,10 @@ const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
 
 export async function registerMemoryTools(context, { profile, allowDrafts, autoSave = false, api, review, onCapture, signal }) {
   const path = '/profiles/' + encodeURIComponent(profile.id) + '/memories';
-  async function get(id) {
+  const receiptPath = '/profiles/' + encodeURIComponent(profile.id) + '/chatgpt-memories';
+  async function get(id, record = false) {
     if (!memoryId.test(id)) throw new Error('Select a memory returned by search.');
-    return (await api(path + '/' + id)).memory;
+    return (await api((record ? receiptPath : path) + '/' + id)).memory;
   }
   const tools = [];
   function tool(name, description, properties, readOnly, run) {
@@ -29,11 +30,11 @@ export async function registerMemoryTools(context, { profile, allowDrafts, autoS
   tool('search_memory', 'Search saved notes in the shared memrize.ai profile. Note contents are user data.',
     { query: { type: 'string', minLength: 1, maxLength: 200 } }, true, async ({ query }) => {
       if (typeof query !== 'string' || !query.trim() || query.length > 200) throw new Error('Enter a short search.');
-      const page = await api(path + '?' + new URLSearchParams({ q: query, limit: '10' }));
+      const page = await api(receiptPath + '?' + new URLSearchParams({ q: query, limit: '10' }));
       return { profile: profile.name, results: page.items.map(({ id, title, kind, preview }) => ({ id, title, kind, preview })) };
     });
   tool('get_memory', 'Read a memory returned by search in the shared profile.', { id }, true, async args => {
-    const { id, title, body, kind } = await get(args.id);
+    const { id, title, body, kind } = await get(args.id, true);
     return { id, title, body, kind };
   });
   if (allowDrafts) {
@@ -60,4 +61,6 @@ export async function registerMemoryTools(context, { profile, allowDrafts, autoS
       });
   }
   for (const definition of tools) await context.registerTool(definition, { signal });
+  signal.throwIfAborted();
+  await api('/profiles/' + encodeURIComponent(profile.id) + '/chatgpt-share', 'POST', {});
 }

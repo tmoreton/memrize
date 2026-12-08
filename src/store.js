@@ -36,6 +36,10 @@ export class Store {
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         name TEXT COLLATE NOCASE NOT NULL, created_at INTEGER NOT NULL, UNIQUE (user_id, name)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS chatgpt_shares (
+        profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+        shared_at INTEGER NOT NULL, last_lookup INTEGER, last_memory TEXT, sample_search INTEGER, sample_id TEXT
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS memories (
         id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
         title TEXT NOT NULL, body TEXT NOT NULL,
@@ -163,7 +167,9 @@ export class Store {
   }
 
   profiles(userId) {
-    return this.db.prepare(`SELECT id, name FROM profiles WHERE user_id = ? ORDER BY created_at, rowid`).all(userId);
+    return this.db.prepare(`SELECT p.id, p.name, s.shared_at AS chatgptSharedAt FROM profiles p
+      LEFT JOIN chatgpt_shares s ON s.profile_id = p.id WHERE p.user_id = ? ORDER BY p.created_at, p.rowid`).all(userId)
+      .map(({ id, name, chatgptSharedAt }) => ({ id, name, ...(chatgptSharedAt && { chatgptSharedAt }) }));
   }
 
   agentSetupPending(userId) {
@@ -174,8 +180,25 @@ export class Store {
     this.db.prepare('UPDATE users SET agent_setup_pending = 0 WHERE id = ?').run(userId);
   }
 
-  profile(userId, profileId) {
-    return this.db.prepare('SELECT id, name FROM profiles WHERE user_id = ? AND id = ?').get(userId, profileId);
+  recordChatGPTShare(userId, profileId, now) {
+    return this.transaction(() => {
+      if (!this.profile(userId, profileId)) return false;
+      this.db.prepare(`INSERT INTO chatgpt_shares (profile_id, shared_at) VALUES (?, ?)
+        ON CONFLICT(profile_id) DO UPDATE SET shared_at = excluded.shared_at`).run(profileId, now);
+      this.dismissAgentSetup(userId);
+      return true;
+    });
+  }
+
+  chatgptShare(profileId) {
+    return this.db.prepare(`SELECT shared_at AS sharedAt, last_lookup AS lastLookupAt, last_memory AS lastLookupId,
+      sample_search AS sampleSearchAt, sample_id AS sampleSearchId FROM chatgpt_shares WHERE profile_id = ?`).get(profileId);
+  }
+
+  profile(userId, profileId, includeShare = false) {
+    const profile = this.db.prepare('SELECT id, name FROM profiles WHERE user_id = ? AND id = ?').get(userId, profileId);
+    if (includeShare && profile) profile.chatgptShare = this.chatgptShare(profileId);
+    return profile;
   }
 
   createProfile(userId, name, now) {
@@ -276,6 +299,11 @@ export class Store {
 
   recordRead(connectionId, profileId, memoryId, sampleId) {
     const now = Date.now();
+    if (connectionId === 'chatgpt') {
+      if (!memoryId && !sampleId) return false;
+      const update = memoryId ? 'last_lookup = ?, last_memory = ?' : 'sample_search = ?, sample_id = ?';
+      return this.db.prepare(`UPDATE chatgpt_shares SET ${update} WHERE profile_id = ?`).run(now, memoryId || sampleId, profileId).changes > 0;
+    }
     const update = memoryId ? 'last_lookup = ?, last_memory = ?' : sampleId ? 'last_search = ?, sample_search = ?, sample_id = ?' : 'last_search = ?';
     const args = memoryId ? [now, memoryId] : sampleId ? [now, now, sampleId] : [now];
     return this.db.prepare(`UPDATE grants SET ${update} WHERE id = ? AND profile_id = ? AND revoked_at IS NULL AND expires_at > ?`)

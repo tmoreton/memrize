@@ -64,6 +64,16 @@ function tableFixture() {
       .filter(row => row.pk === values[':pk'] && row.sk.startsWith(values[':prefix'])) };
     if (command instanceof TransactWriteCommand) {
       assert.equal(TransactItems.length, 2);
+      const share = TransactItems[0].Update;
+      if (share) {
+        assert.equal(share.UpdateExpression, 'SET chatgptSharedAt = :now');
+        assert.equal(share.ConditionExpression, 'attribute_exists(id)');
+        const row = rows.get(key(share.Key.pk, share.Key.sk));
+        row.chatgptSharedAt = share.ExpressionAttributeValues[':now'];
+        assert.equal(TransactItems[1].Update.Key.pk, share.Key.pk);
+        save({ ...TransactItems[1].Update.Key, agentSetupPending: false });
+        return {};
+      }
       const { Put } = TransactItems[0];
       const { Update } = TransactItems[1];
       assert.deepEqual(Update.Key, { pk: Put.Item.pk, sk: 'SETTINGS#ONBOARDING' });
@@ -76,6 +86,12 @@ function tableFixture() {
     }
     if (command instanceof UpdateCommand) {
       const row = rows.get(key(Key.pk, Key.sk));
+      if (command.input.ConditionExpression === 'attribute_exists(chatgptSharedAt)') {
+        assert.ok(row.chatgptSharedAt);
+        if (command.input.UpdateExpression.startsWith('SET sample')) Object.assign(row, { sampleSearchId: values[':id'], sampleSearchAt: values[':now'] });
+        else Object.assign(row, { lastLookupId: values[':id'], lastLookupAt: values[':now'] });
+        return {};
+      }
       if (command.input.UpdateExpression.startsWith('SET last')) {
         assert.equal(row.profileId, values[':profile']);
         assert.ok(!row.revokedAt && row.expiresAt > values[':now']);
@@ -133,8 +149,8 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
     scopes_supported: ['openid', resource + '/connect'], bearer_methods_supported: ['header'] });
   assert.equal((await request(path, { method: 'POST', browser, body: { label: 'Wrong', profileId: otherProfile } })).status, 404);
 
-  async function add(label, profileId) {
-    const result = await request(path, { method: 'POST', browser, body: { label, profileId } });
+  async function add(label, profileId, client) {
+    const result = await request(path, { method: 'POST', browser, body: { label, profileId, client } });
     assert.equal(result.status, 201);
     assert.equal(result.data.setup.codexCallback, `http://localhost:4319/callback/${codexCallbackId(origin)}`);
     assert.equal(result.data.setup.claudeCallbackPort, 4318);
@@ -142,7 +158,9 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
     assert.equal(result.data.connection.tokenHash, undefined);
     return result.data;
   }
-  const workConnection = await add('Office Codex', work);
+  const workConnection = await add('Office laptop', work, 'codex');
+  assert.equal(workConnection.connection.client, 'codex');
+  assert.equal((await request(path + '/' + workConnection.connection.id + '/setup', { browser })).data.connection.client, 'codex');
   const deviceSecret = 's'.repeat(43);
   const deviceKey = `mzd_${user.id}.${workConnection.connection.id}.${deviceSecret}`;
   const devicePath = `${path}/${workConnection.connection.id}/devices`;
@@ -258,4 +276,21 @@ test('simultaneous first visits recover when DynamoDB cancels a default profile 
   await store.ensureDefaultProfile('Personal');
   store.createProfile = async () => { throw new Error('Database unavailable'); };
   await assert.rejects(store.ensureDefaultProfile('Work'), /Database unavailable/u);
+});
+
+test('hosted browser sharing and read receipts stay in the selected workspace profile', async () => {
+  const { client } = tableFixture();
+  const store = new DynamoStore(client, 'fixture', user.id);
+  const otherStore = new DynamoStore(client, 'fixture', other.id);
+  assert.equal(await store.recordChatGPTShare(other.id, work, Date.now()), false);
+  assert.equal(await store.recordChatGPTShare(user.id, work, Date.now()), true);
+  assert.equal(await store.agentSetupPending(), false);
+  assert.ok((await store.profiles(user.id)).find(p => p.id === work).chatgptSharedAt);
+  assert.equal(await store.recordRead('chatgpt', work, null, workNote), true);
+  assert.equal(await store.recordRead('chatgpt', work, workNote), true);
+  const share = (await store.profile(user.id, work, true)).chatgptShare;
+  assert.equal(share.sampleSearchId, workNote);
+  assert.equal(share.lastLookupId, workNote);
+  assert.equal((await store.profile(user.id, personal, true)).chatgptShare, undefined);
+  assert.equal(await otherStore.profile(other.id, work, true), null);
 });

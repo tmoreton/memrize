@@ -116,13 +116,22 @@ export class DynamoStore {
     if (userId !== this.userId) return [];
     const profiles = await this.readPrefix('PROFILE#');
     return profiles.sort((a, b) => a.createdAt - b.createdAt || a.name.localeCompare(b.name))
-      .map(({ id, name }) => ({ id, name }));
+      .map(({ id, name, chatgptSharedAt }) => ({ id, name, ...(chatgptSharedAt && { chatgptSharedAt }) }));
   }
 
-  async profile(userId, profileId) {
+  async profile(userId, profileId, includeShare = false) {
     if (userId !== this.userId) return null;
     const profile = await this.read(profileKey(profileId));
-    return profile && { id: profile.id, name: profile.name };
+    if (!profile) return null;
+    const { id, name, chatgptSharedAt: sharedAt, lastLookupAt, lastLookupId, sampleSearchAt, sampleSearchId } = profile;
+    return { id, name, ...(includeShare && sharedAt && { chatgptShare: { sharedAt, lastLookupAt, lastLookupId, sampleSearchAt, sampleSearchId } }) };
+  }
+
+  async recordChatGPTShare(userId, profileId, now) {
+    if (userId !== this.userId) return false;
+    return this.transact([{ Update: { TableName: this.table, Key: this.key(profileKey(profileId)),
+      ConditionExpression: 'attribute_exists(id)', UpdateExpression: 'SET chatgptSharedAt = :now',
+      ExpressionAttributeValues: { ':now': now } } }, { Update: this.completedSetupUpdate() }]);
   }
 
   async agentProfile() {
@@ -177,10 +186,10 @@ export class DynamoStore {
     }
   }
 
-  async createRemoteConnection({ profileId, label, permission, authentication, autoSave: requested }, tokenHash, now, expiresAt) {
+  async createRemoteConnection({ profileId, label, permission, authentication, client, autoSave: requested }, tokenHash, now, expiresAt) {
     const id = randomUUID();
     const autoSave = newConnectionAutoSave(permission, requested);
-    const connection = { id, profileId, label, permission, autoSave, authentication, tokenHash, createdAt: now, expiresAt };
+    const connection = { id, profileId, label, permission, autoSave, authentication, ...(client && { client }), tokenHash, createdAt: now, expiresAt };
     return await this.transact([this.put(remoteKey(id), connection), { Update: this.completedSetupUpdate() }]) ? connection : null;
   }
 
@@ -289,6 +298,16 @@ export class DynamoStore {
 
   async recordRead(connectionId, profileId, memoryId, sampleId) {
     const now = Date.now();
+    if (connectionId === 'chatgpt') {
+      if (!memoryId && !sampleId) return false;
+      try {
+        await this.client.send(new UpdateCommand({ TableName: this.table, Key: this.key(profileKey(profileId)),
+          ConditionExpression: 'attribute_exists(chatgptSharedAt)',
+          UpdateExpression: memoryId ? 'SET lastLookupAt = :now, lastLookupId = :id' : 'SET sampleSearchAt = :now, sampleSearchId = :id',
+          ExpressionAttributeValues: { ':now': now, ':id': memoryId || sampleId } }));
+        return true;
+      } catch (error) { if (canceled(error)) return false; throw error; }
+    }
     try {
       await this.client.send(new UpdateCommand({
         TableName: this.table, Key: this.key(connectionId ? remoteKey(connectionId) : 'SETTINGS#DESKTOP'),

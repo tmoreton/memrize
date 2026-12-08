@@ -8,7 +8,8 @@ let profiles = [], sharing, selected, pending, capture;
 
 async function api(path, method = 'GET', data) {
   const response = await fetch('/api' + path, { method, credentials: 'same-origin', cache: 'no-store',
-    ...(data && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }) });
+    headers: { 'X-Memrize-Client': 'chatgpt', ...(data && { 'Content-Type': 'application/json' }) },
+    ...(data && { body: JSON.stringify(data) }) });
   if (response.status === 401) {
     reset();
     el('share').hidden = true;
@@ -39,7 +40,10 @@ function reset() {
   discard();
   el('connected').hidden = true;
   el('share').hidden = !profiles.length;
-  el('status').textContent = 'Choose the profile ChatGPT can use while this tab is open.';
+  el('heading').textContent = 'Connect ChatGPT';
+  el('intro').textContent = 'Choose a profile to share in this tab.';
+  el('status').textContent = '';
+  el('feedback').textContent = '';
   error();
 }
 
@@ -77,9 +81,11 @@ el('share').addEventListener('submit', async event => {
     selected = profile;
     el('share').hidden = true;
     el('connected').hidden = false;
-    el('status').textContent = 'Sharing ' + profile.name + (autoSave ? ' with auto-save enabled.' : allowDrafts ? ' for reading and reviewed changes.' : ' for reading.') + ' Keep this tab open. Ask ChatGPT which memrize.ai profile is connected.';
+    el('heading').textContent = 'ChatGPT connected';
+    el('intro').textContent = [profile.name, autoSave ? 'Auto-save on' : allowDrafts ? 'Review changes' : 'Read only', 'Shared in this tab'].join(' · ');
+    el('status').textContent = 'Keep this tab open.';
     error();
-  } catch (err) { reset(); error(err.message); }
+  } catch (err) { if (sharing === controller) { reset(); error(err.message); } }
 });
 
 el('undo').addEventListener('click', async () => {
@@ -88,7 +94,7 @@ el('undo').addEventListener('click', async () => {
   try {
     await api('/profiles/' + selected.id + '/auto-save/' + item.id + '/undo', 'POST', { receipt: item.receipt });
     if (capture === item) { capture = null; el('capture-actions').hidden = true; }
-    el('status').textContent = 'Auto-save undone.';
+    el('feedback').textContent = 'Auto-save undone.';
     error();
   } catch (err) { error(err.message); }
 });
@@ -123,7 +129,7 @@ el('draft').addEventListener('submit', async event => {
       { title, body, kind, ...(previous && { version: previous.version }) });
     if (previous?.id === capture?.id && previous) { capture = null; el('capture-actions').hidden = true; }
     discard();
-    el('status').textContent = 'Memory saved in ' + selected.name + '. ChatGPT can now find it.';
+    el('feedback').textContent = 'Memory saved in ' + selected.name + '. ChatGPT can now find it.';
     error();
   } catch (err) { error(err.message); }
   finally { button.disabled = false; }
