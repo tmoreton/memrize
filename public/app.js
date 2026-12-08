@@ -72,7 +72,7 @@ async function openWorkspace(user) {
   const data = await api('/profiles');
   app.profiles = data.profiles;
   app.profileId = app.profiles[0]?.id;
-  app.page = 'memories';
+  app.page = data.agentSetupPending && (!app.hosted || app.remote) ? 'setup' : 'memories';
   app.items = [];
   $('#search').value = '';
   $('#kind-filter').value = '';
@@ -85,7 +85,11 @@ async function openWorkspace(user) {
   $('#workspace').hidden = false;
   notice('');
   showPage();
-  await refreshList();
+  if (app.page === 'setup') {
+    $('#first-agent-form').reset();
+    $('#first-agent-access').replaceChildren(...accessFields());
+    $('#page-title').focus();
+  } else await refreshList();
 }
 
 function currentProfile() {
@@ -108,13 +112,17 @@ function renderNavigation() {
 
 function showPage() {
   const memories = app.page === 'memories';
-  $('#page-title').textContent = memories ? currentProfile()?.name ?? 'Profiles' : 'Agent connections';
+  const setup = app.page === 'setup';
+  $('#setup-page').hidden = !setup;
+  $('#page-action').hidden = setup;
+  $('#page-title').textContent = setup ? 'Connect your first agent' : memories ? currentProfile()?.name ?? 'Profiles' : 'Agent connections';
+  document.title = $('#page-title').textContent + ' · Memeriz';
   const helperOnly = app.desktop && !app.remote;
-  $('#page-description').textContent = memories ? 'Save context your agents can use.'
+  $('#page-description').textContent = setup ? 'Choose what your agent can access. Next, copy a prompt into its chat or follow the manual instructions.' : memories ? 'Save decisions, preferences, and notes for your agents.'
     : helperOnly ? 'Share one profile with Codex or Claude Code.' : 'Choose a profile for each connection.';
   $('#page-action-label').textContent = memories ? 'New memory' : helperOnly ? 'Manage access' : 'New connection';
   $('#memories-page').hidden = !memories;
-  $('#connections-page').hidden = memories;
+  $('#connections-page').hidden = app.page !== 'connections';
   renderNavigation();
 }
 
@@ -153,8 +161,15 @@ function renderList(loading = false) {
   $('#list-label').textContent = loading ? 'Loading memories' : `${app.items.length}${app.nextOffset === null ? '' : '+'} ${app.items.length === 1 ? 'memory' : 'memories'}`;
   $('#more').hidden = loading || app.nextOffset === null;
   if (!app.items.length) {
-    const message = filtered ? 'Try another search or change the type filter.' : 'Add a note, preference, fact, or workflow to this profile.';
-    list.replaceChildren(...(loading ? [] : [empty(filtered ? 'No matches' : 'No memories yet', message)]));
+    if (loading) { list.replaceChildren(); return; }
+    const blank = empty(filtered ? 'No matching memories' : 'No memories yet',
+      filtered ? 'Try a different search or clear your filters.' : 'Start with something your agent should remember, like how to run your project’s tests.');
+    if (filtered) blank.append(button('Clear filters', () => {
+      $('#search').value = $('#kind-filter').value = '';
+      void refreshList();
+      $('#search').focus();
+    }));
+    list.replaceChildren(blank);
     return;
   }
   list.replaceChildren(...app.items.map(memory => element('button', {
@@ -211,7 +226,9 @@ function options(values) {
 }
 
 function field(label, input) {
-  return element('label', { class: 'dialog-field' }, label, input);
+  const id = input.id || 'field-' + crypto.randomUUID();
+  input.id = id;
+  return element('div', { class: 'dialog-field' }, element('label', { for: id }, label), input);
 }
 
 function input(name, value = '', attrs = {}) {
@@ -357,7 +374,9 @@ async function refreshConnections() {
         button('Revoke', () => revokeConnection(connection, profileName), 'secondary delete-button', { 'aria-label': `Revoke ${connection.label}` }))] : []));
     }) : [empty('No agent connections yet', 'Create a connection to give an agent access to one profile.')]));
     if (app.remote && app.desktop) {
-      $('#connection-list').append(button('Manage existing helper access', manageDesktopAccess));
+      const helper = element('details', { class: 'setup-details helper-settings' }, element('summary', {}, 'Desktop helper settings'),
+        element('div', {}, button('Manage existing helper access', manageDesktopAccess)));
+      $('#connection-list').append(helper);
     }
   } catch (error) {
     if (request === connectionsRequest) notice(error.message, true);
@@ -384,8 +403,20 @@ async function manageDesktopAccess() {
 
 const agents = [['codex', 'Codex'], ['claude', 'Claude Code'], ['token', 'Other MCP client / Stash']];
 
-function manualSetup(...controls) {
-  return element('details', { class: 'setup-details' }, element('summary', {}, 'Manual setup'), element('div', {}, ...controls));
+function setupMethods(prompt, ...manualControls) {
+  const manual = element('div', { class: 'manual-instructions', hidden: '' }, ...manualControls);
+  const buttons = element('div', { class: 'setup-methods', role: 'group', 'aria-label': 'Setup method' });
+  const byPrompt = button('Use a prompt', () => choose(false), 'method');
+  const byHand = button('Manual setup', () => choose(true), 'method');
+  function choose(useManual) {
+    byPrompt.setAttribute('aria-pressed', String(!useManual));
+    byHand.setAttribute('aria-pressed', String(useManual));
+    prompt.hidden = useManual;
+    manual.hidden = !useManual;
+  }
+  buttons.append(byPrompt, byHand);
+  choose(false);
+  return element('div', { class: 'setup-instructions' }, buttons, prompt, manual);
 }
 
 function downloadJSON(filename, data) {
@@ -402,10 +433,13 @@ function showFileSetup(client, connection, url, token) {
   const name = serverName(connection.id);
   const filename = `memeriz-${connection.id}.json`;
   dialog({ title: 'Connect your agent',
-    description: 'Save the private connection file, then paste the copied prompt into your agent on this computer. The file contains the access token.',
-    controls: [promptControl(privateFilePrompt(client, name, filename), {
+    description: 'Use your agent’s chat or configure its MCP settings yourself. Save the private connection details before closing this window.',
+    controls: [setupMethods(element('div', { class: 'setup-step' },
+      element('p', {}, 'Save the connection file to this computer, then paste the copied prompt into your agent. The token stays in the file.'),
+      promptControl(privateFilePrompt(client, name, filename), {
       label: 'Save file & copy prompt', beforeCopy: () => downloadJSON(filename, { url, token }),
-    }), manualSetup(copyField('MCP URL', url), copyField('Authorization header', `Bearer ${token}`),
+    })), element('p', {}, 'Add a Streamable HTTP MCP server to your agent. Enter this URL and the Authorization header, then check its tools for search_memory.'),
+      copyField('MCP URL', url), copyField('Authorization header', `Bearer ${token}`),
       ...(!app.hosted ? [copyField('REST URL', `${location.origin}/api/agent/memories`)] : []))] });
 }
 
@@ -416,14 +450,17 @@ function showChatSetup(client, { connection, setup }) {
     const selected = picker.value;
     const { name, config, prompt } = hostedSetup(selected, connection.id, setup);
     const command = selected === 'claude' ? `claude mcp add-json ${name} '${config}' --scope user` : null;
-    content.replaceChildren(promptControl(prompt), manualSetup(
+    content.replaceChildren(setupMethods(element('div', { class: 'setup-step' },
+      element('p', {}, `Paste the prompt into ${selected === 'claude' ? 'Claude Code' : 'Codex'} on your computer. Sign in when your browser opens.`), promptControl(prompt)),
+      element('p', {}, command ? 'Run the setup command in your terminal, then run the sign-in command.' : 'Merge these settings into ~/.codex/config.toml. Then run the sign-in command in your terminal.'),
       command ? copyField('Setup command', command, true) : copyField('Codex user configuration', config, true),
-      copyField('Sign-in command', `${selected} mcp login ${name}`)));
+      copyField('Sign-in command', `${selected} mcp login ${name}`),
+      element('p', { class: 'setup-note' }, 'Open a new chat and ask your agent to list its Memeriz tools. Look for search_memory.')));
   }
   picker.addEventListener('change', update);
   update();
   dialog({ title: 'Set up your agent',
-    description: 'Paste the prompt into a chat on your computer. Your agent will configure the connection and open Memeriz sign-in.',
+    description: connection.label + ' · ' + (app.profiles.find(p => p.id === connection.profileId)?.name ?? 'Workspace'),
     controls: [field('Agent', picker), content] });
 }
 
@@ -434,27 +471,33 @@ async function reopenSetup(connection) {
   } catch (error) { notice(error.message, true); }
 }
 
+function accessFields() {
+  return [field('Profile', select('profileId', app.profiles.map(({ id, name }) => [id, name]), app.profileId)),
+    field('Permission', select('permission', [['read', 'Read only'], ['write', 'Read and add'], ['edit', 'Read, add and edit']]))];
+}
+
+async function createConnection({ client, profileId, permission, label }) {
+  const data = { label: label?.trim() || agents.find(([id]) => id === client)[1], permission };
+  if (app.remote) {
+    const result = await api('/remote-connections', 'POST', { ...data, profileId, authentication: client === 'token' ? 'token' : 'oauth' });
+    if (client === 'token') showFileSetup(client, result.connection, result.setup.url, result.key);
+    else showChatSetup(client, result);
+  } else {
+    const result = await api(`/profiles/${profileId}/connections`, 'POST', data);
+    showFileSetup(client, result.connection, result.mcpUrl, result.token);
+  }
+  openConnections();
+}
+
 function newConnection() {
   const picker = select('client', agents);
   const label = input('label', '', { maxlength: '60', placeholder: 'e.g. Work laptop' });
   label.required = false;
   dialog({ title: 'New agent connection', description: 'Choose the profile this agent can access for 30 days.',
-    controls: [field('Agent', picker), field('Profile', select('profileId', app.profiles.map(({ id, name }) => [id, name]), app.profileId)),
-      field('Permission', select('permission', [['read', 'Read only'], ['write', 'Read and add'], ['edit', 'Read, add and edit']])),
+    controls: [field('Agent', picker), ...accessFields(),
       element('details', { class: 'setup-details' }, element('summary', {}, 'Name this connection'),
         element('div', {}, field('Connection name (optional)', label)))],
-    action: 'Create connection', submit: async ({ client, profileId, permission, label }) => {
-      const data = { label: label.trim() || picker.selectedOptions[0].textContent, permission };
-      if (app.remote) {
-        const result = await api('/remote-connections', 'POST', { ...data, profileId, authentication: client === 'token' ? 'token' : 'oauth' });
-        if (client === 'token') showFileSetup(client, result.connection, result.setup.url, result.key);
-        else showChatSetup(client, result);
-      } else {
-        const result = await api(`/profiles/${profileId}/connections`, 'POST', data);
-        showFileSetup(client, result.connection, result.mcpUrl, result.token);
-      }
-      await refreshConnections();
-    },
+    action: 'Create connection', submit: createConnection,
   });
 }
 
@@ -535,13 +578,35 @@ $('#page-action').addEventListener('click', () => {
   if (app.page === 'memories') return memoryEditor();
   return app.desktop && !app.remote ? manageDesktopAccess() : newConnection();
 });
-$('#connections-nav').addEventListener('click', () => {
+function openConnections() {
   detailRequest += 1;
   app.page = 'connections';
   setMenu(false);
   notice('');
   showPage();
+  $('#connection-list').replaceChildren();
   void refreshConnections();
+}
+$('#connections-nav').addEventListener('click', openConnections);
+$('#first-agent-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector('[type=submit]');
+  if (submit.disabled) return;
+  submit.disabled = $('#skip-setup').disabled = true;
+  try { await createConnection(Object.fromEntries(new FormData(form))); }
+  catch (error) { notice(error.message, true); }
+  finally { submit.disabled = $('#skip-setup').disabled = false; }
+});
+$('#skip-setup').addEventListener('click', async () => {
+  const submit = $('#first-agent-form [type=submit]');
+  submit.disabled = $('#skip-setup').disabled = true;
+  try {
+    await api('/onboarding/dismiss', 'POST', {});
+    changeProfile(app.profileId);
+    $('#page-title').focus();
+  } catch (error) { notice(error.message, true); }
+  finally { submit.disabled = $('#skip-setup').disabled = false; }
 });
 $('#search').addEventListener('input', () => {
   clearTimeout(searchTimer);

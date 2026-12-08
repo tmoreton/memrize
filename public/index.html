@@ -48,10 +48,25 @@
     <main class="main-panel">
       <div class="page-content">
         <div class="page-heading">
-          <div><h1 id="page-title"></h1><p id="page-description"></p></div>
+          <div><h1 id="page-title" tabindex="-1"></h1><p id="page-description"></p></div>
           <button id="page-action" type="button" class="button primary"><span aria-hidden="true">+</span><span id="page-action-label">New memory</span></button>
         </div>
         <p id="notice" role="status" hidden></p>
+        <section id="setup-page" aria-label="First agent setup" hidden>
+          <form id="first-agent-form" class="first-agent">
+            <fieldset class="agent-choices"><legend>Which agent do you use?</legend>
+              <div class="agent-options">
+                <label><input type="radio" name="client" value="codex" checked>Codex</label>
+                <label><input type="radio" name="client" value="claude">Claude Code</label>
+                <label><input type="radio" name="client" value="token">Other MCP client</label>
+              </div>
+            </fieldset>
+            <div id="first-agent-access" class="access-fields"></div>
+            <p class="setup-note">Access lasts 30 days. You can revoke it anytime in Agent connections.</p>
+            <div class="first-agent-actions"><button type="submit" class="button primary">Continue to setup <span aria-hidden="true">→</span></button>
+              <button type="button" id="skip-setup" class="text-button">Skip for now</button></div>
+          </form>
+        </section>
         <section id="memories-page" aria-label="Memories">
           <div class="toolbar">
             <label class="search-field"><span class="search-icon" aria-hidden="true"></span><input type="search" id="search" placeholder="Search memories…" aria-label="Search memories" maxlength="200"></label>
