@@ -70,7 +70,7 @@ export function promptControl(value, { label = 'Copy setup prompt', beforeCopy }
 
 export function projectSetup(owner, profile, origin) {
   const command = `(p=$(mktemp) && trap 'rm -f "$p"' EXIT && curl -fsS '${origin}/project.py' -o "$p" && python3 -I "$p" setup ${owner} ${profile})`;
-  const prompt = `Connect this Git project to memrize.ai. Run the following command from the project's working directory. It detects Codex and Claude Code. Show me the approval code, let me choose permissions in the browser, and report the verification result. If this chat cannot install user hooks, give me the same command for Terminal.\n\n${command}`;
+  const prompt = `Connect my Git project to memrize.ai. Check the working directory with git rev-parse --show-toplevel. If this is a local project chat, run the command below in my checkout. If you need the project folder, ask me for its path.\n\n${command}\n\nShow me the matching codes so I can choose permissions in my browser. Report the installer’s verification result. If this chat runs remotely or cannot install user hooks, give me the command above in a single copyable block for Terminal on my computer. Terminal will ask for the project folder if needed.`;
   return { command, prompt };
 }
 

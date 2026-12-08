@@ -77,6 +77,33 @@ def binding_path(root):
     return HOME / "projects" / (hashlib.sha256(root.encode()).hexdigest() + ".json")
 
 
+def select_project(cwd):
+    root = repo_key(cwd)
+    while not root:
+        if not sys.stdin.isatty():
+            raise RuntimeError("Open your project in a local agent chat or paste the setup command into Terminal to choose its folder.")
+        try:
+            value = input("Drag your Git project folder here or enter its path (Return to cancel): ").strip()
+        except EOFError:
+            value = ""
+        if not value:
+            raise RuntimeError("Project setup cancelled.")
+        # Accept plain paths with spaces as well as shell-quoted paths from Finder.
+        folder = Path(os.path.expanduser(value))
+        if not folder.is_dir():
+            try:
+                parts = shlex.split(value)
+            except ValueError:
+                parts = []
+            if len(parts) == 1:
+                folder = Path(os.path.expanduser(parts[0]))
+        if folder.is_dir():
+            root = repo_key(folder)
+        if not root:
+            print("That folder is outside a Git checkout. Choose a folder from the project.")
+    return root
+
+
 def rpc(conn, method, params=None):
     payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
     request = Request(conn["url"], data=json.dumps(payload).encode(), headers={
@@ -254,9 +281,7 @@ def verify(agents, sample_key):
 
 
 def setup(owner, profile, cwd):
-    root = repo_key(cwd)
-    if not root:
-        raise RuntimeError("Open Terminal in the Git project you want to link and run the command again.")
+    root = select_project(cwd)
     clients = [name for name in AGENTS if shutil.which(name)]
     if not clients:
         raise RuntimeError("Install Codex or Claude Code and run setup again.")
@@ -323,6 +348,9 @@ if __name__ == "__main__":
             output = handle(args.agent, json.load(sys.stdin))
             if output:
                 print(json.dumps(output))
+    except PermissionError as exc:
+        if args.action == "setup":
+            sys.exit(f"Setup needs write access to {exc.filename}. Paste the same command into Terminal on your computer.")
     except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as exc:
         if args.action == "setup":
             sys.exit(str(exc))

@@ -121,7 +121,7 @@ function showPage() {
   $('#page-title').textContent = setup ? 'Connect your first agent' : memories ? currentProfile()?.name ?? 'Profiles' : 'Agent connections';
   document.title = $('#page-title').textContent + ' · memrize.ai';
   const helperOnly = app.desktop && !app.remote;
-  $('#page-description').textContent = setup ? 'Paste the setup prompt into Codex or Claude Code in the Git project you want to connect.' : memories ? 'Save decisions, preferences, and notes for your agents.'
+  $('#page-description').textContent = setup ? 'Connect Codex or Claude Code to a Git project on your computer.' : memories ? 'Save decisions, preferences, and notes for your agents.'
     : helperOnly ? 'Share one profile with Codex or Claude Code.' : 'Choose a profile for each connection.';
   $('#page-action-label').textContent = memories ? 'New memory' : helperOnly ? 'Manage access' : 'New connection';
   $('#memories-page').hidden = !memories;
@@ -509,8 +509,9 @@ function copyField(label, value, multiline = false, action = 'Copy') {
       await navigator.clipboard.writeText(value);
       copy.textContent = 'Copied';
     } catch {
+      text.focus();
       text.select();
-      copy.textContent = 'Selected';
+      copy.textContent = 'Use your device’s Copy command';
     }
   }, action === 'Copy' ? 'secondary' : 'primary', { 'aria-label': action === 'Copy' ? `Copy ${label}` : action });
   const fieldId = `copy-${crypto.randomUUID()}`;
@@ -696,15 +697,17 @@ async function checkPairing() {
 
 function projectSetupControls(profileId) {
   const { command, prompt } = projectSetup(app.userId, profileId, location.origin);
-  return [promptControl(prompt), element('details', { class: 'setup-details' },
-    element('summary', {}, 'Use Terminal instead'),
-    element('div', {}, element('p', { class: 'muted' }, 'Run this in your Git project, then approve access in your browser.'),
-      copyField('Terminal command', command, true, 'Copy terminal command')))];
+  return [element('p', {}, 'Paste the command into Terminal on the computer where you use your agents. If you’re outside a Git project, it will ask for the folder.'),
+    copyField('Terminal command', command, true, 'Copy terminal command'),
+    element('p', { class: 'muted' }, 'Match the codes in your browser and choose access for each agent. Terminal will show the verification result.'),
+    element('details', { class: 'setup-details' }, element('summary', {}, 'Set up from agent chat'),
+      element('div', {}, element('p', {}, 'Open the project in a local Codex or Claude Code chat that can install user hooks. If the chat is restricted, use the Terminal command above.'),
+        promptControl(prompt)))];
 }
 
 function showProjectSetup(profileId = app.profileId) {
-  dialog({ title: 'Connect a Git project', description: 'Paste the setup prompt into Codex or Claude Code in your project.',
-    controls: projectSetupControls(profileId) });
+  dialog({ title: 'Connect a Git project', controls: projectSetupControls(profileId) });
+  $('#dialog-content .copy-field button').focus();
 }
 
 function approveProject({ owner, profileId, project, deadline, agents: detected }) {

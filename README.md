@@ -12,7 +12,9 @@ Keep a private set of memories across Codex, Claude Code, Strands Stash, and oth
 
 ## Share a Git project between Codex and Claude Code
 
-Choose **Copy setup prompt** on the first workspace screen and paste it into a Codex or Claude Code chat in your Git project. You can also choose **Use Terminal instead**. For another project, open **Agent connections → New connection → Git project**. This works with local and hosted workspaces on macOS and Linux with Git, Python 3.9+, and a current Codex or Claude Code CLI.
+Choose **Copy terminal command** on the first workspace screen and paste it into Terminal on the computer where you use Codex or Claude Code. Setup uses the current Git checkout. If you open Terminal outside a checkout, drag in your project folder or enter its path when prompted. For another project, open **Agent connections → New connection → Git project**. Local and hosted workspaces support macOS and Linux with Git, curl, Python 3.9+, and a current Codex or Claude Code CLI.
+
+To run setup through chat, open the checkout in a local agent that can write user settings. Expand **Set up from agent chat** and choose **Copy setup prompt**. In a restricted or remote chat, use the Terminal command on your computer.
 
 The installer detects installed agents. Match their codes on the approval screen, choose one profile, and set each agent to read, add, edit, or disconnected. Both default to read only. After approval, choose **Use sample memory** and copy the question into a fresh chat. The dashboard confirms when that agent finds the sample. To test a handoff, grant Claude Code **Read and add** and Codex **Read only**. Setup saves a connection-test note through the writer and verifies its ID through the reader. Start fresh chats. In Codex, use `/hooks` to review and trust the memrize.ai hook.
 

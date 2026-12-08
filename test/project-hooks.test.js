@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { createApp } from '../src/http.js';
 import { Store } from '../src/store.js';
 import { token, digest, INVITE_MS } from '../src/security.js';
-import { projectRequest } from '../public/setup.js';
+import { projectRequest, projectSetup } from '../public/setup.js';
 
 test('project approval installs both native hook configurations and scopes actual MCP reads and writes to the linked checkout', { timeout: 45000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'memrize-project-'));
@@ -28,7 +28,7 @@ test('project approval installs both native hook configurations and scopes actua
   const { user } = await joinResponse.json();
   const cookie = joinResponse.headers.getSetCookie()[0].split(';')[0];
   const work = store.profiles(user.id).find(p => p.name === 'Work');
-  const repo = join(dir, 'repo'), unrelated = join(dir, 'other'), bin = join(dir, 'bin');
+  const repo = join(dir, 'project with spaces'), unrelated = join(dir, 'other'), bin = join(dir, 'bin');
   for (const cwd of [repo, unrelated]) execFileSync('git', ['init', '-q', cwd]);
   await mkdir(bin);
   for (const name of ['codex', 'claude', 'browser']) {
@@ -39,11 +39,25 @@ test('project approval installs both native hook configurations and scopes actua
   await writeFile(join(repo, '.claude', 'settings.local.json'), JSON.stringify({ env: { EXISTING: 'ok' } }));
   const env = { ...process.env, HOME: dir, BROWSER: join(bin, 'browser'), CODEX_HOME: join(dir, '.codex'),
     CLAUDE_CONFIG_DIR: join(dir, '.claude'), PATH: bin + ':' + process.env.PATH };
-  const script = join(dir, 'installer.py');
-  await writeFile(script, await (await fetch(origin + '/project.py')).text());
   await mkdir(env.CLAUDE_CONFIG_DIR);
   await writeFile(join(env.CLAUDE_CONFIG_DIR, 'settings.json'), JSON.stringify({ language: 'English' }));
-  const proc = spawn('python3', ['-I', script, 'setup', user.id, work.id], { env, cwd: repo, stdio: ['ignore', 'pipe', 'pipe'] });
+  const { command, prompt } = projectSetup(user.id, work.id, origin);
+  assert.ok(prompt.includes(command));
+  const noProject = spawn('sh', ['-c', command], { env, cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  const noProjectExit = once(noProject, 'close');
+  let message = '';
+  for await (const data of noProject.stderr) message += data;
+  assert.equal((await noProjectExit)[0], 1);
+  assert.match(message, /Terminal to choose its folder/u);
+  // Exercise the copied shell command from a fresh Terminal, including a dragged folder.
+  const terminal = [
+    'import os, pty, subprocess, sys',
+    'master, keyboard = pty.openpty()',
+    'os.write(master, sys.argv[1].encode())',
+    'sys.exit(subprocess.run(["sh", "-c", sys.argv[2]], stdin=keyboard).returncode)',
+  ].join('\n');
+  const typed = 'missing-repo\n' + repo.replaceAll(' ', '\\ ') + '\n';
+  const proc = spawn('python3', ['-c', terminal, typed, command], { env, cwd: dir });
   t.after(() => proc.kill());
   const finished = once(proc, 'close');
   let output = '', errors = '';
@@ -53,6 +67,7 @@ test('project approval installs both native hook configurations and scopes actua
   while (!output.includes('#project=') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 40));
   const fragment = output.split('#project=')[1]?.split('\n')[0];
   assert.ok(fragment, errors || output);
+  assert.match(output, /outside a Git checkout/u);
   const req = projectRequest('#project=' + fragment);
   assert.deepEqual(req.agents.map(a => a.client), ['codex', 'claude']);
   const body = { ...req, agents: req.agents.map(a => ({ ...a, permission: a.client === 'claude' ? 'edit' : 'read' })) };
