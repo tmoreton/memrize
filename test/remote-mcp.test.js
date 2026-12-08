@@ -132,12 +132,27 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   assert.equal(tokenGrant.status, 201);
   const call = (token, connectionKey) => request('/mcp', { token, connectionKey, method: 'POST',
     body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } });
+  const setupUrl = `${path}/${tokenGrant.data.connection.id}/setup`;
+  assert.equal((await request(setupUrl)).status, 401);
+  assert.equal((await request(setupUrl, { browser: 'fixture=other' })).status, 404);
+  const reopened = await request(setupUrl, { browser });
+  const reference = reopened.data.setup.reference;
+  assert.equal(reference, tokenGrant.data.setup.reference);
+  assert.equal(reopened.data.key, undefined);
+  assert.ok(!JSON.stringify(reopened.data).includes(tokenGrant.data.key));
+  const listWithReference = (subject, key) => call(jwt({ sub: subject }), key);
+  assert.equal((await listWithReference(user.id, reference)).status, 200);
+  assert.equal((await listWithReference(other.id, reference)).status, 403);
+  assert.equal((await listWithReference(user.id, reference.slice(0, -1) + (reference.endsWith('a') ? 'b' : 'a'))).status, 403);
+  assert.equal((await call(reference)).status, 401);
   const tokenTools = await call(tokenGrant.data.key);
   assert.deepEqual(tokenTools.data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'remember', 'edit_memory']);
   assert.equal((await call(`mz_${user.id}.${workConnection.key}`)).status, 403);
   assert.equal((await call(tokenGrant.data.key.replace(user.id, other.id))).status, 403);
   assert.equal((await request(`${path}/${tokenGrant.data.connection.id}`, { browser, method: 'DELETE' })).status, 204);
   assert.equal((await call(tokenGrant.data.key)).status, 403);
+  assert.equal((await listWithReference(user.id, reference)).status, 403);
+  assert.equal((await request(setupUrl, { browser })).status, 404);
   const listed = await request(path, { browser });
   assert.equal(listed.data.connections.length, 3);
   assert.ok(listed.data.connections.every(connection => !('key' in connection) && !('tokenHash' in connection)));
@@ -173,6 +188,7 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   const personalRow = rows.get(`USER#${user.id}/REMOTE_CONNECTION#${personalConnection.connection.id}`);
   personalRow.expiresAt = Date.now() - 1;
   assert.equal((await search(personalConnection.key)).status, 403);
+  assert.equal((await search(personalConnection.setup.reference)).status, 403);
 });
 
 test('browser session is issued only for a verified browser-client ID token', async () => {
