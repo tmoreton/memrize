@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { GetCommand, QueryCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
 import { DEFAULT_PROFILES, summarizeMemory } from './workspace-records.js';
 
@@ -67,7 +68,27 @@ export class DynamoStore {
     const profiles = await this.profiles(this.userId);
     const existing = new Set(profiles.map(profile => profile.name.toLowerCase()));
     for (const name of DEFAULT_PROFILES) {
-      if (!existing.has(name.toLowerCase())) await this.createProfile(this.userId, name, Date.now());
+      if (!existing.has(name.toLowerCase())) await this.ensureDefaultProfile(name);
+    }
+  }
+
+  async ensureDefaultProfile(name) {
+    // Two tabs can open a new workspace while the other tab's transaction is still in progress.
+    const nameKey = `NAME#${name.toLowerCase()}`;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.createProfile(this.userId, name, Date.now());
+        return;
+      } catch (error) {
+        if (error.name !== 'TransactionCanceledException') throw error;
+        // Older SDK responses can omit cancellation reasons. The name reservation and
+        // profile are committed together, so a consistent read can confirm the winner.
+        if (await this.read(nameKey)) return;
+        if (attempt >= 4 || error.CancellationReasons?.some(
+          reason => !['None', 'TransactionConflict', 'ConditionalCheckFailed'].includes(reason.Code)
+        )) throw error;
+        await delay(40 * 2 ** attempt + Math.random() * 40);
+      }
     }
   }
 
