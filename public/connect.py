@@ -113,7 +113,7 @@ def connect(agent, owner, connection, cwd):
         credential = prefix + secret
         digest = hashlib.sha256(secret.encode()).hexdigest()
         deadline = int(time.time() + 300)
-        link = "%s/app#pair=%s.%s.%s.%s.%d" % (ORIGIN, agent, owner, connection, digest, deadline)
+        link = "%s/connect#pair=%s.%s.%s.%s.%d" % (ORIGIN, agent, owner, connection, digest, deadline)
         fingerprint = digest[:8].upper()
         print("Approve " + fingerprint[:4] + "-" + fingerprint[4:] + " in Memeriz. If your browser doesn’t open, visit:\n" + link, flush=True)
         webbrowser.open(link)

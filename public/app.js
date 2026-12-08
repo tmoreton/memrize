@@ -669,6 +669,12 @@ $('#dialog-form').addEventListener('submit', async event => {
 });
 
 async function initialize() {
+  if (location.pathname === '/connect') {
+    // Preserve the request on our origin before any redirect to sign-in.
+    if (pairingRequest(location.hash)) sessionStorage.setItem('memeriz-pair', location.hash);
+    location.replace('/app');
+    return;
+  }
   try {
     ({ hosted: app.hosted, desktop: app.desktop, remote: app.remote } = await api('/config'));
     if (!app.hosted && invitation) {
