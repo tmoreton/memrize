@@ -520,7 +520,7 @@ function copyField(label, value, multiline = false, action = 'Copy') {
 
 function inviteUser() {
   dialog({ title: 'Invite a user',
-    description: app.hosted ? 'Email a temporary password for their own workspace.' : 'Generate a link to share with the new user.',
+    description: app.hosted ? 'Email an invitation to their own workspace.' : 'Generate a link to share with the new user.',
     controls: [field('Email address', input('email', '', { type: 'email', maxlength: '254', placeholder: 'name@example.com' }))],
     action: app.hosted ? 'Send invitation' : 'Create invitation', submit: async data => {
       if (app.hosted) {

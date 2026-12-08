@@ -1,3 +1,4 @@
+import { EmailLinkError } from './email-links.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
@@ -19,6 +20,7 @@ const assets = new Map([
   ['/landing.css', ['landing.css', 'text/css; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
+  ['/email-link.js', ['email-link.js', 'text/javascript; charset=utf-8']],
   ['/account.js', ['account.js', 'text/javascript; charset=utf-8']],
   ['/account-client.js', ['account-client.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
@@ -315,11 +317,29 @@ export function createApp(defaultStore, { hosted } = {}) {
         if (hosted.desktopEnabled && parts[0] === 'api' && parts[1] === 'agent') {
           return await serveDesktopApi(request, response, url, hosted);
         }
-        if (method === 'GET' && accountHeadings.has(path)) {
+        if (hosted.emailLinks && method === 'POST' && ['/api/auth/email/start', '/api/auth/email/finish'].includes(path)) {
+          assert(request.headers.origin === origin, 403, 'Use the workspace sign-in page.');
+          const ip = request.headers['x-memory-source-ip'] || 'unknown';
+          if (path.endsWith('/start')) {
+            const data = parse(z.strictObject({ email }), await readJson(request));
+            await hosted.emailLinks.start(data.email, ip);
+            return send(response, 202);
+          }
+          const data = parse(z.strictObject({ email, code: z.string().regex(/^[0-9]{6,8}$/u) }), await readJson(request));
+          const cookie = await hosted.emailLinks.finish(data.email, data.code, ip);
+          response.setHeader('Set-Cookie', cookie);
+          return send(response, 204);
+        }
+        if (method === 'GET' && (accountHeadings.has(path) || (hosted.emailLinks && path === '/email-link'))) {
           assert(path !== '/signup' || hosted.publicSignup, 404, 'Public signup is closed.');
           if ((path === '/login' || path === '/signup') && await hosted.user(request)) {
             response.writeHead(303, { Location: '/app' });
             return response.end();
+          }
+          if (hosted.emailLinks && path !== '/new-password') {
+            response.setHeader('Content-Type', 'text/html; charset=utf-8');
+            response.setHeader('Referrer-Policy', 'no-referrer');
+            return response.end(await readFile(new URL('email-link.html', root)));
           }
           const { clientId, endpoint } = hosted.browserClient;
           const markup = await readFile(new URL('account.html', root), 'utf8');
@@ -585,7 +605,7 @@ export function createApp(defaultStore, { hosted } = {}) {
       throw new HttpError(404, 'Route not found.');
     } catch (error) {
       if (response.headersSent) return response.end();
-      if (error instanceof HttpError) return send(response, error.status, { error: error.message });
+      if (error instanceof HttpError || error instanceof EmailLinkError) return send(response, error.status, { error: error.message });
       // Log the exception type without parameters, credentials, or memory text.
       console.error(`Request failed (${error.name})`);
       return send(response, 500, { error: 'Something went wrong. Try again.' });

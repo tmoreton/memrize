@@ -1,7 +1,7 @@
 // Run with AWS credentials for the deployment. Creates an isolated, unmailed Cognito test account.
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { AdminCreateUserCommand, AdminDeleteUserCommand,
+import { AdminCreateUserCommand, AdminDeleteUserCommand, InitiateAuthCommand, RespondToAuthChallengeCommand,
   CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
 import { accountClient } from '../public/account-client.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -28,11 +28,21 @@ try {
     }
     return response;
   });
-  const first = await accounts.login(account.Username, password);
+  const magic = (await (await fetch(origin + '/login')).text()).includes('/email-link.js');
+  async function login(secret) {
+    if (!magic) return accounts.login(account.Username, secret);
+    // Only this synthetic account has an explicitly assigned test password.
+    const choice = await cognito.send(new InitiateAuthCommand({ ClientId: clientId, AuthFlow: 'USER_AUTH',
+      AuthParameters: { USERNAME: account.Username, PREFERRED_CHALLENGE: 'PASSWORD', PASSWORD: secret } }));
+    if (choice.ChallengeName !== 'PASSWORD') return choice;
+    return cognito.send(new RespondToAuthChallengeCommand({ ClientId: clientId, Session: choice.Session, ChallengeName: 'PASSWORD',
+      ChallengeResponses: { USERNAME: choice.ChallengeParameters?.USERNAME || account.Username, PASSWORD: secret } }));
+  }
+  const first = await login(password);
   assert.equal(first.ChallengeName, 'NEW_PASSWORD_REQUIRED');
   const chosen = 'Mz9!' + randomBytes(24).toString('base64url');
   await accounts.newPassword(first.ChallengeParameters.USER_ID_FOR_SRP || account.Username, chosen, first.Session);
-  const { AuthenticationResult } = await accounts.login(account.Username, chosen);
+  const { AuthenticationResult } = await login(chosen);
   await accounts.session(AuthenticationResult.IdToken);
   async function api(path, method = 'GET', body) {
     const response = await fetch(origin + '/api' + path, { method, redirect: 'error',

@@ -21,6 +21,18 @@ Parameters:
     Type: String
     Default: ''
     AllowedPattern: '(|arn:aws:acm:us-west-2:[0-9]{12}:certificate/[a-f0-9-]+)'
+  EmailSenderIdentityArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '(|arn:aws[a-z-]*:ses:[a-z0-9-]+:[0-9]{12}:identity/[^ ]+)'
+  EmailConfigurationSet:
+    Type: String
+    Default: ''
+    AllowedPattern: '[a-zA-Z0-9_-]{0,64}'
+  EmailSenderAddress:
+    Type: String
+    Default: ''
+    AllowedPattern: '(|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+)'
   CognitoDomainPrefix:
     Type: String
     AllowedPattern: '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
@@ -41,7 +53,17 @@ Parameters:
     Default: ''
     AllowedPattern: '(|releases/[a-f0-9]{64}\.zip)'
 
+Rules:
+  EmailSenderPair:
+    Assertions:
+      - Assert: !Or
+          - !And [!Equals [!Ref EmailSenderAddress, ''], !Equals [!Ref EmailSenderIdentityArn, '']]
+          - !And [!Not [!Equals [!Ref EmailSenderAddress, '']], !Not [!Equals [!Ref EmailSenderIdentityArn, '']]]
+        AssertDescription: Provide both the verified SES identity ARN and the sender address.
+
 Conditions:
+  HasEmailConfigurationSet: !Not [!Equals [!Ref EmailConfigurationSet, '']]
+  MagicLinks: !Not [!Equals [!Ref EmailSenderIdentityArn, '']]
   CustomDomain: !Not [!Equals [!Ref WorkspaceDomain, '']]
   UseEdge: !And [!Condition CustomDomain, !Not [!Equals [!Ref ReleaseKey, '']]]
   OpenSignup: !Equals [!Ref PublicSignup, 'true']
@@ -325,6 +347,28 @@ Resources:
               Condition:
                 ArnNotEquals: {'aws:PrincipalArn': !GetAtt RuntimeRole.Arn}
 
+  EmailChallenges:
+    Type: AWS::DynamoDB::Table
+    Condition: MagicLinks
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: id, AttributeType: S}]
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+      TimeToLiveSpecification: {AttributeName: expiresAt, Enabled: true}
+
+  EmailChallengeAccess:
+    Type: AWS::IAM::Policy
+    Condition: MagicLinks
+    Properties:
+      PolicyName: WorkspaceEmailChallenges
+      Roles: [!Ref RuntimeRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: ['dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem']
+            Resource: !GetAtt EmailChallenges.Arn
+
   CognitoPool:
     Type: AWS::Cognito::UserPool
     DeletionPolicy: Retain
@@ -333,6 +377,32 @@ Resources:
       UserPoolName: !Ref 'AWS::StackName'
       # Existing private installations retain invitation-only enrollment.
       DeletionProtection: ACTIVE
+      EmailConfiguration: !If
+        - MagicLinks
+        - EmailSendingAccount: DEVELOPER
+          SourceArn: !Ref EmailSenderIdentityArn
+          From: !Sub 'memrize.ai <${EmailSenderAddress}>'
+          ConfigurationSet: !If [HasEmailConfigurationSet, !Ref EmailConfigurationSet, !Ref 'AWS::NoValue']
+        - !Ref 'AWS::NoValue'
+      MfaConfiguration: !If [MagicLinks, OPTIONAL, 'OFF']
+      EnabledMfas: !If [MagicLinks, [EMAIL_OTP], !Ref 'AWS::NoValue']
+      EmailAuthenticationSubject: !If [MagicLinks, 'Your memrize.ai sign-in link', !Ref 'AWS::NoValue']
+      EmailAuthenticationMessage: !If
+        - MagicLinks
+        - !Sub
+          - >-
+            <html lang="en"><body style="margin:0;background:#f7f7f7;color:#171717">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 12px">
+            <table role="presentation" bgcolor="#ffffff" width="100%" style="max-width:480px;border:1px solid #ddd;border-radius:14px">
+            <tr><td style="padding:32px;font:16px/1.55 Arial,sans-serif;color:#171717">
+            <strong>memrize.ai</strong><h1 style="font:normal 32px/1.2 Georgia,serif">Open your workspace</h1>
+            <p>Your sign-in link is good for 15 minutes.</p>
+            <p><a ses:no-track="" href="${WorkspaceUrl}/email-link#code={####}" style="display:inline-block;padding:12px 22px;background:#171717;color:white;border-radius:8px;text-decoration:none">Sign in to memrize.ai</a></p>
+            <p>You can also enter this code on the sign-in page: <strong>{####}</strong></p>
+            <p style="font-size:13px;color:#666">If you didn’t request this email, you can ignore it.</p>
+            </td></tr></table></td></tr></table></body></html>
+          - WorkspaceUrl: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
+        - !Ref 'AWS::NoValue'
       UserPoolTier: PLUS
       IssuerConfiguration: {Type: ORIGINAL}
       UserPoolAddOns: {AdvancedSecurityMode: ENFORCED}
@@ -353,28 +423,34 @@ Resources:
             </td></tr></table></td></tr></table></body></html>
           - WorkspaceUrl: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
       AdminCreateUserConfig:
-        AllowAdminCreateUserOnly: !If [OpenSignup, false, true]
-        InviteMessageTemplate:
-          EmailSubject: Your memrize.ai workspace invitation
-          EmailMessage: !Sub
-            - >-
-              <html lang="en"><body style="margin:0;background:#f7f7f7;color:#171717">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f7f7f7"><tr><td align="center" style="padding:32px 12px">
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="max-width:480px;border:1px solid #e3e3e3;border-radius:16px;text-align:left">
-              <tr><td style="padding:28px 26px;font:16px/1.5 Arial,Helvetica,sans-serif;color:#171717">
-              <a href="${WorkspaceUrl}/welcome" style="font:bold 20px Arial,sans-serif;color:#171717;text-decoration:none">memrize.ai</a>
-              <h1 style="margin:30px 0 10px;font:normal 32px/1.15 Georgia,serif;color:#171717">Your workspace invitation</h1>
-              <p style="margin:0 0 22px;color:#404040">Sign in with the details below, then choose your own password.</p>
-              <p style="margin:0 0 8px;font:14px Arial,sans-serif;color:#525252">Username</p><p style="margin:0 0 22px;font:16px Arial,sans-serif;overflow-wrap:anywhere">{username}</p><p style="margin:0 0 8px;font:14px Arial,sans-serif;color:#525252">Temporary password</p><div style="padding:16px;background:#f5f5f5;border:1px solid #dddddd;border-radius:8px;color:#171717;font:600 19px/1.5 monospace;overflow-wrap:anywhere">{####}</div>
-              <p style="margin:28px 0 0"><a href="${WorkspaceUrl}/login" style="display:inline-block;padding:12px 22px;border-radius:24px;background:#171717;color:#ffffff;text-decoration:none;font:bold 15px Arial,sans-serif">Open workspace</a></p><p style="margin:26px 0 0;padding-top:18px;border-top:1px solid #e5e5e5;font:13px/1.5 Arial,sans-serif;color:#626262">If you weren’t expecting an invitation, you can ignore this email.</p>
-              </td></tr></table></td></tr></table></body></html>
-            - WorkspaceUrl: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
+        AllowAdminCreateUserOnly: !If [MagicLinks, true, !If [OpenSignup, false, true]]
+        InviteMessageTemplate: !If
+          - MagicLinks
+          - EmailSubject: Your memrize.ai workspace invitation
+            EmailMessage: !Sub
+              - '<p>You have been invited to memrize.ai as {username}.</p><p><a href="${WorkspaceUrl}/login">Open your workspace</a> and request your sign-in link.</p>'
+              - WorkspaceUrl: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
+          - EmailSubject: Your memrize.ai workspace invitation
+            EmailMessage: !Sub
+              - >-
+                <html lang="en"><body style="margin:0;background:#f7f7f7;color:#171717">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f7f7f7"><tr><td align="center" style="padding:32px 12px">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="max-width:480px;border:1px solid #e3e3e3;border-radius:16px;text-align:left">
+                <tr><td style="padding:28px 26px;font:16px/1.5 Arial,Helvetica,sans-serif;color:#171717">
+                <a href="${WorkspaceUrl}/welcome" style="font:bold 20px Arial,sans-serif;color:#171717;text-decoration:none">memrize.ai</a>
+                <h1 style="margin:30px 0 10px;font:normal 32px/1.15 Georgia,serif;color:#171717">Your workspace invitation</h1>
+                <p style="margin:0 0 22px;color:#404040">Sign in with the details below, then choose your own password.</p>
+                <p style="margin:0 0 8px;font:14px Arial,sans-serif;color:#525252">Username</p><p style="margin:0 0 22px;font:16px Arial,sans-serif;overflow-wrap:anywhere">{username}</p><p style="margin:0 0 8px;font:14px Arial,sans-serif;color:#525252">Temporary password</p><div style="padding:16px;background:#f5f5f5;border:1px solid #dddddd;border-radius:8px;color:#171717;font:600 19px/1.5 monospace;overflow-wrap:anywhere">{####}</div>
+                <p style="margin:28px 0 0"><a href="${WorkspaceUrl}/login" style="display:inline-block;padding:12px 22px;border-radius:24px;background:#171717;color:#ffffff;text-decoration:none;font:bold 15px Arial,sans-serif">Open workspace</a></p><p style="margin:26px 0 0;padding-top:18px;border-top:1px solid #e5e5e5;font:13px/1.5 Arial,sans-serif;color:#626262">If you weren’t expecting an invitation, you can ignore this email.</p>
+                </td></tr></table></td></tr></table></body></html>
+              - WorkspaceUrl: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
       UsernameAttributes: [email]
       UsernameConfiguration: {CaseSensitive: false}
       AutoVerifiedAttributes: [email]
       AccountRecoverySetting:
-        RecoveryMechanisms: [{Name: verified_email, Priority: 1}]
+        RecoveryMechanisms: !If [MagicLinks, [{Name: admin_only, Priority: 1}], [{Name: verified_email, Priority: 1}]]
       Policies:
+        SignInPolicy: !If [MagicLinks, {AllowedFirstAuthFactors: [PASSWORD, EMAIL_OTP]}, !Ref 'AWS::NoValue']
         PasswordPolicy:
           MinimumLength: 12
           RequireLowercase: true
@@ -408,7 +484,8 @@ Resources:
       AllowedOAuthScopes: [openid, email]
       CallbackURLs: [!If [CustomDomain, !Sub 'https://${WorkspaceDomain}/auth/callback', !Sub '${Api.ApiEndpoint}/auth/callback']]
       LogoutURLs: [!If [CustomDomain, !Sub 'https://${WorkspaceDomain}/signed-out', !Sub '${Api.ApiEndpoint}/signed-out']]
-      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      AuthSessionValidity: !If [MagicLinks, 15, 3]
+      ExplicitAuthFlows: !If [MagicLinks, [ALLOW_USER_AUTH, ALLOW_REFRESH_TOKEN_AUTH], [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]]
       PreventUserExistenceErrors: ENABLED
       EnableTokenRevocation: true
       AccessTokenValidity: 1
@@ -518,6 +595,7 @@ Resources:
             });
       Environment:
         Variables:
+          MEMORY_EMAIL_LINK_TABLE: !If [MagicLinks, !Ref EmailChallenges, !Ref 'AWS::NoValue']
           MEMORY_TABLE: !Ref WorkspaceTable
           MEMORY_PUBLIC_ORIGIN: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
           MEMORY_PUBLIC_SIGNUP: !Ref PublicSignup

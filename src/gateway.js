@@ -24,7 +24,7 @@ export function createGatewayHandler({ hosted, apiId, apiDomain }) {
     }
     return forward({
       ...event,
-      headers: { ...event.headers, host, 'x-forwarded-proto': 'https' },
+      headers: { ...event.headers, host, 'x-forwarded-proto': 'https', 'x-memory-source-ip': event.requestContext.http?.sourceIp || 'unknown' },
     }, context);
   };
 }

@@ -1,0 +1,101 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { emailLinks } from '../src/email-links.js';
+import { createGatewayHandler } from '../src/gateway.js';
+
+test('email links deliver one challenge, expire, limit attempts and issue a single session under concurrent redemption', async () => {
+  let clock = 1000;
+  let deliveries = 0;
+  const rows = new Map();
+  const failed = () => { throw Object.assign(new Error(), { name: 'ConditionalCheckFailedException' }); };
+  const db = { async send(command) {
+    const c = command.input;
+    const key = (c.Key || c.Item).id;
+    const values = c.ExpressionAttributeValues;
+    const row = rows.get(key);
+    if (c.Item) {
+      if (row && row.sentAt > values[':cutoff']) failed();
+      rows.set(key, { ...c.Item });
+    } else if (c.UpdateExpression?.includes('requests')) {
+      if ((row?.requests ?? 0) >= values[':max']) failed();
+      rows.set(key, { requests: (row?.requests ?? 0) + 1 });
+    } else if (c.UpdateExpression?.includes('ADD attempts')) {
+      if (!row?.challengeSession || row.expiresAt <= values[':now'] || row.attempts >= values[':max']) failed();
+      row.attempts++;
+      return { Attributes: { ...row } };
+    } else {
+      if (row?.requestId !== values[':id']) failed();
+      if (!c.UpdateExpression) rows.delete(key);
+      else Object.assign(row, { challengeSession: values[':session'], challengeUser: values[':user'] });
+    }
+    return {};
+  } };
+  const cognito = { async send(command) {
+    const req = command.input;
+    if (req.MessageAction === 'SUPPRESS') {
+      assert.deepEqual(req.UserAttributes, [{ Name: 'email', Value: email }]);
+      assert.ok(!req.TemporaryPassword);
+      return {};
+    }
+    if (req.AuthFlow === 'REFRESH_TOKEN_AUTH') {
+      assert.equal(req.AuthParameters.REFRESH_TOKEN, 'test-refresh');
+      return { AuthenticationResult: { IdToken: 'verified-token' } };
+    }
+    if (req.AuthFlow) {
+      assert.equal(req.AuthParameters.PREFERRED_CHALLENGE, 'EMAIL_OTP');
+      deliveries++;
+      return { ChallengeName: 'EMAIL_OTP', Session: 'server-only', ChallengeParameters: { USERNAME: 'subject' } };
+    }
+    assert.equal(req.Session, 'server-only');
+    assert.equal(req.ChallengeResponses.USERNAME, 'subject');
+    if (req.ChallengeResponses.EMAIL_OTP_CODE !== '12345678') throw Object.assign(new Error(), { name: 'CodeMismatchException' });
+    return { AuthenticationResult: { IdToken: 'first-token', RefreshToken: 'test-refresh' } };
+  } };
+  const email = 'new@example.test';
+  const api = emailLinks({ db, cognito, table: 'test', userPoolId: 'test', clientId: 'test', publicSignup: true, now: () => clock,
+    sessionCookieFor: async token => token === 'verified-token' ? 'verified-cookie' : null });
+  await Promise.all([api.start(email, 'a'), api.start(email, 'b')]);
+  assert.equal(deliveries, 1);
+  await assert.rejects(api.finish('other@example.test', '12345678', 'b'), { status: 400 });
+  await assert.rejects(api.finish(email, '00000000', 'b'), { status: 400 });
+  const result = await Promise.allSettled([api.finish(email, '12345678', 'b'), api.finish(email, '12345678', 'c')]);
+  assert.equal(result.filter(x => x.value === 'verified-cookie').length, 1);
+  assert.equal(result.filter(x => x.reason?.status === 400).length, 1);
+  await assert.rejects(api.finish(email, '12345678', 'c'), { status: 400 });
+  clock += 60;
+  await api.start(email, 'a');
+  for (let n = 0; n < 5; n++) await assert.rejects(api.finish(email, '00000000', 'c'), { status: 400 });
+  await assert.rejects(api.finish(email, '12345678', 'c'), { status: 400 });
+  clock += 60;
+  await api.start(email, 'a');
+  clock += 901;
+  await assert.rejects(api.finish(email, '12345678', 'c'), { status: 400 });
+});
+
+test('passwordless entry points require a same-origin POST to exchange a link for an authenticated cookie', async () => {
+  const origin = 'https://mem.example.test';
+  let redeemed = 0;
+  const gateway = createGatewayHandler({ apiId: 'api', apiDomain: 'mem.example.test', hosted: {
+    origin, publicSignup: true, user: async () => null,
+    emailLinks: { async finish(email, code, ip) {
+      assert.deepEqual([email, code, ip], ['test@example.test', '87654321', '192.0.2.2']);
+      redeemed++; return '__Host-memory-session=test; Secure; HttpOnly; Path=/';
+    } },
+  } });
+  const event = (path, method = 'GET', sender = origin) => ({ version: '2.0', rawPath: path, rawQueryString: '',
+    headers: { host: 'mem.example.test', origin: sender, 'content-type': 'application/json', 'x-memory-source-ip': 'fake' },
+    requestContext: { apiId: 'api', stage: '$default', domainName: 'mem.example.test', http: { method, sourceIp: '192.0.2.2' } },
+    ...(method === 'POST' ? { body: JSON.stringify({ email: 'Test@example.test', code: '87654321' }) } : {}) });
+  for (const page of ['/login', '/signup', '/email-link']) {
+    const res = await gateway(event(page));
+    assert.equal(res.statusCode, 200);
+    assert.ok(res.body.includes('/email-link.js') && !res.body.includes('type="password"'));
+    assert.equal(res.headers['referrer-policy'], 'no-referrer');
+  }
+  assert.equal((await gateway(event('/api/auth/email/finish', 'POST', 'https://other.test'))).statusCode, 403);
+  assert.equal(redeemed, 0);
+  const ok = await gateway(event('/api/auth/email/finish', 'POST'));
+  assert.equal(ok.statusCode, 204);
+  assert.match(ok.cookies[0], /HttpOnly/u);
+  assert.equal(redeemed, 1);
+});

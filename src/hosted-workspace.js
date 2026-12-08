@@ -1,6 +1,7 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { AdminCreateUserCommand, CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
+import { emailLinks } from './email-links.js';
 import { DynamoStore } from './dynamo-store.js';
 import { hostedAuthentication } from './hosted-auth.js';
 
@@ -16,13 +17,17 @@ export function createHostedWorkspace() {
 
   const client = DynamoDBDocumentClient.from(new DynamoDBClient({ region }));
   const cognito = new CognitoIdentityProviderClient({ region });
+  const publicSignup = process.env.MEMORY_PUBLIC_SIGNUP === 'true';
+  const linkTable = process.env.MEMORY_EMAIL_LINK_TABLE;
+  const auth = hostedAuthentication({ origin, domain, clientId, userPoolId, desktopClientId, remoteClientId });
   return {
-    ...hostedAuthentication({ origin, domain, clientId, userPoolId, desktopClientId, remoteClientId }),
-    publicSignup: process.env.MEMORY_PUBLIC_SIGNUP === 'true',
+    ...auth,
+    publicSignup,
+    emailLinks: linkTable && emailLinks({ db: client, table: linkTable, cognito, userPoolId, clientId, publicSignup, sessionCookieFor: auth.sessionCookieFor }),
     store: userId => new DynamoStore(client, table, userId),
     async invite(address) {
       try {
-        // Cognito delivers the temporary password only to the invited address.
+        // Cognito handles delivery according to the pool’s invitation settings.
         await cognito.send(new AdminCreateUserCommand({
           UserPoolId: userPoolId, Username: address, DesiredDeliveryMediums: ['EMAIL'],
           UserAttributes: [{ Name: 'email', Value: address }, { Name: 'email_verified', Value: 'true' }],

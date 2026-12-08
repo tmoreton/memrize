@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Continue with email · memrize.ai</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/account.css">
+  <script type="module" src="/email-link.js"></script>
+</head>
+<body class="account-page">
+  <header><a class="wordmark" href="/welcome"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a></header>
+  <main><section class="account-panel" aria-labelledby="heading">
+    <h1 id="heading" tabindex="-1">Continue with email</h1>
+    <p id="intro">We’ll email you a link to open your workspace.</p>
+    <noscript>Enable JavaScript to request a sign-in link.</noscript>
+    <form id="account-form" hidden>
+      <div class="field" id="email-field"><label for="email">Email address</label><input id="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254" required></div>
+      <div class="field" id="code-field" hidden><label for="code">Email code</label><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" maxlength="8"></div>
+      <p id="form-error" role="alert" hidden></p>
+      <p id="status" role="status" hidden></p>
+      <button class="button primary" type="submit" id="submit">Email me a link</button>
+      <button class="inline-action" id="enter-code" type="button" hidden>Enter the code instead</button>
+      <button class="inline-action" id="resend" type="button" hidden>Send a new link</button>
+      <button class="inline-action" id="change" type="button" hidden>Use another email</button>
+    </form>
+  </section></main>
+</body>
+</html>
