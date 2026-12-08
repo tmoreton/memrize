@@ -150,6 +150,7 @@ function setMenu(open) {
 }
 
 function changeProfile(profileId) {
+  app.recallConnection = null;
   clearTimeout(searchTimer);
   app.profileId = profileId;
   app.page = 'memories';
@@ -268,24 +269,29 @@ async function testRecall(memory) {
         extra: [button('Connect an agent', app.desktop && !app.remote ? manageDesktopAccess : newConnection)] });
       return;
     }
+    const selected = app.recallConnection;
+    const recipients = selected ? connections.filter(c => c.id === selected.id) : connections;
+    if (!recipients.length) return notice('That connection is no longer active.', true);
+    const agent = selected ? selected.label : 'an agent connected to ' + profile.name;
     const prompt = `Use Memeriz get_memory with ID ${memory.id} in the ${profile.name} profile. Tell me what the saved memory says.`;
-    const baseline = new Map(connections.map(c => [c.id, c.lastLookupAt ?? 0]));
+    const baseline = new Map(recipients.map(c => [c.id, c.lastLookupAt ?? 0]));
     const status = element('p', { role: 'status', class: 'muted' }, 'Waiting for the agent to open this memory.');
-    dialog({ title: 'Test agent recall', description: `Paste the prompt into an agent connected to ${profile.name}, then check the result here.`,
+    dialog({ title: 'Test agent recall', description: `Paste the prompt into ${agent}, then check the result here.`,
       controls: [copyField('Test prompt', prompt, true, 'Copy test prompt'), status],
       extra: [button('Check result', async () => {
         try {
           const result = await api(path);
-          const verified = result.connections.find(c => c.lastLookupId === memory.id && c.lastLookupAt > (baseline.get(c.id) ?? 0));
+          const verified = result.connections.find(c => baseline.has(c.id) && c.lastLookupId === memory.id && c.lastLookupAt > baseline.get(c.id));
           status.textContent = verified ? `Verified · ${verified.label} opened this memory in ${profile.name}.` : 'No new lookup for this memory yet.';
         } catch (error) { status.textContent = error.message; }
       })] });
   } catch (error) { notice(error.message, true); }
 }
 
-function pickRecallMemory(profileId) {
+function pickRecallMemory(profileId, connection) {
   $('#dialog').close();
   changeProfile(profileId);
+  app.recallConnection = connection;
   notice('Open a saved memory and choose Test recall. If this profile is empty, add a memory first.');
 }
 
@@ -457,7 +463,7 @@ async function refreshConnections() {
             element('div', { class: 'connection-info' },
               element('span', {}, profile ? profile.name : 'Access off'),
               ...(profile ? [element('span', { class: 'connection-status' }, 'Read only'), element('span', {}, profile.lastSearchAt ? 'Last search ' + dateLong.format(profile.lastSearchAt) : 'No recorded search')] : []))),
-          ...(profile ? [button('Test recall', () => pickRecallMemory(profile.id))] : [])),
+          ...(profile ? [button('Test recall', () => pickRecallMemory(profile.id, { id: 'desktop', label: 'Desktop helper' }))] : [])),
         element('p', { class: 'muted' }, 'After sharing, sign in through the Memory Workspace MCP helper in your terminal.'));
       return;
     }
@@ -475,8 +481,8 @@ async function refreshConnections() {
           element('span', {}, connection.lastSearchAt ? 'Last search ' + dateLong.format(connection.lastSearchAt) : 'No recorded search'),
           ...(active ? [element('span', {}, `Expires ${dateShort.format(connection.expiresAt)}`)] : []))),
       ...(active ? [element('div', { class: 'connection-actions' },
-        ...(app.remote && connection.authentication !== 'token' ? [button('Set up', () => reopenSetup(connection))] : []),
-        button('Test recall', () => pickRecallMemory(connection.profileId)),
+        ...(app.remote ? [button('Set up', () => reopenSetup(connection))] : []),
+        button('Test recall', () => pickRecallMemory(connection.profileId, connection)),
         button('Revoke', () => revokeConnection(connection, profileName), 'secondary delete-button', { 'aria-label': `Revoke ${connection.label}` }))] : []));
     }) : [empty('No agent connections yet', 'Create a connection to give an agent access to one profile.')]));
     if (app.remote && app.desktop) {
@@ -588,7 +594,7 @@ async function checkPairing() {
       action: 'Approve connection', submit: async () => {
         await api(`/remote-connections/${id}/devices`, 'POST', { hash, deadline });
         dialog({ title: 'Connection approved', description: 'After your terminal confirms setup, test recall in a new agent chat.',
-          extra: [button('Choose a test memory', () => pickRecallMemory(connection.profileId))] });
+          extra: [button('Choose a test memory', () => pickRecallMemory(connection.profileId, connection))] });
       } });
   } catch (error) { notice(error.message, true); }
 }
