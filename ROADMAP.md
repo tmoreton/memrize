@@ -1,11 +1,10 @@
 # Memeriz
 
-Memeriz stores private profiles in SQLite locally and DynamoDB when hosted. Each MCP connection grants access to one profile. Users can export the full contents of a profile from the dashboard.
+Memeriz stores private profiles in SQLite locally and DynamoDB when hosted. Each MCP connection grants access to one profile. Users can export and import profile memories, verify agent lookups, and restore earlier edits from the dashboard.
 
 Strands Stash can attach Memeriz as an MCP source and call its search and memory tools. The [setup guide](README.md#connect-codex-or-claude-code-to-your-aws-workspace) includes a mount configuration.
 
 ## Future work
 
-- Add an import path for exported profiles.
 - Add a hosted keyword index as search volumes grow.
 - Evaluate projecting selected memories into a local Stash mount and document how downloaded copies behave after revocation.

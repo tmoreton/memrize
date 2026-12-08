@@ -26,7 +26,11 @@ Open the **one-time URL printed by `npm run invite`** and choose a password. Sig
 
 The local server only listens on your computer and stores data in `.data/memory.sqlite`. To change the port or database path, set the same `PORT` or `MEMORY_DB` values for both `npm run invite` and `npm start`.
 
-Open a profile and use **Download profile JSON** to save all its full memory records, including notes outside the current search or visible page.
+Open a profile to see which agents can access it. **Download JSON** exports its full current memories. To bring a local export into the hosted app or back again, open the destination profile and choose **Import JSON**. Review the count, then confirm. Import skips exact matches on type, title, and text. Imported copies start with a new history.
+
+Open any saved memory and choose **Test recall**. Copy the prompt into your agent, then select **Check result** to see which connection opened that memory. **Agent connections** also shows the last successful search. Search results include the profile even when empty.
+
+Choose **History** on a memory to review its current version and up to ten earlier edits. Expand a version to see its contents, editor, and changed fields. Restoring it creates a new version. History is recorded as edits happen, including edits by agents.
 
 On your first sign-in, choose an agent, a profile, and a permission, then select **Continue to setup**. For a hosted workspace, use the terminal command or the agent-chat prompt. Local workspaces also offer **Manual setup**. **Skip for now** opens your workspace, and you can return through **Agent connections → New connection** anytime. Existing workspaces keep their usual starting page.
 
