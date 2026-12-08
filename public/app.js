@@ -672,3 +672,11 @@ async function initialize() {
 }
 
 void initialize();
+
+window.addEventListener('hashchange', () => {
+  const nextInvite = new URLSearchParams(location.hash.slice(1)).get('invite');
+  if (!app.hosted && nextInvite && nextInvite !== invitation) {
+    invitation = nextInvite;
+    void initialize();
+  }
+});
