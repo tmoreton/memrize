@@ -7,6 +7,7 @@ async function check(path, status) {
 }
 assert.match(await (await check('/', 200)).text(), /Create free workspace/u);
 assert.equal((await (await check('/health', 200)).json()).status, 'ok');
+assert.ok((await (await check('/connect.py', 200)).text()).includes('ORIGIN = ' + JSON.stringify(origin)));
 for (const path of ['/app.js', '/styles.css', '/landing.css', '/landing.js', '/setup.js', '/account.css', '/account.js', '/account-client.js']) await check(path, 200);
 for (const path of ['/login', '/signup', '/verify-email', '/forgot-password', '/reset-password']) {
   const page = await check(path, 200);
