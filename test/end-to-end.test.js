@@ -71,6 +71,9 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   assert.equal(joined.status, 201);
   assert.equal(joined.data.user.role, 'admin');
   const owner = { cookie: joined.cookie };
+  assert.equal((await api('/profiles', owner)).data.agentSetupPending, true);
+  assert.equal((await api('/onboarding/dismiss', { ...owner, method: 'POST', body: {} })).status, 204);
+  assert.equal((await api('/profiles', owner)).data.agentSetupPending, false);
   assert.equal((await api('/invitations/accept', { method: 'POST', body: { token: ownerInvite, password } })).status, 404);
   const { profiles } = (await api('/profiles', owner)).data;
   assert.deepEqual(profiles.map(p => p.name), ['Work', 'Personal']);
@@ -88,6 +91,7 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   const registered = await api('/invitations/accept', { method: 'POST', body: { token: secondToken, password } });
   assert.equal(registered.status, 201);
   const member = { cookie: registered.cookie };
+  assert.equal((await api('/profiles', member)).data.agentSetupPending, true);
   const memberWork = (await api('/profiles', member)).data.profiles[0];
   assert.notEqual(memberWork.id, work.id);
   const unauthorizedInvite = await api('/invitations', { ...member, method: 'POST', body: { email: 'unknown@example.test' } });

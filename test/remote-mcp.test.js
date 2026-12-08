@@ -63,8 +63,12 @@ function tableFixture() {
     if (command instanceof QueryCommand) return { Items: [...rows.values()]
       .filter(row => row.pk === values[':pk'] && row.sk.startsWith(values[':prefix'])) };
     if (command instanceof TransactWriteCommand) {
-      assert.equal(TransactItems.length, 1);
+      assert.equal(TransactItems.length, 2);
       const { Put } = TransactItems[0];
+      const { Update } = TransactItems[1];
+      assert.deepEqual(Update.Key, { pk: Put.Item.pk, sk: 'SETTINGS#ONBOARDING' });
+      assert.equal(Update.ExpressionAttributeValues[':pending'], false);
+      save({ ...Update.Key, agentSetupPending: false });
       assert.equal(Put.ConditionExpression, 'attribute_not_exists(sk)');
       assert.match(Put.Item.tokenHash, /^[a-f0-9]{64}$/u);
       save(Put.Item);
