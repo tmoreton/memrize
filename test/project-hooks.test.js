@@ -81,6 +81,13 @@ test('project approval installs both native hook configurations and scopes actua
     assert.equal((await done)[0], 0);
     return out ? JSON.parse(out).hookSpecificOutput.additionalContext : '';
   }
+  const sample = await (await fetch(origin + '/api/profiles/' + work.id + '/recall-sample', {
+    method: 'POST', headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' }, body: '{}',
+  })).json();
+  assert.match(output, /Use sample memory/u);
+  assert.match(await hook('codex', sample.question), /Trailhead/u);
+  const access = await (await fetch(origin + '/api/profiles/' + work.id + '/agent-access', { headers: { Cookie: cookie } })).json();
+  assert.equal(access.connections.find(c => c.id === req.agents.find(a => a.client === 'codex').id).sampleSearchId, sample.id);
   const cue = 'Remember this decision: We use pnpm for this project.';
   assert.match(await hook('claude', cue), /Decision saved/u);
   assert.match(await hook('claude', cue), /already saved/u);

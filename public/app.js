@@ -87,6 +87,7 @@ async function openWorkspace(user) {
   notice('');
   showPage();
   if (app.page === 'setup') {
+    $('#project-setup').replaceChildren(...projectSetupControls(app.profileId));
     $('#first-agent-form').reset();
     $('#first-agent-access').replaceChildren(...accessFields());
     $('#page-title').focus();
@@ -120,7 +121,7 @@ function showPage() {
   $('#page-title').textContent = setup ? 'Connect your first agent' : memories ? currentProfile()?.name ?? 'Profiles' : 'Agent connections';
   document.title = $('#page-title').textContent + ' · memrize.ai';
   const helperOnly = app.desktop && !app.remote;
-  $('#page-description').textContent = setup ? 'Choose what your agent can access. Next, connect it from Terminal or agent chat.' : memories ? 'Save decisions, preferences, and notes for your agents.'
+  $('#page-description').textContent = setup ? 'Paste the setup prompt into Codex or Claude Code in the Git project you want to connect.' : memories ? 'Save decisions, preferences, and notes for your agents.'
     : helperOnly ? 'Share one profile with Codex or Claude Code.' : 'Choose a profile for each connection.';
   $('#page-action-label').textContent = memories ? 'New memory' : helperOnly ? 'Manage access' : 'New connection';
   $('#memories-page').hidden = !memories;
@@ -325,9 +326,9 @@ async function testRecall(memory, connection = app.recallConnection, sample = fa
 }
 
 // Adding the sample is optional and repeatable, including on read-only agent connections.
-function offerSample(connection, title = 'Try a sample memory') {
+function offerSample(connection, title = 'Try a sample memory', next = '') {
   const profile = app.profiles.find(p => p.id === connection.profileId);
-  dialog({ title, description: `Try ${connection.label} in a fresh chat with a sample project note in ${profile.name}. You can delete the note afterward.`,
+  dialog({ title, description: [next, `Test recall with a sample note in ${profile.name} using ${connection.label}.`].filter(Boolean).join(' '),
     action: 'Use sample memory', submit: async () => {
       const previous = activeDialog;
       const sample = await api(`/profiles/${profile.id}/recall-sample`, 'POST', {});
@@ -512,7 +513,7 @@ function copyField(label, value, multiline = false, action = 'Copy') {
       copy.textContent = 'Selected';
     }
   }, action === 'Copy' ? 'secondary' : 'primary', { 'aria-label': action === 'Copy' ? `Copy ${label}` : action });
-  const fieldId = `copy-${label.toLowerCase().replace(/[^a-z0-9]+/gu, '-')}`;
+  const fieldId = `copy-${crypto.randomUUID()}`;
   return element('div', { class: 'dialog-field' }, element('label', { for: fieldId }, label),
     element('div', { class: 'copy-field' }, Object.assign(text, { id: fieldId }), copy));
 }
@@ -693,11 +694,17 @@ async function checkPairing() {
   } catch (error) { notice(error.message, true); }
 }
 
-function showProjectSetup(profileId = app.profileId) {
+function projectSetupControls(profileId) {
   const { command, prompt } = projectSetup(app.userId, profileId, location.origin);
-  dialog({ title: 'Connect a Git project', description: 'Run this from your project folder. Choose which installed agents can read or save decisions on the approval screen.',
-    controls: [copyField('Terminal command', command), element('details', { class: 'setup-details' },
-      element('summary', {}, 'Set up from agent chat'), promptControl(prompt))] });
+  return [promptControl(prompt), element('details', { class: 'setup-details' },
+    element('summary', {}, 'Use Terminal instead'),
+    element('div', {}, element('p', { class: 'muted' }, 'Run this in your Git project, then approve access in your browser.'),
+      copyField('Terminal command', command, true, 'Copy terminal command')))];
+}
+
+function showProjectSetup(profileId = app.profileId) {
+  dialog({ title: 'Connect a Git project', description: 'Paste the setup prompt into Codex or Claude Code in your project.',
+    controls: projectSetupControls(profileId) });
 }
 
 function approveProject({ owner, profileId, project, deadline, agents: detected }) {
@@ -705,15 +712,22 @@ function approveProject({ owner, profileId, project, deadline, agents: detected 
   const permissions = [['read', 'Read only'], ['write', 'Read and add'], ['edit', 'Read, add and edit'], ['off', 'Leave disconnected']];
   const choices = detected.map(({ client, hash }) => field((client === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + hash.slice(0, 8).toUpperCase(),
     select(client, permissions, 'read')));
-  dialog({ title: 'Link ' + project, description: 'Match the codes in Terminal. Selected agents use this profile to look up relevant notes on short prompts. Writes require an explicit request.',
+  const details = ['Access lasts 30 days.'];
+  if (detected.length > 1) details.push('If you allow writing, setup saves a test note and checks that the other connected agent can find it.');
+  if (detected.some(agent => agent.client === 'claude')) details.push('Connecting Claude Code turns off its optional usage metrics and error reporting for this checkout.');
+  dialog({ title: 'Link ' + project, description: 'Match the codes shown during setup, then choose what each agent can do.',
     controls: [field('Shared profile', select('profileId', app.profiles.map(p => [p.id, p.name]), profileId)), ...choices,
-      element('p', { class: 'muted' }, 'Access lasts 30 days. With two agents and a writer, setup saves and verifies a test note. Linking Claude Code also turns off its optional usage metrics and error reporting for this checkout.')],
+      element('p', { class: 'muted' }, details.join(' '))],
     action: 'Approve project', submit: async values => {
       const agents = detected.filter(a => values[a.client] !== 'off').map(({ id, hash, client }) => ({ id, hash, client, permission: values[client] }));
       if (!agents.length) throw new Error('Choose at least one agent to connect.');
       await api('/project-approval', 'POST', { owner, profileId: values.profileId, project, deadline, agents });
       openConnections();
-      notice('Approved. Return to Terminal for the project verification result.');
+      const reader = agents.find(agent => agent.permission === 'read') ?? agents[0];
+      const label = (reader.client === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + project;
+      offerSample({ id: reader.id, profileId: values.profileId, label }, 'Project approved',
+        'Let setup finish in your project, then open a fresh chat.' +
+        (reader.client === 'codex' ? ' In Codex, open /hooks and trust the memrize.ai hook.' : ''));
     } });
 }
 
@@ -921,7 +935,6 @@ function openConnections() {
   void refreshConnections();
 }
 $('#connections-nav').addEventListener('click', openConnections);
-$('#project-setup').addEventListener('click', () => showProjectSetup());
 $('#first-agent-form').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.currentTarget;

@@ -1,7 +1,7 @@
-import { pairingRequest } from './setup.js';
+import { pairingRequest, projectRequest } from './setup.js';
 import { accountClient } from './account-client.js';
 
-if (pairingRequest(location.hash)) sessionStorage.setItem('memeriz-pair', location.hash);
+if (pairingRequest(location.hash) || projectRequest(location.hash)) sessionStorage.setItem('memeriz-pair', location.hash);
 const { client, endpoint, signup } = document.body.dataset;
 const accounts = accountClient(client, endpoint);
 const el = id => document.getElementById(id);
@@ -19,6 +19,29 @@ const screens = {
 };
 let screen;
 let challenge;
+let pendingLogin;
+let pendingTimer;
+function clearPendingLogin() {
+  clearTimeout(pendingTimer);
+  pendingLogin = null;
+}
+function rememberLogin(address, secret) {
+  clearPendingLogin();
+  pendingLogin = { address, secret };
+  pendingTimer = setTimeout(clearPendingLogin, 10 * 60_000);
+}
+window.addEventListener('pagehide', clearPendingLogin);
+email.addEventListener('input', clearPendingLogin);
+
+async function finishSignup(address) {
+  const login = pendingLogin;
+  clearPendingLogin();
+  if (login?.address === address) {
+    try { return await signedIn(await accounts.login(address, login.secret)); }
+    catch { /* An expired or interrupted sign-in can be retried normally. */ }
+  }
+  render('/login', 'Your email is verified. Sign in to open your workspace.');
+}
 let busy = false;
 
 function message(id, value = '') {
@@ -33,6 +56,7 @@ function mask(reveal = false) {
 function render(path, notice = '', initial = false) {
   if (path === '/new-password' && !challenge) path = '/login';
   if (path !== location.pathname) history.replaceState(null, '', path);
+  if (path !== '/verify-email') clearPendingLogin();
   screen = path;
   const [title, description, action] = screens[path];
   document.title = title + ' · memrize.ai';
@@ -68,7 +92,8 @@ function render(path, notice = '', initial = false) {
   message('form-error');
   message('status', notice);
   form.hidden = false;
-  if (!initial) el('heading').focus();
+  if (!initial && needsCode && email.value) code.focus();
+  else if (!initial) el('heading').focus();
 }
 
 async function signedIn(result) {
@@ -107,6 +132,7 @@ async function perform(action) {
     await action();
   } catch (error) {
     if (screen === '/login' && error.name === 'UserNotConfirmedException') {
+      rememberLogin(email.value.trim(), password.value);
       render('/verify-email', 'Verify your address to finish signing in. You can request a new code below.');
     } else if (screen === '/login' && error.name === 'PasswordResetRequiredException') {
       render('/forgot-password', 'Reset your password to continue.');
@@ -131,12 +157,14 @@ form.addEventListener('submit', event => {
     switch (screen) {
       case '/login': return signedIn(await accounts.login(address, password.value));
       case '/signup': {
-        const result = await accounts.signup(address, password.value);
-        return result.UserConfirmed ? render('/login', 'Your account is ready.') : render('/verify-email');
+        const secret = password.value;
+        const result = await accounts.signup(address, secret);
+        rememberLogin(address, secret);
+        return result.UserConfirmed ? finishSignup(address) : render('/verify-email');
       }
       case '/verify-email':
         await accounts.verify(address, code.value);
-        return render('/login', 'Email verified. Sign in to open your workspace.');
+        return finishSignup(address);
       case '/forgot-password':
         await accounts.forgot(address);
         return render('/reset-password', 'If this address can receive a reset code, check your inbox.');
@@ -153,6 +181,8 @@ el('resend').addEventListener('click', () => {
   perform(async () => {
     if (screen === '/verify-email') await accounts.resend(email.value.trim());
     else await accounts.forgot(email.value.trim());
+    code.value = '';
+    code.focus();
     message('status', 'Check your inbox for a new code.');
   });
 });

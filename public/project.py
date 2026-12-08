@@ -302,7 +302,7 @@ def setup(owner, profile, cwd):
         print("Linked to " + next(iter(agents.values()))["name"] + ". Start a fresh chat in this project.")
         if "codex" in agents:
             print("In Codex, open /hooks and trust the memrize.ai UserPromptSubmit hook to enable automatic recall.")
-        print("Try ‘Remember this decision: We use pnpm for this project.’ in a write-enabled agent, then ask the other agent ‘How should I install dependencies here?’")
+        print("In the approval tab, choose Use sample memory, then paste its question into your new chat to verify recall.")
 
 
 if __name__ == "__main__":

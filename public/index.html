@@ -53,9 +53,8 @@
         </div>
         <p id="notice" role="status" hidden></p>
         <section id="setup-page" aria-label="First agent setup" hidden>
-          <button id="project-setup" type="button" class="button primary">Connect a Git project</button>
-          <p class="setup-note">Use one profile in Codex and Claude Code. Choose each agent’s permissions during setup.</p>
-          <details class="setup-details"><summary>Set up a single MCP connection</summary>
+          <div id="project-setup" class="setup-instructions"></div>
+          <details class="setup-details"><summary>Connect another MCP client or use a single connection</summary>
           <form id="first-agent-form" class="first-agent">
             <fieldset class="agent-choices"><legend>Which agent do you use?</legend>
               <div class="agent-options">
