@@ -33,6 +33,7 @@ export async function authorizedRemoteConnection(store, value, authentication) {
   const connection = await store.remoteConnection(match[2]);
   if (!activeRemoteConnection(connection)) return null;
   if (match[1]) return timingSafeEqual(Buffer.from(setupReference(connection)), Buffer.from(value)) ? connection : null;
+  if (authentication === 'device') return connection.deviceHashes?.has(digest(match[3])) ? connection : null;
   if ((connection.authentication ?? 'oauth') !== authentication) return null;
   return timingSafeEqual(Buffer.from(digest(match[3]), 'hex'), Buffer.from(connection.tokenHash, 'hex'))
     ? connection : null;

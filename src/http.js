@@ -174,9 +174,13 @@ async function serveDesktopApi(request, response, url, hosted) {
   return send(response, 200, { memory: desktopMemory.parse(memory) });
 }
 
-async function remoteMcp(request, response, hosted) {
-  const bearer = /^Bearer mz_([a-f0-9-]{36})\.([a-f0-9-]{36}\.[\w-]{43})$/iu.exec(request.headers.authorization ?? '');
-  const subject = bearer ? bearer[1] : await hosted.remote.subject(request);
+async function remoteMcp(request, response, hosted, deviceOnly = false) {
+  const bearer = /^Bearer (mz|mzd)_([a-f0-9-]{36})\.([a-f0-9-]{36}\.[\w-]{43})$/iu.exec(request.headers.authorization ?? '');
+  if (deviceOnly && bearer?.[1] !== 'mzd') {
+    response.setHeader('WWW-Authenticate', 'Bearer realm="Memeriz devices"');
+    throw new HttpError(401, 'Pair this device in Memeriz.');
+  }
+  const subject = bearer ? bearer[2] : await hosted.remote.subject(request);
   response.once('finish', () => console.info(JSON.stringify({
     event: 'remote_mcp_access', actor: subject, status: response.statusCode,
   })));
@@ -189,8 +193,9 @@ async function remoteMcp(request, response, hosted) {
     return send(response, 405);
   }
   const store = hosted.store(subject);
-  const connectionKey = bearer ? bearer[2] : request.headers['x-memory-connection'];
-  const canRead = () => authorizedRemoteConnection(store, connectionKey, bearer ? 'token' : 'oauth');
+  const connectionKey = bearer ? bearer[3] : request.headers['x-memory-connection'];
+  const authentication = bearer ? (bearer[1] === 'mzd' ? 'device' : 'token') : 'oauth';
+  const canRead = () => authorizedRemoteConnection(store, connectionKey, authentication);
   const connection = await canRead();
   assert(connection, 403, 'Use an active connection from Agent connections in the workspace.');
   return await serveHostedMcp(request, response, await readJson(request), store, connection, canRead);
@@ -214,6 +219,17 @@ async function remoteConnections(request, response, parts, store, user, remote, 
     const connection = await store.remoteConnection(parse(id, parts[2]));
     assert(activeRemoteConnection(connection), 404, 'This connection is unavailable.');
     return send(response, 200, { connection: publicConnection(connection), setup: { ...remote.setup, reference: setupReference(connection) } });
+  }
+  if (parts.length === 4 && parts[3] === 'devices' && request.method === 'POST') {
+    assert(request.headers.origin === new URL(remote.resource).origin, 403, 'Approve this device in Memeriz.');
+    const { hash, deadline } = parse(z.strictObject({
+      hash: z.string().regex(/^[a-f0-9]{64}$/u), deadline: z.number().int().safe(),
+    }), await readJson(request));
+    assert(deadline > now && deadline <= now + 6 * 60_000, 410, 'This setup request expired. Run the command again.');
+    const connectionId = parse(id, parts[2]);
+    assert(activeRemoteConnection(await store.remoteConnection(connectionId)), 404, 'This connection is unavailable.');
+    assert(await store.approveDevice(connectionId, hash, now), 409, 'This connection cannot accept another device. Create a new connection for it.');
+    return send(response, 204);
   }
   if (parts.length === 3 && request.method === 'DELETE') {
     assert(await store.revokeRemoteConnection(parse(id, parts[2]), now), 404, 'Connection not found.');
@@ -249,6 +265,11 @@ export function createApp(defaultStore, { hosted } = {}) {
       let hostedUser;
       if (hosted) response.setHeader('Strict-Transport-Security', 'max-age=31536000');
       if (method === 'GET') {
+        if (hosted?.remote && path === '/connect.py') {
+          const script = await readFile(new URL('connect.py', root), 'utf8');
+          response.setHeader('Content-Type', 'text/plain; charset=utf-8');
+          return response.end(script.replace('"MEMERIZ_ORIGIN"', JSON.stringify(origin)));
+        }
         if (path === '/welcome' || path === '/signed-out' || (hosted && path === '/')) {
           if (path === '/' && await hosted.user(request)) {
             response.writeHead(303, { Location: '/app' });
@@ -275,6 +296,7 @@ export function createApp(defaultStore, { hosted } = {}) {
             scopes_supported: ['openid', `${hosted.remote.resource}/connect`], bearer_methods_supported: ['header'],
           });
         }
+        if (hosted.remote && path === remoteMcpPath + '/device') return await remoteMcp(request, response, hosted, true);
         if (hosted.remote && path === remoteMcpPath) return await remoteMcp(request, response, hosted);
         if (method === 'GET' && path === '/.well-known/memory-workspace') {
           assert(hosted.desktopSignIn, 404, 'Desktop sign-in is unavailable.');

@@ -145,6 +145,21 @@ export class DynamoStore {
 
   remoteConnection(id) { return this.read(remoteKey(id)); }
 
+  async approveDevice(id, hash, now) {
+    try {
+      await this.client.send(new UpdateCommand({
+        TableName: this.table, Key: this.key(remoteKey(id)),
+        ConditionExpression: 'attribute_exists(sk) AND attribute_not_exists(revokedAt) AND expiresAt > :now AND (attribute_not_exists(deviceHashes) OR contains(deviceHashes, :hash) OR size(deviceHashes) < :limit)',
+        UpdateExpression: 'ADD deviceHashes :device',
+        ExpressionAttributeValues: { ':now': now, ':hash': hash, ':device': new Set([hash]), ':limit': 32 },
+      }));
+      return true;
+    } catch (error) {
+      if (canceled(error)) return false;
+      throw error;
+    }
+  }
+
   async createRemoteConnection({ profileId, label, permission, authentication }, tokenHash, now, expiresAt) {
     const id = randomUUID();
     const connection = { id, profileId, label, permission, authentication, tokenHash, createdAt: now, expiresAt };
