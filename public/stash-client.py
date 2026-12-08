@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
+from agent_client import atomic_write, probe_profile, save
 import time
 from urllib.parse import urlsplit
 
@@ -35,10 +35,8 @@ def stash_mount(connection, project, clients, attach=True):
         lines.append("harnesses = " + json.dumps(clients))
     lines += ["[sources.memrize]", 'kind = "mcp"', 'description = "Profile-scoped Memrize memories and skills"',
               "url = " + json.dumps(url), "auth = { bearer = { file = " + json.dumps(str(credential)) + " } }"]
-    for path, contents in ((credential, token), (config, "\n".join(lines) + "\n")):
-        with tempfile.NamedTemporaryFile(dir=home, delete=False) as f:
-            f.write(contents.encode())
-        os.replace(f.name, path)
+    atomic_write(credential, token.encode())
+    atomic_write(config, ("\n".join(lines) + "\n").encode())
     env = dict(os.environ, DO_NOT_TRACK="1", NO_COLOR="1")
 
     def run(*args):
@@ -68,6 +66,9 @@ def stash_mount(connection, project, clients, attach=True):
         raise RuntimeError("Stash could not verify a profile search.")
     if attach:
         run("attach", name, str(project))
+    if not clients:
+        profile = probe_profile(connection)
+        save(home / "connection.json", {"url": url, "profile": profile["id"]})
     return name
 
 

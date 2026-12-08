@@ -13,30 +13,15 @@ import sys
 import tempfile
 import time
 from urllib.error import HTTPError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from agent_client import probe_profile, save
 import webbrowser
 
 ORIGIN = "MEMERIZ_ORIGIN"
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def verified_profile(credential):
-    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "search_memory", "arguments": {"query": "memrize setup verification", "limit": 1}}}).encode()
-    req = Request(ORIGIN + "/mcp/device", data=body, headers={
-        "Authorization": "Bearer " + credential, "Content-Type": "application/json",
-        "Accept": "application/json, text/event-stream",
-    })
     try:
-        with build_opener(NoRedirect()).open(req, timeout=15) as response:
-            payload = response.read().decode()
-            if response.headers.get_content_type() == "text/event-stream":
-                payload = next((s[5:].strip() for s in payload.splitlines() if s.startswith("data:")), "{}")
-            result = json.loads(payload).get("result", {})
-            return result.get("structuredContent", {}).get("profile", {}).get("id")
+        return probe_profile({"url": ORIGIN + "/mcp/device", "token": credential})["id"]
     except HTTPError as error:
         if error.code in (401, 403):
             return False
@@ -159,10 +144,7 @@ def connect(agent, owner, connection, cwd):
         if result.returncode or "Connected" not in result.stdout:
             raise RuntimeError("Settings saved. Restart Claude Code and check its memrize.ai tools.")
     devices = Path.home() / ".memrize" / "devices"
-    devices.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=devices, delete=False, mode="w") as f:
-        json.dump({"url": url, "token": credential, "profile": profile, "client": agent}, f)
-    os.replace(f.name, devices / (connection + ".json"))
+    save(devices / (connection + ".json"), {"url": url, "token": credential, "profile": profile, "client": agent})
     print("Connected. Verified search_memory. Open a new agent chat to use memrize.ai.")
 
 

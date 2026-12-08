@@ -13,7 +13,8 @@ import subprocess
 import sys
 import tempfile
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.error import HTTPError
+from agent_client import call, probe_profile
 
 ORIGIN = "MEMERIZ_ORIGIN"
 
@@ -106,14 +107,9 @@ def install(root, bundle, pin):
     return "Installed " + str(dest)
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
-
-
 def connected(args):
     if args.connection:
-        return load(args.connection)
+        return [load(args.connection)]
     home = Path.home() / ".memrize"
     candidates = []
     if shutil.which("git"):
@@ -129,38 +125,33 @@ def connected(args):
             device = load(path)
             if args.target in (device.get("client"), "all", "strands"):
                 candidates.append(device)
-    return next((c for c in candidates if c.get("profile") == args.profile and
-                 c.get("url", "").rsplit("/mcp", 1)[0] == ORIGIN), None)
+    for path in (home / "stash").glob("*/connection.json"):
+        info = load(path)
+        if info.get("profile") == args.profile:
+            candidates.append(dict(info, token=(path.parent / "token").read_text()))
+    return [c for c in candidates if c.get("profile") == args.profile]
 
 
 def fetch_bundle(args):
-    conn = connected(args)
-    if not conn:
-        raise ValueError("Connect this device to the selected profile or pass --connection with its private JSON file.")
-    url = urlsplit(conn["url"])
-    if not (url.scheme == "https" or (url.scheme == "http" and url.hostname == "127.0.0.1")) or url.username or url.password or url.fragment or url.query:
-        raise ValueError("Invalid workspace URL.")
-    origin = url.scheme + "://" + url.netloc
-    if ORIGIN != "MEMERIZ_" + "ORIGIN" and origin != ORIGIN:
-        raise ValueError("The connection belongs to another workspace.")
-    def call(name, arguments):
-        payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
-        request = Request(conn["url"], data=json.dumps(payload).encode(), headers={
-            "Authorization": "Bearer " + conn["token"], "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
-        with build_opener(NoRedirect()).open(request, timeout=20) as response:
-            data = response.read(500000).decode()
-            if response.headers.get_content_type() == "text/event-stream":
-                data = next(line[5:].strip() for line in data.splitlines() if line.startswith("data:"))
-            result = json.loads(data).get("result", {})
-            if result.get("isError") or not result.get("content"):
-                raise ValueError("The connection could not read that skill or profile.")
-            return json.loads(result["content"][0]["text"])
-    if call("search_memory", {"query": "memrize setup verification", "limit": 1})["profile"]["id"] != args.profile:
-        raise ValueError("Choose a connection for the selected profile.")
-    bundle = call("get_skill", {"name": args.name, "version": args.version})
-    if bundle["name"] != args.name or fingerprint(bundle) != args.version:
-        raise ValueError("The downloaded skill does not match the requested version.")
-    return bundle
+    for conn in connected(args):
+        url = urlsplit(conn["url"])
+        if not (url.scheme == "https" or (url.scheme == "http" and url.hostname == "127.0.0.1")) or url.username or url.password or url.fragment or url.query:
+            raise ValueError("Invalid workspace URL.")
+        if ORIGIN != "MEMERIZ_" + "ORIGIN" and url.scheme + "://" + url.netloc != ORIGIN:
+            continue
+        try:
+            if probe_profile(conn)["id"] != args.profile:
+                continue
+            bundle = call(conn, "get_skill", timeout=20, name=args.name, version=args.version)
+        except HTTPError as error:
+            if error.code in (401, 403):
+                continue
+            raise
+        if bundle["name"] != args.name or fingerprint(bundle) != args.version:
+            raise ValueError("The downloaded skill does not match the requested version.")
+        return bundle
+    raise ValueError("Choose an active connection for the selected profile. Run setup on this device or pass --connection FILE.")
+
 
 
 def main():
@@ -198,5 +189,5 @@ if __name__ == "__main__":
     os.umask(0o077)
     try:
         main()
-    except (OSError, ValueError, TypeError, KeyError, StopIteration, binascii.Error) as error:
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, StopIteration, binascii.Error) as error:
         sys.exit(str(error) or "Could not read the skill.")

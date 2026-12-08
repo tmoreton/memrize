@@ -12,11 +12,10 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from agent_client import atomic_write, call, probe_profile, read_json, rpc, save
 from uuid import uuid4
 import webbrowser
 
@@ -26,34 +25,6 @@ HOME = Path(__file__).resolve().parent if sys.argv[1:2] == ["hook"] else Path.ho
 AGENTS = {"codex": "Codex", "claude": "Claude Code"}
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 SENSITIVE = re.compile(r"(?:https?://|\S+@\S+|-----BEGIN|\b(?:bearer|password|api[_ -]?key|access[_ -]?token|secret)\b|[\w/+\-=]{32,})", re.I)
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
-
-
-def read_json(path, default):
-    try:
-        return json.loads(path.read_text())
-    except FileNotFoundError:
-        return default
-
-
-def atomic_write(path, data):
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        try:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-            os.replace(f.name, path)
-        finally:
-            Path(f.name).unlink(missing_ok=True)
-
-
-def save(path, data):
-    atomic_write(path, (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode())
 
 
 @contextlib.contextmanager
@@ -103,28 +74,6 @@ def select_project(cwd):
         if not root:
             print("That folder is outside a Git checkout. Choose a folder from the project.")
     return root
-
-
-def rpc(conn, method, params=None):
-    payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
-    request = Request(conn["url"], data=json.dumps(payload).encode(), headers={
-        "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
-        "Authorization": "Bearer " + conn["token"]})
-    with build_opener(NoRedirect()).open(request, timeout=3) as response:
-        data = response.read(256 * 1024).decode()
-        if response.headers.get_content_type() == "text/event-stream":
-            data = next(line[5:].strip() for line in data.splitlines() if line.startswith("data:"))
-    reply = json.loads(data)
-    if "error" in reply:
-        raise RuntimeError("Workspace request declined.")
-    return reply["result"]
-
-
-def call(conn, tool, **kwargs):
-    result = rpc(conn, "tools/call", {"name": tool, "arguments": kwargs})
-    if result.get("isError"):
-        raise RuntimeError("The workspace declined the operation. Check the connection and try again.")
-    return result["structuredContent"]
 
 
 def search(conn, query):
@@ -208,7 +157,7 @@ def handle(agent, event):
             tools = rpc(conn, "tools/list")["tools"]
             if any(tool["name"] == "auto_save_memory" for tool in tools):
                 result = call(conn, "auto_save_memory", statement=prompt)
-                link = ORIGIN + "/connect#memory=" + conn["profile"] + "." + result.get("id", "")
+                link = conn["url"].rsplit("/mcp", 1)[0] + "/connect#memory=" + conn["profile"] + "." + result.get("id", "")
                 if result["status"] == "saved":
                     return context("Tell the user: Saved to " + conn["name"] +
                                    " · [Open to undo](" + link + "). Choose Undo auto-save on the note.")
@@ -284,7 +233,7 @@ def approved(connections):
         names = [tool["name"] for tool in tools]
         if "search_memory" not in names:
             raise RuntimeError("This connection could not search memories.")
-        profile = call(conn, "search_memory", query="memrize setup verification", limit=1)["profile"]
+        profile = probe_profile(conn)
         ready[client] = dict(conn, tools=names, profile=profile["id"], name=profile["name"])
     return ready
 

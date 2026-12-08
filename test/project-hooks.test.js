@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { createApp } from '../src/http.js';
 import { Store } from '../src/store.js';
 import { token, digest, INVITE_MS } from '../src/security.js';
+import { agentScript } from '../src/agent-scripts.js';
 import { projectRequest, projectSetup } from '../public/setup.js';
 
 test('project approval installs both native hook configurations and scopes actual MCP reads and writes to the linked checkout', { timeout: 45000 }, async t => {
@@ -104,7 +105,8 @@ test('project approval installs both native hook configurations and scopes actua
     await mkdir(otherProject);
     const bindingRoot = join(dir, '.memrize', 'projects');
     const binding = JSON.parse(await readFile(join(bindingRoot, (await readdir(bindingRoot)).find(n => n.endsWith('.json'))), 'utf8'));
-    const script = 'import runpy,sys,json; m=runpy.run_path("public/stash-client.py"); print(m["stash_mount"](json.load(sys.stdin),sys.argv[1],["codex"]))';
+    const helper = (await agentScript('stash-client.py', origin)).split('if __name__ == "__main__":')[0];
+    const script = helper + '\nprint(stash_mount(json.load(sys.stdin),sys.argv[1],["codex"]))';
     const native = spawn('python3', ['-I', '-c', script, otherProject], { env });
     const done = once(native, 'close');
     let error = '';

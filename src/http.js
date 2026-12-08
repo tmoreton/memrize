@@ -1,4 +1,5 @@
 import { skillName, skillVersion, publishableSkill } from './skills.js';
+import { agentScript } from './agent-scripts.js';
 import { importStashNote, stashNoteInput } from './stash-import.js';
 import { EmailLinkError } from './email-links.js';
 import { createServer } from 'node:http';
@@ -284,13 +285,8 @@ export function createApp(defaultStore, { hosted } = {}) {
       if (hosted) response.setHeader('Strict-Transport-Security', 'max-age=31536000');
       if (method === 'GET') {
         if (path === '/skill.py' || (hosted?.remote && path === '/connect.py') || ((!hosted || hosted.remote) && path === '/project.py')) {
-          let script = await readFile(new URL(path.slice(1), root), 'utf8');
-          if (path === '/project.py') {
-            const helper = await readFile(new URL('stash-client.py', root), 'utf8');
-            script = script.replace('# INCLUDE_STASH_CLIENT', () => helper.split('if __name__ == "__main__":')[0]);
-          }
           response.setHeader('Content-Type', 'text/plain; charset=utf-8');
-          return response.end(script.replace('"MEMERIZ_ORIGIN"', JSON.stringify(origin)));
+          return response.end(await agentScript(path.slice(1), origin));
         }
         if (path === '/welcome' || path === '/signed-out' || (hosted && path === '/')) {
           if (path === '/' && await hosted.user(request)) {
