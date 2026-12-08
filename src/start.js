@@ -17,7 +17,7 @@ try {
   console.error(`Could not listen on ${LOCAL_HOST}:${port} (${error.code ?? error.name}).`);
   process.exit(1);
 }
-console.log(`Memory Workspace is running at http://${LOCAL_HOST}:${port}/`);
+console.log(`memrize.ai is running at http://${LOCAL_HOST}:${port}/`);
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, () => server.close(() => store.close()));
 }

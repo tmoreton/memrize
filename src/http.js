@@ -157,7 +157,7 @@ async function serveDesktopApi(request, response, url, hosted) {
     event: 'desktop_memory_access', actor: subject, operation, status: response.statusCode,
   })));
   if (!subject) response.setHeader('WWW-Authenticate', 'Bearer realm="Memory Workspace Desktop"');
-  assert(subject, 401, 'Sign in using the Memory Workspace desktop helper.');
+  assert(subject, 401, 'Sign in using the memrize.ai desktop helper.');
   assert(request.method === 'GET', 405, 'The desktop connection is read-only.');
   const store = hosted.store(subject);
   // resolve the owner and profile on the server for every call.
@@ -181,8 +181,8 @@ async function serveDesktopApi(request, response, url, hosted) {
 async function remoteMcp(request, response, hosted, deviceOnly = false) {
   const bearer = /^Bearer (mz|mzd)_([a-f0-9-]{36})\.([a-f0-9-]{36}\.[\w-]{43})$/iu.exec(request.headers.authorization ?? '');
   if (deviceOnly && bearer?.[1] !== 'mzd') {
-    response.setHeader('WWW-Authenticate', 'Bearer realm="Memeriz devices"');
-    throw new HttpError(401, 'Pair this device in Memeriz.');
+    response.setHeader('WWW-Authenticate', 'Bearer realm="memrize.ai devices"');
+    throw new HttpError(401, 'Pair this device in memrize.ai.');
   }
   const subject = bearer ? bearer[2] : await hosted.remote.subject(request);
   response.once('finish', () => console.info(JSON.stringify({
@@ -225,7 +225,7 @@ async function remoteConnections(request, response, parts, store, user, remote, 
     return send(response, 200, { connection: publicConnection(connection), setup: { ...remote.setup, reference: setupReference(connection) } });
   }
   if (parts.length === 4 && parts[3] === 'devices' && request.method === 'POST') {
-    assert(request.headers.origin === new URL(remote.resource).origin, 403, 'Approve this device in Memeriz.');
+    assert(request.headers.origin === new URL(remote.resource).origin, 403, 'Approve this device in memrize.ai.');
     const { hash, deadline } = parse(z.strictObject({
       hash: z.string().regex(/^[a-f0-9]{64}$/u), deadline: z.number().int().safe(),
     }), await readJson(request));
