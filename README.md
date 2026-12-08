@@ -1,68 +1,55 @@
 # memrize.ai
 
-Keep a private set of memories across Codex, Claude Code, Strands Stash, and other MCP agents. From the dashboard you can create, search, edit, delete, or download memories by profile. Choose which profile and permissions each agent gets.
+Keep preferences, project decisions, and notes in a workspace you can share across AI agents. A decision saved in Claude Code can be recalled in Codex when both are connected to the same profile.
 
-| Use memrize.ai | Get started |
-| --- | --- |
-| Free hosted workspace | Choose **Create free workspace** on the hosted landing page and verify your email. |
-| Free local workspace | Choose **Run locally**, then **Copy setup prompt** or **Install manually**. SQLite stores the memories on your computer. |
-| Your own AWS deployment | Run the deployment script below to get a generated HTTPS address with Cognito signup. |
-
-[Open memrize.ai](https://memrize.ai) · [Download the local edition](https://memrize.ai/download/memeriz.zip)
-
-## Use the setup prompt in ChatGPT, Codex, or Claude Code
-
-On the first workspace screen, choose your agent. For ChatGPT desktop, copy the prompt into your chat. For Codex, Claude Code, or another MCP client, choose access to connect directly. Direct connections work from any folder. Optional project hooks are under **Advanced**.
-
-In **ChatGPT desktop**, the prompt opens [ChatGPT setup](https://memrize.ai/chatgpt) in the built-in browser. Sign in there, choose a profile and select **Share in this tab**. Ask “Which memrize.ai profile is connected?” and then ask about a saved note. **Read only** enables search and recall. **Read and propose changes** also lets ChatGPT draft a new note or an edit. Review it in the tab and choose **Save memory** to apply it. Sharing ends when you stop it, reload, or close the tab. This works in ChatGPT desktop modes that support [site tools](https://help.openai.com/en/articles/20001423-using-site-tools-in-the-chatgpt-desktop-app).
-
-In a **text-only chat**, open a memory in your workspace, choose **Copy for chat**, and paste it into the conversation. This shares a copy of that one note. For a larger snapshot, use the profile’s Markdown export.
-
-## Share a Git project between Codex and Claude Code
-
-On the first workspace screen, open **Advanced → Set up Git project hooks**. Open **Other setup options → Copy terminal command** and paste it into Terminal on the computer where you use Codex or Claude Code. Setup uses the current Git checkout. If you open Terminal outside a checkout, drag in your project folder or enter its path when prompted. For another project, open **Agent connections → New connection → Advanced → Set up Git project hooks**. Local and hosted workspaces support macOS and Linux with Git, curl, Python 3.9+, and a current Codex or Claude Code CLI.
-
-To run setup through chat, open the checkout in a local agent that can write user settings and paste the setup prompt. In a restricted coding chat, use the Terminal command on your computer.
-
-The installer detects installed agents. Match their codes on the approval screen, choose one profile, and set each agent to read, add, edit, or disconnected. Both start with **Read and add** and **Auto-save useful memories** selected. You can turn off capture or choose read-only access before approving. After approval, choose **Test memory** and copy the question into a fresh chat. The dashboard confirms when that agent finds the sample. To test a handoff, grant Claude Code **Read and add** and Codex **Read only**. Save a note through Claude Code, then ask Codex to find it. Start fresh chats. In Codex, use `/hooks` to review and trust the memrize.ai hook.
-
-In Claude, say **Remember this decision: We use pnpm for this project.** In Codex, ask **How should I install dependencies here?** The prompt hook searches the linked profile and supplies relevant notes before the agent answers. Exact repeats reuse the saved decision. If a related note exists, the hook offers to update it or save a separate decision. Editing requires edit permission. To capture a statement without saying “remember,” keep **Auto-save useful memories** selected during setup. Change it later under **Agent connections**. Existing connections keep their saved setting. If you installed the project helper before this feature, run project setup again and approve the new connection.
-
-Auto-save recognizes short, standalone statements such as “My cat’s name is Juniper,” “I prefer dark mode,” or “We use pnpm for this repo.” It saves the original statement in the selected profile and records the agent that supplied it. Repeats reuse the existing note. A different value for the same subject prompts review. Open a newly captured note and choose **Undo auto-save** to remove it. Editing the note retires that undo action.
-
-In ChatGPT Work, **Read and auto-save useful memories** is preselected. Choose a profile and select **Share in this tab** to start, or choose a different access level first. Keep the tab open. Capture happens when ChatGPT calls the site tool, so it can miss a statement. The tab shows each new save with **Undo auto-save**, or offers to review a conflict. Text-only chats support pasted snapshots.
-
-Each local checkout has its own binding in `~/.memrize/projects`. Subdirectories share it. Link other clones and worktrees explicitly. Running setup again lets you choose another profile. Existing manual MCP connections keep their own scopes. Removing a binding stops automatic recall in that checkout. Revoke its project connections from the dashboard to invalidate credentials. To uninstall hooks, remove the memrize.ai command from the user’s Codex `hooks.json` and Claude Code `settings.json`.
-
-When you connect Claude Code, setup disables its optional usage telemetry and error reporting in this checkout’s `.claude/settings.local.json`. memrize.ai does not use Datadog. Hosted requests use your AWS workspace. Local requests use your local server.
-
-Project lookups send search words from short, single-line prompts to the selected workspace. Prompts containing common credential patterns, URLs, or email addresses skip automatic lookup. Explicit saves send the decision text. The helper keeps credentials in private user files outside the repository. A disconnected or unavailable workspace lets ordinary chats continue.
+**[Create a free workspace](https://memrize.ai/signup)** · **[Run locally](#run-locally)** · **[Connect an agent](#connect-an-agent)**
 
 ## Run locally
 
-On the [homepage](https://memrize.ai/welcome#local), choose **Copy setup prompt** and paste it into a coding agent with terminal access on your computer. The prompt walks the agent through installing memrize.ai and opening your workspace.
-
-For manual setup, install Node.js 22.13 or later, then run the following commands. Use an email address you’ll remember for local sign-in.
+Install Node.js 22.13 or later. From a terminal, clone the repository and install its dependencies.
 
 ```sh
+git clone https://github.com/tmoreton/memrize.git
+cd memrize
 npm ci
-npm run invite -- owner@example.test
+npm run invite -- you@example.com
 npm start
 ```
 
-Open the **one-time URL printed by `npm run invite`** and choose a password. Sign in later at [http://127.0.0.1:4317](http://127.0.0.1:4317).
+Use your own email address in the invite command. Open the one-time URL printed in your terminal and choose a local password. Later, sign in at [127.0.0.1:4317](http://127.0.0.1:4317).
 
-The local server only listens on your computer and stores data in `.data/memory.sqlite`. To change the port or database path, set the same `PORT` or `MEMORY_DB` values for both `npm run invite` and `npm start`.
+The local server listens on the loopback interface and stores your workspace in `.data/memory.sqlite`. To change the port or database location, set the same `PORT` or `MEMORY_DB` for both the invite and start commands. You can also [download the source ZIP](https://memrize.ai/download/memeriz.zip) or [copy a local setup prompt](https://memrize.ai/welcome#local).
 
-Open a profile to see which agents can access it. **Export → Download Markdown** saves readable notes for a repo or editor. **Export → Download JSON** saves a complete copy of the current memories for import. To bring a local export into the hosted app or back again, open the destination profile and choose **Import JSON**. Review the count, then confirm. Import skips exact matches on type, title, and text. Imported copies start with a new history.
+## Connect an agent
 
-After connecting an agent, choose **Test memory** on the connection or its approval screen. This adds one reusable sample to the selected profile. Paste the copied question into a fresh agent chat. The dashboard confirms when that connection finds the sample in the selected profile. For a specific note, open it and choose **Test recall** to verify that the agent opens it. **Agent connections** also shows the last successful search. Questions such as “What’s my dog’s name?” rank matching words in titles and text within the connected profile. Returning to the dashboard refreshes the list and shows who last updated each memory.
+After sign-in, choose your agent or open **Agent connections → New connection**. Select the same memory profile on each device where you want shared context.
 
-Choose **History** on a memory to review its current version and up to ten earlier edits. Expand a version to see its contents, editor, and changed fields. Restoring it creates a new version. History is recorded as edits happen, including edits by agents.
+| Agent | How to connect |
+| --- | --- |
+| Codex or Claude Code | Choose your client and permissions, then follow the setup prompt on the computer running the agent. |
+| ChatGPT desktop with site tools | Open the setup prompt in the built-in browser, choose a profile, and select **Share in this tab**. |
+| Strands Stash or another remote MCP client | Choose **Other MCP client / Stash** and configure its Streamable HTTP endpoint and bearer token. |
+| Text-only chat | Open a memory, choose **Copy for chat**, and paste that note into the conversation. |
 
-On your first sign-in, choose the agent you want to connect. Setup shows the instructions for that agent. **Skip for now** opens your workspace, and you can return through **Agent connections → New connection** anytime. Existing workspaces keep their usual starting page.
+Choose **Test memory** on a connection and paste the question into a fresh agent chat to verify recall. Optional Git project hooks can capture standalone facts and preferences. [Agent setup and permissions](docs/agents.md)
 
-For local agents, open **Agent connections → New connection**. Choose an agent, profile, and access level. Select **Save file & copy prompt** and paste the prompt into that agent on the same computer. The private JSON download contains the token. **Manual setup** also provides the Streamable HTTP URL and authorization header. The default endpoint is `http://127.0.0.1:4317/mcp`. Keep `npm start` running. Revoke the connection from the dashboard when you’re done.
+## Your memories
+
+Open a profile to search, edit, or review previous versions of a memory. Export a profile as Markdown to read it elsewhere, or as JSON to import it into another workspace. Connections have their own permissions and can be revoked from the dashboard.
+
+## Development
+
+Run `npm ci` and `npm test` from the repository root. The project-hook tests use Git and Python 3 on macOS or Linux. The tests create disposable workspaces and run locally without AWS credentials.
+
+- `public/` contains the browser UI and downloadable agent setup scripts.
+- `src/` contains the HTTP and MCP servers, authentication, and SQLite and DynamoDB storage.
+- `infra/` and `scripts/` contain AWS templates, packaging, and deployment tools.
+
+To contribute, open an issue or a pull request with a description of the change and how you tested it. Use example data in reports and test fixtures.
+
+## License
+
+[Apache License 2.0](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
 
 ## Deploy to your AWS account
 
@@ -78,6 +65,8 @@ On the hosted service, enter your email and paste the emailed code into the sign
 
 To enable email links on your own deployment, set `MEMRIZE_EMAIL_SENDER` to your sending email address and `MEMRIZE_SES_IDENTITY_ARN` to its verified SES identity ARN before running the deployment script. Set `MEMRIZE_EMAIL_CONFIGURATION_SET` to an SES configuration set with click and open tracking disabled for authentication mail. Use an SES region supported by your Cognito pool and request production sending access for public signup. With email links enabled, existing password recovery is administrator-managed. Users can request another email link themselves. Installations without these parameters use Cognito’s email-and-password screens. Local SQLite sign-in uses its own credentials. [Cognito email delivery regions](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-email.html)
 
+<details>
+<summary>Custom domains, private deployments, and administrator invitations</summary>
 
 ### Regional domain with existing agent connections
 
@@ -88,7 +77,7 @@ To attach a domain to a generated-endpoint installation, issue a DNS-validated A
 Set `RegionalWorkspaceDomain` on the workspace stack. Set `RegionalCodexCallbackId` to the value from the command below and keep the original `CodexCallbackId` for installed clients. The public domain serves the app and new sign-in links. Its `www` alias redirects to the same path on the apex.
 
 ```sh
-node --input-type=module -e 'import {codexCallbackId} from "./src/remote-connection.js"; console.log(codexCallbackId(process.argv[1]))' https://memrize.ai
+node --input-type=module -e 'import {codexCallbackId} from "./src/remote-connection.js"; console.log(codexCallbackId(process.argv[1]))' https://memory.example.com
 ```
 
 ### Optional custom domain and private enrollment
@@ -194,43 +183,11 @@ printf '%s\n' "$workspace_url"
 
 Open the printed workspace URL and sign in using the temporary password in your invitation. Cognito prompts you to change it. Create a note, reload to verify it persists, then delete it. Invite additional users from **Invite a user** in the sidebar. Each user gets separate Work and Personal profiles.
 
+</details>
+
 ## Connect Codex or Claude Code to your AWS workspace
 
-1. Open **Agent connections → New connection**, choose **Codex** or **Claude Code**, then select the profile and permissions. **Read and add** with auto-save is the default for new connections.
-2. Open **Other setup options → Copy terminal command** and paste it into Terminal on the computer that runs your agent. Use Python 3.9+, curl, and the Codex or Claude Code CLI. To use chat, choose **Copy setup prompt**. Both use the same command.
-3. Match the code in Terminal to the one on memrize.ai, then choose **Approve connection**. If needed, sign in on the memrize.ai page first. Wait for **Verified search_memory** in Terminal and open a new chat. **Read only** offers search and get, **Read and add** includes `remember`, and **Read, add and edit** includes version-checked `edit_memory`.
-
-Choose **Set up** on an existing active connection to install it on this computer, including one previously configured with OAuth. The command contains public identifiers. The installer generates a private device token locally and the dashboard approves its fingerprint for that connection. Revoking the connection removes access for all paired devices. Connections expire 30 days after creation.
-
-For Stash or another bearer-token client choose **Other MCP client / Stash**. **Save file & copy prompt** downloads private credentials and copies instructions for the agent to apply on that computer. The token stays in the file. Keep it private. For manual Stash setup, put this source in your mount configuration and set `MEMERIZ_TOKEN` in the daemon environment.
-
-```toml
-[sources.memeriz]
-kind = "mcp"
-description = "My saved memories"
-url = "https://YOUR-WORKSPACE/mcp"
-auth = { bearer = { env = "MEMERIZ_TOKEN" } }
-```
-
-Use `stash tool list <mount>` and `stash tool call <mount> memeriz/search_memory --input '{"query":"release"}'`. memrize.ai stores the records and Stash calls the MCP tools. [Stash MCP source documentation](https://strandsagents.com/docs/user-guide/stash/sources/mcp/)
-
-### Existing desktop helper
-
-If you already use the stdio helper, **Manage existing helper access** controls its shared profile. To keep using it on macOS or Linux, install the project dependencies with `npm ci`, then set `workspace_url` to your deployed HTTPS URL and sign in.
-
-```sh
-workspace_url=https://memory.example.com
-node scripts/desktop-mcp.mjs "$workspace_url" --login
-```
-
-Finish signing in in the browser. Register the helper from the project directory with the MCP client you use.
-
-```sh
-codex mcp add memory-workspace -- node "$PWD/scripts/desktop-mcp.mjs" "$workspace_url"
-claude mcp add --transport stdio memory-workspace -- node "$PWD/scripts/desktop-mcp.mjs" "$workspace_url"
-```
-
-Start a new agent session and ask it to run `search_memory` for a note in the shared profile. The helper is read-only. Run `--login` again when the 30-minute token expires. Use **Access off** in the workspace to revoke desktop access on all computers.
+Follow the [agent guide](docs/agents.md#connect-codex-or-claude-code-to-your-aws-workspace) for the terminal command, connection approval, and Stash configuration.
 
 ## Verify and remove a deployment
 

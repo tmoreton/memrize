@@ -6,14 +6,15 @@ destination=$(CDPATH='' cd -- "$(dirname -- "${1:?Provide a new ZIP path}")" && 
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 folder="$stage/memeriz"
-mkdir -p "$folder"/src "$folder"/public "$folder"/scripts "$folder"/infra "$folder"/test
+mkdir -p "$folder"/src "$folder"/public "$folder"/scripts "$folder"/infra "$folder"/test "$folder"/docs
 cd "$project"
 # Ship only source file types. Never include databases, credentials, dependencies or the release ZIP itself.
 if [ -f .agents/skills/memory-workspace-aws/SKILL.md ]; then
   mkdir -p "$folder/.agents/skills/memory-workspace-aws"
   cp .agents/skills/memory-workspace-aws/SKILL.md "$folder/.agents/skills/memory-workspace-aws/"
 fi
-cp README.md ROADMAP.md LICENSE package.json package-lock.json .gitignore "$folder/"
+cp README.md ROADMAP.md LICENSE THIRD-PARTY-NOTICES.txt package.json package-lock.json .gitignore "$folder/"
+cp docs/agents.md "$folder/docs/"
 cp src/*.js "$folder/src/"
 cp public/*.html public/*.css public/*.js "$folder/public/"
 cp public/*.py "$folder/public/"

@@ -76,6 +76,8 @@
 .manual summary { width: fit-content; padding-block: 14px; cursor: pointer; font-weight: 550; }
 .manual a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .manual pre { margin: 12px 0; padding: 12px 16px; border: 1px solid var(--edge); border-radius: 8px; background: var(--page); overflow-x: auto; font: 13px/1.65 ui-monospace, monospace; }
+.landing footer .github-link { justify-content: center; min-width: 44px; }
+.landing footer .github-link:hover { color: var(--ink); }
 .landing footer { color: var(--muted); font-size: 13px; }
 @media (max-width: 560px) {
   .site-header, .landing footer { padding-block: 10px; }

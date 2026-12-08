@@ -1,5 +1,5 @@
 {
-  "name": "memory-dashboard",
+  "name": "memrize",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -19,5 +19,12 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "aws-jwt-verify": "5.2.1",
     "zod": "4.6.7"
+  },
+  "description": "A shared memory workspace for AI agents, available locally or on AWS.",
+  "license": "Apache-2.0",
+  "homepage": "https://memrize.ai",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tmoreton/memrize.git"
   }
 }
