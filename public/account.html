@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{{heading}} · Memeriz</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/account.css">
+  <script type="module" src="/account.js"></script>
+</head>
+<body class="account-page" data-client="{{client}}" data-endpoint="{{endpoint}}" data-signup="{{signup}}">
+  <header><a class="wordmark" href="/welcome"><span class="brand-mark" aria-hidden="true"></span>Memeriz</a></header>
+  <main>
+    <section class="account-panel" aria-labelledby="heading">
+      <h1 id="heading" tabindex="-1">{{heading}}</h1>
+      <p id="intro"></p>
+      <noscript><p><a href="/auth/managed">Continue with Cognito</a> to access your workspace with JavaScript turned off.</p></noscript>
+      <form id="account-form" method="post" hidden>
+        <div class="field"><label for="email">Email address</label>
+          <input type="email" id="email" name="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
+        </div>
+        <div class="field" id="code-field" hidden><label for="code">Verification code</label>
+          <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code">
+        </div>
+        <div class="field" id="password-field" hidden>
+          <div class="field-heading"><label id="password-label" for="password">Password</label><a id="forgot" href="/forgot-password">Forgot password?</a></div>
+          <div class="password-wrap"><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256">
+            <button type="button" id="reveal" aria-controls="password" aria-label="Show password">Show</button>
+          </div>
+          <p id="requirements" hidden>Use 12 or more characters with uppercase and lowercase letters, a number, and a symbol.</p>
+        </div>
+        <p id="form-error" role="alert" hidden></p>
+        <p id="status" role="status" hidden></p>
+        <button class="button primary" type="submit" id="submit"></button>
+        <button type="button" class="inline-action" id="resend" hidden>Send a new code</button>
+      </form>
+      <p class="account-switch" id="switch"></p>
+    </section>
+  </main>
+</body>
+</html>
