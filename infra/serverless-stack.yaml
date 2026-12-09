@@ -322,6 +322,9 @@ Resources:
             Action: bedrock:InvokeModel
             Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'
           - Effect: Allow
+            Action: s3:ListBucket
+            Resource: !GetAtt WorkspaceFiles.Arn
+          - Effect: Allow
             Action: [s3:GetObject, s3:PutObject]
             Resource: !Sub '${WorkspaceFiles.Arn}/skills/*'
           - Effect: Allow
