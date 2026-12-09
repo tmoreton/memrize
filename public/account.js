@@ -98,7 +98,7 @@ function render(path, notice = '', initial = false) {
 
 async function signedIn(result) {
   if (result.AuthenticationResult?.IdToken) {
-    await accounts.session(result.AuthenticationResult.IdToken);
+    await accounts.session(result.AuthenticationResult.IdToken, result.AuthenticationResult.RefreshToken);
     location.replace('/app');
   } else if (result.ChallengeName === 'NEW_PASSWORD_REQUIRED' && result.Session
       && (!result.ChallengeParameters?.requiredAttributes || result.ChallengeParameters.requiredAttributes === '[]')) {

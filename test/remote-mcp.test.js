@@ -23,12 +23,12 @@ const workNote = 'f8df9436-bf30-4523-9bd3-27b6e8400551';
 const personalNote = '1c57cf00-546f-44e2-8134-f1485d9736c8';
 const otherProfile = '25e999b7-72b3-4aea-b844-5ec80e89e141';
 
-function authFixture() {
+function authFixture(cognito) {
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const jwksCache = new SimpleJwksCache({ fetcher: { fetch: () => assert.fail('Unexpected JWKS request') } });
   jwksCache.addJwks(`${issuer}/.well-known/jwks.json`, { keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'fixture', alg: 'RS256' }] });
   const auth = hostedAuthentication({ origin, domain, userPoolId, clientId: 'browser', desktopClientId: 'desktop',
-    remoteClientId: 'remote' }, { jwksCache });
+    remoteClientId: 'remote' }, { jwksCache, cognito });
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
   function jwt(overrides = {}) {
     const claims = { iss: issuer, sub: user.id, aud: resource, token_use: 'access',
@@ -254,12 +254,57 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
 test('browser session is issued only for a verified browser-client ID token', async () => {
   const { auth, jwt } = authFixture();
   const claims = { aud: 'browser', token_use: 'id', email: user.email, email_verified: true };
-  const cookie = await auth.sessionCookieFor(jwt(claims));
+  const [cookie, clearedRefresh] = await auth.sessionCookieFor(jwt(claims));
+  assert.match(clearedRefresh, /Max-Age=0$/u);
   assert.match(cookie, /^__Host-memory-session=.+; Path=\/; Secure; HttpOnly; SameSite=Lax;/u);
   assert.equal((await auth.user({ headers: { cookie: cookie.split(';')[0] } })).email, user.email);
   for (const change of [{ aud: 'desktop' }, { email_verified: false }, { token_use: 'access' }, { exp: 0 }]) {
     assert.equal(await auth.sessionCookieFor(jwt({ ...claims, ...change })), null);
   }
+});
+
+test('hosted browser sessions renew automatically, stop at 30 days, and sign out independently', async t => {
+  const start = Math.floor(Date.now() / 1000);
+  t.mock.timers.enable({ apis: ['Date'], now: start * 1000 });
+  const claims = { aud: 'browser', token_use: 'id', email: user.email, email_verified: true, auth_time: start };
+  let exchanges = 0, revoked = false;
+  const { auth, jwt } = authFixture({ async send(command) {
+    assert.equal(command.input.ClientId, 'browser');
+    if (command.input.Token) {
+      revoked = true;
+      return {};
+    }
+    exchanges++;
+    if (revoked) throw Object.assign(new Error(), { name: 'NotAuthorizedException' });
+    return { AuthenticationResult: { IdToken: jwt({ ...claims, exp: Math.floor(Date.now() / 1000) + 3600 }) } };
+  } });
+  const grant = 'fixture.device';
+  const [session, refresh] = await auth.sessionCookieFor(jwt({ ...claims, exp: start + 3600 }), grant);
+  const entry = value => value.split(';')[0];
+  const request = (...cookies) => ({ headers: { cookie: cookies.map(entry).join('; ') } });
+  let written;
+  const response = { setHeader(name, value) { assert.equal(name, 'Set-Cookie'); written = value; } };
+  assert.match(refresh, /Secure; HttpOnly; SameSite=Lax; Max-Age=2592000$/u);
+  assert.equal((await auth.user(request(session, refresh), response)).id, user.id);
+  assert.equal(exchanges, 0);
+  t.mock.timers.setTime((start + 3601) * 1000);
+  assert.equal((await auth.user(request(session, refresh), response)).id, user.id);
+  assert.equal(exchanges, 1);
+  assert.match(written, /^__Host-memory-session=.*Max-Age=3600$/u);
+  assert.equal((await auth.user(request(written, refresh), response)).id, user.id);
+  assert.equal(exchanges, 1);
+  t.mock.timers.setTime((start + 30 * 86400 - 10) * 1000);
+  assert.equal((await auth.user(request(refresh), response)).id, user.id);
+  assert.match(written, /Max-Age=10$/u);
+  const late = written;
+  t.mock.timers.setTime((start + 30 * 86400) * 1000);
+  assert.equal(await auth.user(request(late, refresh), response), null);
+  assert.equal(await auth.user(request(refresh), response), null);
+  await auth.signOut(request(refresh), response);
+  assert.ok(written.length === 2 && written.every(value => value.endsWith('Max-Age=0')));
+  assert.ok(!await auth.user(request(late), response));
+  assert.equal(await auth.user(request(refresh), response), null);
+  assert.ok(revoked);
 });
 
 test('simultaneous first visits recover when DynamoDB cancels a default profile transaction', async () => {

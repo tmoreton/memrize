@@ -38,7 +38,10 @@ const accountHeadings = new Map([
   ['/login', 'Welcome back'], ['/signup', 'Create your workspace'], ['/verify-email', 'Check your email'],
   ['/forgot-password', 'Forgot your password?'], ['/reset-password', 'Reset your password'], ['/new-password', 'Choose a password'],
 ]);
-const hostedSessionInput = z.strictObject({ idToken: z.string().min(1).max(3900) });
+const hostedSessionInput = z.union([
+  z.strictObject({ idToken: z.string().min(1).max(3900) }),
+  z.strictObject({ refreshToken: z.string().min(1).max(3900) }),
+]);
 const maxBytes = 32 * 1024;
 const loginInput = z.strictObject({ email, password });
 const invitePassword = z.strictObject({ token: secret, password });
@@ -291,7 +294,7 @@ export function createApp(defaultStore, { hosted } = {}) {
           return response.end(await agentScript(path.slice(1), origin));
         }
         if (path === '/welcome' || path === '/signed-out' || (hosted && path === '/')) {
-          if (path === '/' && await hosted.user(request)) {
+          if (path === '/' && await hosted.user(request, response)) {
             response.writeHead(303, { Location: '/app' });
             return response.end();
           }
@@ -334,7 +337,7 @@ export function createApp(defaultStore, { hosted } = {}) {
             return send(response, 202);
           }
           const data = parse(z.strictObject({ email, code: z.string().regex(/^[0-9]{6,8}$/u) }), await readJson(request));
-          const current = await hosted.user(request);
+          const current = await hosted.user(request, response);
           assert(!current || current.email.toLowerCase() === data.email, 409, 'Sign out of your current account, then reopen this email link.');
           const cookie = await hosted.emailLinks.finish(data.email, data.code, ip);
           response.setHeader('Set-Cookie', cookie);
@@ -342,7 +345,7 @@ export function createApp(defaultStore, { hosted } = {}) {
         }
         if (method === 'GET' && (accountHeadings.has(path) || (hosted.emailLinks && path === '/email-link'))) {
           assert(path !== '/signup' || hosted.publicSignup, 404, 'Public signup is closed.');
-          if ((path === '/login' || path === '/signup') && await hosted.user(request)) {
+          if ((path === '/login' || path === '/signup') && await hosted.user(request, response)) {
             response.writeHead(303, { Location: '/app' });
             return response.end();
           }
@@ -362,8 +365,9 @@ export function createApp(defaultStore, { hosted } = {}) {
         if (method === 'GET' && path === '/auth/managed') return hosted.signIn(response);
         if (method === 'POST' && path === '/api/auth/session') {
           assert(request.headers.origin === origin, 403, 'Use the workspace sign-in page.');
-          const { idToken } = parse(hostedSessionInput, await readJson(request));
-          const cookie = await hosted.sessionCookieFor(idToken);
+          const credentials = parse(hostedSessionInput, await readJson(request));
+          const cookie = credentials.refreshToken ? await hosted.sessionFromRefresh(credentials.refreshToken)
+            : await hosted.sessionCookieFor(credentials.idToken);
           assert(cookie, 401, 'Sign in with a verified workspace account.');
           response.setHeader('Set-Cookie', cookie);
           return send(response, 204);
@@ -371,10 +375,11 @@ export function createApp(defaultStore, { hosted } = {}) {
         if (method === 'GET' && path === '/auth/callback') return await hosted.finishSignIn(request, response, url);
         if (method === 'POST' && path === '/api/auth/logout') {
           parse(empty, await readJson(request));
-          response.setHeader('Set-Cookie', hosted.clearSession);
+          assert(request.headers.origin === origin, 403, 'Sign out from your workspace.');
+          await hosted.signOut(request, response);
           return send(response, 200, { logoutUrl: hosted.logoutUrl });
         }
-        hostedUser = await hosted.user(request);
+        hostedUser = await hosted.user(request, response);
         if (!hostedUser && method === 'GET' && path === '/app') {
           response.writeHead(303, { Location: '/login' });
           return response.end();

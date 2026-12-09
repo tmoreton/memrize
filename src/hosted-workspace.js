@@ -24,7 +24,7 @@ export function createHostedWorkspace(origin = process.env.MEMORY_PUBLIC_ORIGIN)
   const cognito = new CognitoIdentityProviderClient({ region });
   const publicSignup = process.env.MEMORY_PUBLIC_SIGNUP === 'true';
   const linkTable = process.env.MEMORY_EMAIL_LINK_TABLE;
-  const auth = hostedAuthentication({ origin, domain, clientId, userPoolId, desktopClientId, remoteClientId });
+  const auth = hostedAuthentication({ origin, domain, clientId, userPoolId, desktopClientId, remoteClientId }, { cognito });
   return {
     ...auth,
     publicSignup,

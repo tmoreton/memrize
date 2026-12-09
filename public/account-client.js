@@ -26,10 +26,10 @@ export function accountClient(clientId, endpoint, request = fetch) {
     newPassword: (username, password, session) => call('RespondToAuthChallenge', {
       ChallengeName: 'NEW_PASSWORD_REQUIRED', Session: session, ChallengeResponses: { USERNAME: username, NEW_PASSWORD: password },
     }),
-    async session(idToken) {
+    async session(idToken, refreshToken) {
       const response = await request('/api/auth/session', {
         method: 'POST', credentials: 'same-origin', redirect: 'error',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }),
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(refreshToken ? { refreshToken } : { idToken }),
       });
       if (!response.ok) throw new Error('Session failed.');
     },

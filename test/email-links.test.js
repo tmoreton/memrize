@@ -53,7 +53,10 @@ test('email links deliver one challenge, expire, limit attempts and issue a sing
   } };
   const email = 'new@example.test';
   const api = emailLinks({ db, cognito, table: 'test', userPoolId: 'test', clientId: 'test', publicSignup: true, now: () => clock,
-    sessionCookieFor: async token => token === 'verified-token' ? 'verified-cookie' : null });
+    sessionCookieFor: async (token, refresh) => {
+      assert.equal(refresh, 'test-refresh');
+      return token === 'verified-token' ? 'verified-cookie' : null;
+    } });
   await Promise.all([api.start(email, 'a'), api.start(email, 'b')]);
   assert.equal(deliveries, 1);
   await assert.rejects(api.finish('other@example.test', '12345678', 'b'), { status: 400 });

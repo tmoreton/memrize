@@ -23,9 +23,12 @@ try {
   const accounts = accountClient(clientId, 'https://cognito-idp.' + pool.split('_')[0] + '.amazonaws.com', async (url, options) => {
     const response = await fetch(new URL(url, origin), { ...options, headers: { ...options.headers, Origin: origin } });
     if (url === '/api/auth/session') {
-      const session = response.headers.getSetCookie().find(value => value.startsWith('__Host-memory-session='));
+      const cookies = response.headers.getSetCookie();
+      const session = cookies.find(value => value.startsWith('__Host-memory-session='));
+      const refresh = cookies.find(value => value.startsWith('__Host-memory-refresh='));
+      assert.ok(refresh && /; Secure; HttpOnly; SameSite=Lax; Max-Age=[1-9]/u.test(refresh), 'Expected a persistent browser cookie');
       assert.match(session ?? '', /; Secure; HttpOnly; SameSite=Lax/u);
-      cookie = session.split(';')[0];
+      cookie = [session, refresh].map(value => value.split(';')[0]).join('; ');
     }
     return response;
   });
@@ -44,7 +47,7 @@ try {
   const chosen = 'Mz9!' + randomBytes(24).toString('base64url');
   await accounts.newPassword(first.ChallengeParameters.USER_ID_FOR_SRP || account.Username, chosen, first.Session);
   const { AuthenticationResult } = await login(chosen);
-  await accounts.session(AuthenticationResult.IdToken);
+  await accounts.session(AuthenticationResult.IdToken, AuthenticationResult.RefreshToken);
   async function api(path, method = 'GET', body) {
     const response = await fetch(origin + '/api' + path, { method, redirect: 'error',
       headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },

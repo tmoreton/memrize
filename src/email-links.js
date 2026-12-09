@@ -94,12 +94,12 @@ export function emailLinks({ db, table, cognito, userPoolId, clientId, publicSig
       }
       const auth = result.AuthenticationResult;
       if (!auth?.IdToken) throw invalidLink();
-      let cookie = await sessionCookieFor(auth.IdToken);
+      let cookie = await sessionCookieFor(auth.IdToken, auth.RefreshToken);
       // Cognito can issue the first ID token before it updates email_verified after the OTP.
       if (!cookie && auth.RefreshToken) {
         const fresh = await cognito.send(new InitiateAuthCommand({ ClientId: clientId, AuthFlow: 'REFRESH_TOKEN_AUTH',
           AuthParameters: { REFRESH_TOKEN: auth.RefreshToken } }));
-        cookie = await sessionCookieFor(fresh.AuthenticationResult?.IdToken);
+        cookie = await sessionCookieFor(fresh.AuthenticationResult?.IdToken, auth.RefreshToken);
       }
       if (!cookie) throw new EmailLinkError(401, 'Your session could not be verified. Request a new sign-in link.');
       if (!await discard(Key, pending.requestId)) throw invalidLink();
