@@ -30,6 +30,13 @@ sh scripts/package-lambda.sh "$release/workspace.zip"
 if aws cloudformation describe-stacks --region "$region" --stack-name "$stack" >"$release/stack.json" 2>"$release/error"; then
   existing_bucket=$(output AssetsBucket)
   [ "$existing_bucket" = "$bucket" ] || { echo 'Stack name already belongs to another installation.' >&2; exit 1; }
+  legacy=$(output MemoryResourceArn)
+  if [ -n "$legacy" ] && [ "$legacy" != None ]; then
+    mapping=$(aws cloudformation describe-stack-resource --region "$region" --stack-name "$stack" --logical-resource-id PublicationStream --query StackResourceDetail.PhysicalResourceId --output text)
+    state=$(aws lambda get-event-source-mapping --region "$region" --uuid "$mapping" --query State --output text)
+    [ "$state" = Disabled ] || { echo 'Follow the AgentCore migration in docs/storage.md before cutover.' >&2; exit 1; }
+    sh scripts/migrate-agentcore.sh verify
+  fi
   domain=$(aws cloudformation describe-stacks --region "$region" --stack-name "$stack" --query "Stacks[0].Parameters[?ParameterKey=='WorkspaceDomain'].ParameterValue | [0]" --output text)
   [ -z "$domain" ] || { echo 'Use the custom-domain deployment settings for this stack.' >&2; exit 1; }
 else

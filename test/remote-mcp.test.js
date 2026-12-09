@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { test } from 'node:test';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, BatchGetCommand, SearchVectorsCommand, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { SimpleJwksCache } from 'aws-jwt-verify/jwk';
 import { DynamoStore } from '../src/dynamo-store.js';
 import { createGatewayHandler } from '../src/gateway.js';
@@ -60,6 +60,12 @@ function tableFixture() {
       assert.equal(command.input.ConsistentRead, true);
       return { Item: rows.get(key(Key.pk, Key.sk)) };
     }
+    if (command instanceof SearchVectorsCommand) return { SearchResults: [...rows.values()]
+      .filter(row => row.pk + '#' + row.sk.split('#')[1] === values[':scope'] && row.sk.startsWith('MEMORY#'))
+      .map(({ pk, sk }) => ({ Item: { pk, sk } })) };
+    if (command instanceof BatchGetCommand) return { Responses: { fixture: command.input.RequestItems.fixture.Keys
+      .map(({ pk, sk }) => rows.get(key(pk, sk))).filter(Boolean) } };
+    if (command instanceof QueryCommand && values[':start']) return { Items: [] };
     if (command instanceof QueryCommand) return { Items: [...rows.values()]
       .filter(row => row.pk === values[':pk'] && row.sk.startsWith(values[':prefix'])) };
     if (command instanceof TransactWriteCommand) {
@@ -135,7 +141,7 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   const { auth, jwt } = authFixture();
   const { client, rows } = tableFixture();
   const request = endpoint(createGatewayHandler({ apiId: 'workspace', apiDomain,
-    hosted: { ...auth, store: subject => new DynamoStore(client, 'fixture', subject),
+    hosted: { ...auth, store: subject => new DynamoStore(client, 'fixture', subject, async () => [1]),
       user: req => ({ 'fixture=owner': user, 'fixture=other': other })[req.headers.cookie] ?? null },
   }));
   const browser = 'fixture=owner';

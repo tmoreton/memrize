@@ -1,0 +1,43 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Temporary, operator-invoked migration of an existing Memrize workspace to DynamoDB vectors.
+Parameters:
+  TableName: {Type: String}
+  RuntimeRoleName: {Type: String}
+  RuntimeRoleArn: {Type: String}
+  LegacyMemoryArn: {Type: String}
+  LegacyMemoryId: {Type: String}
+  AssetsBucket: {Type: String}
+  ReleaseKey: {Type: String}
+Resources:
+  MigrationAccess:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: !Sub '${AWS::StackName}-copy'
+      Roles: [!Ref RuntimeRoleName]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: dynamodb:Scan
+            Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TableName}'
+          - Effect: Allow
+            Action: bedrock-agentcore:GetMemoryRecord
+            Resource: !Ref LegacyMemoryArn
+          - Effect: Allow
+            Action: bedrock:InvokeModel
+            Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'
+  CopyPage:
+    Type: AWS::Lambda::Function
+    DependsOn: MigrationAccess
+    Properties:
+      Role: !Ref RuntimeRoleArn
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      Handler: src/migrate-agentcore.handler
+      Code: {S3Bucket: !Ref AssetsBucket, S3Key: !Ref ReleaseKey}
+      Timeout: 120
+      MemorySize: 512
+      Environment:
+        Variables: {MEMORY_TABLE: !Ref TableName, LEGACY_MEMORY_ID: !Ref LegacyMemoryId}
+Outputs:
+  FunctionName: {Value: !Ref CopyPage}

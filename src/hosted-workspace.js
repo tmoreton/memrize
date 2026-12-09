@@ -2,11 +2,9 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { AdminCreateUserCommand, CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
 import { emailLinks } from './email-links.js';
-import { BedrockAgentCoreClient } from '@aws-sdk/client-bedrock-agentcore';
 import { S3Client } from '@aws-sdk/client-s3';
 import { CloudSkills } from './skills.js';
-import { AgentCoreStore } from './agentcore-store.js';
-import { AgentCoreRecords } from './agentcore-records.js';
+import { embeddings } from './vector-memory.js';
 import { DynamoStore } from './dynamo-store.js';
 import { hostedAuthentication } from './hosted-auth.js';
 
@@ -21,8 +19,7 @@ export function createHostedWorkspace(origin = process.env.MEMORY_PUBLIC_ORIGIN)
   }
 
   const client = DynamoDBDocumentClient.from(new DynamoDBClient({ region }));
-  const memoryId = process.env.MEMRIZE_AGENTCORE_MEMORY_ID;
-  const records = memoryId && new AgentCoreRecords(new BedrockAgentCoreClient({ region }), memoryId);
+  const embed = embeddings();
   const skills = process.env.MEMRIZE_FILES_BUCKET && new CloudSkills(new S3Client({ region }), process.env.MEMRIZE_FILES_BUCKET);
   const cognito = new CognitoIdentityProviderClient({ region });
   const publicSignup = process.env.MEMORY_PUBLIC_SIGNUP === 'true';
@@ -33,7 +30,7 @@ export function createHostedWorkspace(origin = process.env.MEMORY_PUBLIC_ORIGIN)
     publicSignup,
     emailLinks: linkTable && emailLinks({ db: client, table: linkTable, cognito, userPoolId, clientId, publicSignup, sessionCookieFor: auth.sessionCookieFor }),
     store(userId) {
-      const store = records ? new AgentCoreStore(client, table, userId, records) : new DynamoStore(client, table, userId);
+      const store = new DynamoStore(client, table, userId, embed);
       store.skills = skills;
       return store;
     },

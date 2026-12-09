@@ -1,8 +1,9 @@
+import { embeddings, listVectorMemories, timelineItem, timelineKey } from './vector-memory.js';
 import { candidate, captureId, newConnectionAutoSave, priorCapture } from './auto-save.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { GetCommand, QueryCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
-import { stableId, decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, contentKey, searchTerms, rankMemories } from './workspace-records.js';
+import { stableId, decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, contentKey } from './workspace-records.js';
 
 function fields(row) {
   if (!row) return null;
@@ -12,7 +13,7 @@ function fields(row) {
 
 export function visibleMemory(record, includeEditor = false) {
   if (!record) return null;
-  const { history, editor, autoReceipt, publicationId, agentCoreId, publishedAt, contentDigest, captureSubject, ...memory } = record;
+  const { pk, sk, embedding, memoryScope, history, editor, autoReceipt, publicationId, agentCoreId, publishedAt, contentDigest, captureSubject, ...memory } = record;
   return includeEditor ? { ...memory, ...(autoReceipt && { autoReceipt }), lastEditor: editor ?? null } : memory;
 }
 
@@ -31,7 +32,8 @@ const memoryKey = (profileId, id) => `${memoryPrefix(profileId)}${id}`;
 const remotePrefix = 'REMOTE_CONNECTION#';
 const remoteKey = id => `${remotePrefix}${id}`;
 export class DynamoStore {
-  constructor(client, table, userId) {
+  constructor(client, table, userId, embed = embeddings()) {
+    this.embed = embed;
     this.client = client;
     this.table = table;
     this.userId = userId;
@@ -62,7 +64,24 @@ export class DynamoStore {
     return { Put: { TableName: this.table, Item: { ...this.key(sk), ...item }, ConditionExpression: 'attribute_not_exists(sk)' } };
   }
 
-  async transact(TransactItems) {
+  async transact(operations, previous) {
+    const TransactItems = [...operations];
+    // Imports contain at most 25 notes. Bound embedding concurrency within each transaction.
+    for (let start = 0; start < operations.length; start += 4) {
+      await Promise.all(operations.slice(start, start + 4).map(async (operation, i) => {
+        const item = operation.Put?.Item;
+        if (!item?.sk.startsWith('MEMORY#')) return;
+        const profile = item.sk.split('#')[1];
+        const next = { ...item, memoryScope: this.pk + '#' + profile,
+          embedding: await this.embed(item.title + '\n' + item.body) };
+        TransactItems[start + i] = { Put: { ...operation.Put, Item: next } };
+        const entry = timelineItem(this.pk, profile, item);
+        TransactItems.push({ Put: { TableName: this.table, Item: entry } });
+        if (previous && timelineKey(profile, previous) !== entry.sk) {
+          TransactItems.push({ Delete: { TableName: this.table, Key: this.key(timelineKey(profile, previous)) } });
+        }
+      }));
+    }
     try {
       await this.client.send(new TransactWriteCommand({ TransactItems }));
       return true;
@@ -240,9 +259,7 @@ export class DynamoStore {
   }
 
   undoCapture(profileId, id, receipt) {
-    return this.transact([{ Delete: { TableName: this.table, Key: this.key(memoryKey(profileId, id)),
-      ConditionExpression: '#v = :one AND autoReceipt = :receipt', ExpressionAttributeNames: { '#v': 'version' },
-      ExpressionAttributeValues: { ':one': 1, ':receipt': receipt } } }]);
+    return this.deleteMemory(profileId, id, receipt);
   }
 
   async revokeRemoteConnection(id, now) {
@@ -270,12 +287,9 @@ export class DynamoStore {
     return written ? { id, name } : null;
   }
 
-  async listMemories(profileId, { query, kind, limit, offset, includeEditor = false }) {
-    const rows = (await this.readPrefix(memoryPrefix(profileId))).filter(row => !kind || row.kind === kind);
-    const matches = query ? rankMemories(rows, searchTerms(query))
-      : rows.sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id));
-    const end = offset + limit;
-    return { items: matches.slice(offset, end).map(row => summarizeMemory(visibleMemory(row, includeEditor))), nextOffset: matches.length > end ? end : null };
+  async listMemories(profileId, options) {
+    const { rows, nextOffset } = await listVectorMemories(this, profileId, options);
+    return { items: rows.map(row => summarizeMemory(visibleMemory(row, options.includeEditor))), nextOffset };
   }
 
   async exportPage(profileId, after) {
@@ -285,11 +299,9 @@ export class DynamoStore {
       ExpressionAttributeValues: { ':pk': this.pk, ':prefix': memoryPrefix(profileId) },
       ...(after ? { ExclusiveStartKey: this.key(memoryKey(profileId, after)) } : {}),
     }));
-    const items = await Promise.all(Items.map(async row => visibleMemory(await this.hydrate(profileId, fields(row)))));
+    const items = Items.map(row => visibleMemory(fields(row)));
     return { items: items.filter(Boolean), next: LastEvaluatedKey?.sk.slice(memoryPrefix(profileId).length) ?? null };
   }
-
-  hydrate(_profileId, row) { return row; }
 
   async memory(profileId, id, includeEditor = false) { return visibleMemory(await this.read(memoryKey(profileId, id)), includeEditor); }
 
@@ -407,11 +419,17 @@ export class DynamoStore {
     put.Put.ConditionExpression = '#version = :version';
     put.Put.ExpressionAttributeNames = { '#version': 'version' };
     put.Put.ExpressionAttributeValues = { ':version': input.version };
-    return await this.transact([...checks, put]) ? memory : null;
+    return await this.transact([...checks, put], row) ? memory : null;
   }
 
-  deleteMemory(profileId, id) {
-    return this.transact([{ Delete: { TableName: this.table, Key: this.key(memoryKey(profileId, id)),
-      ConditionExpression: 'attribute_exists(sk)' } }]);
+  async deleteMemory(profileId, id, receipt) {
+    const key = this.key(memoryKey(profileId, id));
+    const row = await this.read(key.sk);
+    if (!row || (receipt && row.version !== 1)) return false;
+    return this.transact([{ Delete: { TableName: this.table, Key: key,
+      ConditionExpression: '#v = :v' + (receipt ? ' AND autoReceipt = :receipt' : ''),
+      ExpressionAttributeNames: { '#v': 'version' },
+      ExpressionAttributeValues: { ':v': row.version, ...(receipt && { ':receipt': receipt }) } } },
+      { Delete: { TableName: this.table, Key: this.key(timelineKey(profileId, row)) } }]);
   }
 }
