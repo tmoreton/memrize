@@ -21,6 +21,7 @@ const assets = new Map([
   ['/chatgpt', ['chatgpt.html', 'text/html; charset=utf-8']],
   ['/chatgpt.js', ['chatgpt.js', 'text/javascript; charset=utf-8']],
   ['/memory-text.js', ['memory-text.js', 'text/javascript; charset=utf-8']],
+  ['/skill-bundle.js', ['skill-bundle.js', 'text/javascript; charset=utf-8']],
   ['/site-tools.js', ['site-tools.js', 'text/javascript; charset=utf-8']],
   ['/setup.js', ['setup.js', 'text/javascript; charset=utf-8']],
   ['/landing.js', ['landing.js', 'text/javascript; charset=utf-8']],
@@ -539,7 +540,7 @@ export function createApp(defaultStore, { hosted } = {}) {
       }
       if (method === 'GET' && path === '/api/connections') return send(response, 200, { connections: await store.grants(user.id) });
       if (method === 'DELETE' && parts[1] === 'connections' && parts.length === 3) {
-        assert(await store.revokeGrant(user.id, parse(id, parts[2]), now), 404, 'Connection not found.');
+        assert(await store.revokeGrant(user.id, parse(id, parts[2])), 404, 'Connection not found.');
         return send(response, 204);
       }
       if (parts[1] === 'profiles' && parts.length >= 4) {
@@ -547,7 +548,9 @@ export function createApp(defaultStore, { hosted } = {}) {
         const profile = await store.profile(user.id, profileId, parts[3] === 'agent-access');
         assert(profile, 404, 'Profile not found.');
         if (parts[3] === 'skills' && store.skills) {
-          if (parts.length === 4 && method === 'GET') return send(response, 200, { skills: await store.skills.list(user.id, profileId) });
+          if (parts.length === 4 && method === 'GET') {
+            return send(response, 200, { skills: await store.skills.list(user.id, profileId, { details: url.searchParams.get('details') === '1' }) });
+          }
           if (parts.length === 4 && method === 'POST') {
             const bundle = parse(publishableSkill, await readJson(request, 300 * 1024));
             return send(response, 201, await store.skills.publish(user.id, profileId, bundle));

@@ -67,6 +67,10 @@ export class Store {
         token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
         revoked_at INTEGER
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS revoked_grants (
+        id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL UNIQUE
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS stash_imports (
         profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, id TEXT NOT NULL,
         digest TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY (profile_id, id)
@@ -74,6 +78,10 @@ export class Store {
       CREATE INDEX IF NOT EXISTS grants_by_profile ON grants(profile_id, created_at DESC);
     `);
     this.transaction(() => {
+      // Preserve consumed approval IDs and token fingerprints when upgrading older workspaces.
+      this.db.exec(`INSERT INTO revoked_grants (id, profile_id, token_hash)
+        SELECT id, profile_id, token_hash FROM grants WHERE revoked_at IS NOT NULL;
+        DELETE FROM grants WHERE revoked_at IS NOT NULL`);
       if (!this.db.prepare('PRAGMA table_info(memories)').all().some(c => c.name === 'stash_ref')) {
         this.db.exec('ALTER TABLE memories ADD COLUMN stash_ref TEXT');
       }
@@ -430,7 +438,8 @@ export class Store {
       const insert = this.db.prepare(`INSERT INTO grants (id, profile_id, label, permission, token_hash, created_at, expires_at, can_edit, auto_save)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
       for (const { id, hash } of grants) {
-        if (this.db.prepare('SELECT 1 FROM grants WHERE id = ? OR token_hash = ?').get(id, hash)) return false;
+        if (this.db.prepare(`SELECT 1 FROM grants WHERE id = ? OR token_hash = ?
+          UNION ALL SELECT 1 FROM revoked_grants WHERE id = ? OR token_hash = ?`).get(id, hash, id, hash)) return false;
       }
       for (const { id, label, permission, hash, autoSave } of grants) {
         insert.run(id, profileId, label, permission === 'edit' ? 'write' : permission, hash, now, expiresAt, Number(permission === 'edit'), Number(newConnectionAutoSave(permission, autoSave)));
@@ -442,7 +451,8 @@ export class Store {
 
   grants(userId) {
     return this.db.prepare(`SELECT ${grantColumns}, p.name AS profileName FROM grants g
-      JOIN profiles p ON p.id = g.profile_id WHERE p.user_id = ? ORDER BY g.created_at DESC, g.rowid DESC`).all(userId);
+      JOIN profiles p ON p.id = g.profile_id WHERE p.user_id = ? AND g.revoked_at IS NULL
+      ORDER BY g.created_at DESC, g.rowid DESC`).all(userId);
   }
 
   grant(hash, now) {
@@ -450,8 +460,14 @@ export class Store {
       WHERE g.token_hash = ? AND g.revoked_at IS NULL AND g.expires_at > ?`).get(hash, now);
   }
 
-  revokeGrant(userId, id, now) {
-    return this.db.prepare(`UPDATE grants SET revoked_at = COALESCE(revoked_at, ?)
-      WHERE id = ? AND profile_id IN (SELECT id FROM profiles WHERE user_id = ?)`).run(now, id, userId).changes > 0;
+  revokeGrant(userId, id) {
+    return this.transaction(() => {
+      const grant = this.db.prepare(`DELETE FROM grants WHERE id = ?
+        AND profile_id IN (SELECT id FROM profiles WHERE user_id = ?) RETURNING profile_id, token_hash`).get(id, userId);
+      if (!grant) return !!this.db.prepare(`SELECT 1 FROM revoked_grants r JOIN profiles p ON p.id = r.profile_id
+        WHERE r.id = ? AND p.user_id = ?`).get(id, userId);
+      this.db.prepare('INSERT INTO revoked_grants (id, profile_id, token_hash) VALUES (?, ?, ?)').run(id, grant.profile_id, grant.token_hash);
+      return true;
+    });
   }
 }

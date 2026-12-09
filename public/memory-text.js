@@ -9,3 +9,17 @@ export function sameCaption(title, text) {
   const caption = value => value.replace(/\s+/gu, ' ').trim().replace(/[.!?]$/u, '');
   return caption(title) === caption(text);
 }
+
+// Only reformat a complete source list. Unrecognized memory text stays verbatim.
+export function splitSources(body) {
+  const block = /(?:^|\r?\n)Sources:?\r?\n([\s\S]+)$/iu.exec(body);
+  if (!block) return null;
+  const sources = [];
+  for (const line of block[1].trimEnd().split(/\r?\n/u)) {
+    const match = /^[-*]\s+(?:(.*?)\s+)?(https?:\/\/\S+)(?:\s+·\s+(.+))?$/iu.exec(line);
+    if (!match || !URL.canParse(match[2])) return null;
+    const [, detail, url, title] = match;
+    sources.push({ detail, url, title: title || url });
+  }
+  return { text: body.slice(0, block.index).trimEnd(), sources };
+}

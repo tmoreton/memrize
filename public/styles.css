@@ -96,7 +96,9 @@ h1 { font-family: var(--serif); font-weight: 500; letter-spacing: -.045em; line-
 input, textarea, select { color: var(--ink); background: var(--surface); border: 1px solid var(--edge); border-radius: 9px; padding: 9px 11px; min-height: 41px; min-width: 0; }
 input::placeholder, textarea::placeholder { color: var(--muted); }
 .select-field select { height: 45px; }
-.list-meta { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 7px; }
+.list-meta { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; margin: 18px 0 7px; }
+.skill-files { display: grid; gap: 12px; min-width: 0; }
+.skill-preview { margin: 0; max-height: 35dvh; overflow: auto; padding: 12px; border-radius: 8px; background: var(--page); font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .list-label { color: var(--muted); font-size: 12px; }
 .export-menu { position: relative; }
 .export-menu summary { cursor: pointer; }
@@ -112,7 +114,13 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .row-preview { color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
 .badge { justify-self: start; display: inline-block; border: 1px solid var(--edge); border-radius: 5px; padding: 2px 6px; font-size: 11px; color: var(--muted); }
 .memory-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
-.memory-details { display: grid; gap: 16px; }
+.memory-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.memory-sources h3 { font-size: 14px; margin: 0 0 10px; }
+.memory-sources ul { margin: 0; padding: 0; list-style: none; }
+.memory-sources li { display: grid; gap: 3px; padding-block: 10px; border-top: 1px solid var(--edge); }
+.memory-sources li:last-child { padding-bottom: 0; }
+.memory-sources a { width: fit-content; max-width: 100%; overflow-wrap: anywhere; line-height: 1.5; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--muted); }
+.memory-sources .meta { font-size: 12px; }
 .load-more { margin-top: 13px; }
 .empty { padding: 65px 18px; text-align: center; }
 .empty strong { display: block; font: 400 26px/1.2 var(--serif); letter-spacing: -.04em; margin-bottom: 7px; }
@@ -128,12 +136,14 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .auth-form { display: grid; gap: 13px; }
 .auth-form label, .dialog-field { display: grid; gap: 6px; font-weight: 570; }
 .auth-form button { margin-top: 2px; }
-dialog { width: min(94vw, 555px); max-height: 90dvh; overflow: auto; color: var(--ink); background: var(--surface); border: 1px solid var(--edge); border-radius: 17px; padding: 22px; box-shadow: 0 20px 70px var(--overlay); }
+dialog { width: min(calc(100% - 24px), 600px); max-height: calc(100dvh - 32px); overflow: auto; color: var(--ink); background: var(--surface); border: 1px solid var(--edge); border-radius: 17px; padding: clamp(16px, 4vw, 24px); box-shadow: 0 20px 70px var(--overlay); }
 dialog::backdrop { background: var(--overlay); }
 .dialog-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; overflow-wrap: anywhere; }
 .dialog-header h2 { font-size: 22px; letter-spacing: -.035em; }
+.dialog-header h2:focus { outline: none; }
 .dialog-header p { margin-top: 5px; }
-.dialog-content { padding: 16px 0; display: grid; gap: 13px; }
+.dialog-content { padding-block: 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.dialog-content:empty { padding-block: 10px; }
 .dialog-field > :is(input, select, textarea) { width: 100%; }
 .dialog-field > :is(input, select) { height: 44px; }
 .dialog-field:has(> select) { position: relative; }
@@ -143,8 +153,12 @@ dialog::backdrop { background: var(--overlay); }
   border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none;
 }
 .dialog-field textarea { resize: vertical; min-height: 135px; line-height: 1.5; }
-.dialog-actions, .dialog-extra { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-.dialog-extra:not(:empty) { float: left; justify-content: flex-start; }
+.dialog-footer, .dialog-extra, .dialog-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
+.dialog-footer { gap: 12px 16px; padding-top: 16px; border-top: 1px solid var(--edge); }
+.dialog-extra { flex: 1 1 max-content; }
+.dialog-extra:empty { display: none; }
+.dialog-actions { margin-inline-start: auto; justify-content: flex-end; }
+.dialog-footer .button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; padding-block: 7px; }
 .form-error { font-size: 13px; line-height: 1.45; margin-bottom: 8px; }
 .copy-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; }
 .copy-field input, .copy-field textarea { font: 12px 'IBM Plex Mono', monospace; width: 100%; }
@@ -162,7 +176,6 @@ dialog::backdrop { background: var(--overlay); }
 }
 @media (max-width: 365px) {
   .page-heading { flex-wrap: wrap; }
-  .dialog-extra:not(:empty) { float: none; margin-bottom: 8px; }
 }
 .prompt-control { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .prompt-control details { flex: 1 1 90px; min-width: 0; color: var(--muted); }
@@ -171,8 +184,12 @@ dialog::backdrop { background: var(--overlay); }
 .prompt-control summary, .setup-details summary { cursor: pointer; font-size: 13px; }
 .prompt-control textarea { display: block; width: 100%; height: 135px; margin-top: 10px; padding: 9px; border: 1px solid var(--edge); border-radius: 8px; background: var(--page); color: var(--ink); font: 12px/1.5 ui-monospace, monospace; resize: vertical; }
 .setup-details > div { display: grid; gap: 12px; padding-block: 12px 0; }
-.connection-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-@media (max-width: 480px) { .connection-row { grid-template-columns: 1fr; } }
+.connection-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.connection-list { container-type: inline-size; }
+@container (max-width: 640px) {
+  .connection-row { grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 12px; }
+  .connection-actions { justify-content: flex-start; }
+}
 .setup-instructions { display: grid; gap: 18px; min-width: 0; }
 #page-title:focus { outline: 0; }
 #setup-page { max-width: 440px; }
@@ -203,7 +220,7 @@ dialog::backdrop { background: var(--overlay); }
 .copy-field textarea[readonly] { min-height: 76px; }
 
 #page-description .text-button { margin-inline-start: 6px; }
-.file-actions { display: flex; align-items: center; gap: 3px; }
+.file-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .version-entry { border-top: 1px solid var(--edge); padding-top: 10px; }
 .version-entry summary { cursor: pointer; font-weight: 600; }
 .version-entry summary .meta { display: block; font-size: 12px; font-weight: 400; margin: 3px 0 0 15px; }

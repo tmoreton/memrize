@@ -2,7 +2,7 @@ import { embeddings, listVectorMemories, timelineItem, timelineKey } from './vec
 import { candidate, captureId, newConnectionAutoSave, priorCapture } from './auto-save.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { GetCommand, QueryCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand, QueryCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
 import { stableId, decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, contentKey } from './workspace-records.js';
 
 function fields(row) {
@@ -179,7 +179,7 @@ export class DynamoStore {
   }
 
   async remoteConnections() {
-    const connections = await this.readPrefix(remotePrefix);
+    const connections = await this.readPrefix(remotePrefix, { FilterExpression: 'attribute_not_exists(revokedAt)' });
     return connections.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
   }
 
@@ -264,11 +264,10 @@ export class DynamoStore {
 
   async revokeRemoteConnection(id, now) {
     try {
-      await this.client.send(new UpdateCommand({
-        TableName: this.table, Key: this.key(remoteKey(id)),
+      // Keep the consumed ID to prevent reusing an old project approval.
+      await this.client.send(new PutCommand({
+        TableName: this.table, Item: { ...this.key(remoteKey(id)), revokedAt: now },
         ConditionExpression: 'attribute_exists(sk)',
-        UpdateExpression: 'SET revokedAt = if_not_exists(revokedAt, :now)',
-        ExpressionAttributeValues: { ':now': now },
       }));
       return true;
     } catch (error) {

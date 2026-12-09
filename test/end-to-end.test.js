@@ -239,6 +239,9 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   assert.equal(receipts.find(c => c.id === laptopGrant.connection.id).sampleSearchId, sample.id);
   assert.equal(receipts.find(c => c.id === desktopGrant.connection.id).sampleSearchAt, null);
   assert.equal((await api(`/connections/${laptopGrant.connection.id}`, { ...owner, method: 'DELETE' })).status, 204);
+  assert.equal((await api(`/connections/${laptopGrant.connection.id}`, { ...owner, method: 'DELETE' })).status, 204);
+  const remaining = (await api('/connections', owner)).data.connections.map(row => row.id);
+  assert.ok(!remaining.includes(laptopGrant.connection.id) && remaining.includes(desktopGrant.connection.id));
   assert.equal((await api('/agent/memories', { bearer: laptopGrant.token })).status, 401);
   await assert.rejects(laptop.listTools(), { code: 401 });
   assert.equal((await api('/agent/memories', { bearer: desktopGrant.token })).status, 200);
@@ -264,11 +267,25 @@ test('file-backed records and keyword index survive a restart', async t => {
   const owner = store.acceptInvite(hash, 'unused-in-storage-test', digest(token()), now, now + 5000);
   const { id } = store.profiles(owner.id)[0];
   const record = store.createMemory(id, original, 'user', owner.email, now);
+  const legacyHash = digest(token()), activeHash = digest(token());
+  const connection = { label: 'Project agent', permission: 'read' };
+  const legacy = store.createGrant(id, connection, legacyHash, now, now + 5000);
+  const active = store.createGrant(id, connection, activeHash, now, now + 5000);
+  store.db.prepare('UPDATE grants SET revoked_at = ? WHERE id = ?').run(now, legacy.id);
   store.close();
   store = new Store(db);
   try {
     assert.equal(store.memory(id, record.id).body, original.body);
     assert.equal(store.listMemories(id, { query: 'release', offset: 0, limit: 10 }).items[0].id, record.id);
+    assert.deepEqual(store.grants(owner.id).map(g => g.id), [active.id]);
+    assert.equal(store.revokeGrant(owner.id, active.id), true);
+    assert.equal(store.revokeGrant(owner.id, active.id), true);
+    assert.deepEqual(store.grants(owner.id), []);
+    assert.equal(store.db.prepare('SELECT count(*) AS n FROM grants').get().n, 0);
+    for (const [grant, hash] of [[legacy, legacyHash], [active, activeHash]]) {
+      assert.equal(store.grant(hash, now), undefined);
+      assert.equal(store.createProjectGrants(id, [{ ...connection, id: grant.id, hash }], now, now + 5000), false);
+    }
   } finally {
     store.close();
   }

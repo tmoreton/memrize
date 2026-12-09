@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { test } from 'node:test';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, BatchGetCommand, SearchVectorsCommand, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, BatchGetCommand, SearchVectorsCommand, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { SimpleJwksCache } from 'aws-jwt-verify/jwk';
 import { DynamoStore } from '../src/dynamo-store.js';
 import { createGatewayHandler } from '../src/gateway.js';
@@ -67,7 +67,15 @@ function tableFixture() {
       .map(({ pk, sk }) => rows.get(key(pk, sk))).filter(Boolean) } };
     if (command instanceof QueryCommand && values[':start']) return { Items: [] };
     if (command instanceof QueryCommand) return { Items: [...rows.values()]
-      .filter(row => row.pk === values[':pk'] && row.sk.startsWith(values[':prefix'])) };
+      .filter(row => row.pk === values[':pk'] && row.sk.startsWith(values[':prefix']))
+      .filter(row => command.input.FilterExpression !== 'attribute_not_exists(revokedAt)' || !('revokedAt' in row)) };
+    if (command instanceof PutCommand) {
+      const { Item, ConditionExpression } = command.input;
+      assert.equal(ConditionExpression, 'attribute_exists(sk)');
+      if (!rows.has(key(Item.pk, Item.sk))) throw Object.assign(new Error('Missing record'), { name: 'ConditionalCheckFailedException' });
+      save(Item);
+      return {};
+    }
     if (command instanceof TransactWriteCommand) {
       assert.equal(TransactItems.length, 2);
       const share = TransactItems[0].Update;
@@ -111,10 +119,6 @@ function tableFixture() {
         row.deviceHashes.add(values[':hash']);
         return {};
       }
-      assert.equal(command.input.ConditionExpression, 'attribute_exists(sk)');
-      if (!row) throw Object.assign(new Error('Missing record'), { name: 'ConditionalCheckFailedException' });
-      row.revokedAt ??= values[':now'];
-      return {};
     }
     assert.fail('Unexpected DynamoDB command');
   };
@@ -212,7 +216,12 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   assert.equal((await listWithReference(user.id, reference)).status, 403);
   assert.equal((await request(setupUrl, { browser })).status, 404);
   const listed = await request(path, { browser });
-  assert.equal(listed.data.connections.length, 3);
+  assert.deepEqual(new Set(listed.data.connections.map(c => c.id)), new Set([workConnection.connection.id, personalConnection.connection.id]));
+  const marker = rows.get(`USER#${user.id}/REMOTE_CONNECTION#${tokenGrant.data.connection.id}`);
+  assert.deepEqual(Object.keys(marker).sort(), ['pk', 'revokedAt', 'sk']);
+  const legacyKey = 'REMOTE_CONNECTION#legacy';
+  rows.set(`USER#${user.id}/${legacyKey}`, { pk: `USER#${user.id}`, sk: legacyKey, label: 'Previously revoked', revokedAt: 1 });
+  assert.deepEqual((await request(path, { browser })).data.connections, listed.data.connections);
   assert.ok(listed.data.connections.every(connection => !('key' in connection) && !('tokenHash' in connection)));
   assert.deepEqual((await request(path, { browser: 'fixture=other' })).data.connections, []);
 
@@ -241,6 +250,8 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   assert.equal((await rpc(`${workConnection.connection.id}.${'x'.repeat(43)}`, 'tools/list', {})).status, 403);
   assert.equal((await request(`${path}/${workConnection.connection.id}`, { method: 'DELETE', browser: 'fixture=other' })).status, 404);
   assert.equal((await request(`${path}/${workConnection.connection.id}`, { method: 'DELETE', browser })).status, 204);
+  assert.equal((await request(`${path}/${workConnection.connection.id}`, { method: 'DELETE', browser })).status, 204);
+  assert.deepEqual((await request(path, { browser })).data.connections.map(c => c.id), [personalConnection.connection.id]);
   assert.equal((await deviceTools(deviceKey)).status, 403);
   assert.equal((await request(devicePath, approve)).status, 404);
   assert.equal((await search(workConnection.key)).status, 403);

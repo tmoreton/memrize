@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AdminCreateUserCommand, AdminDeleteUserCommand, InitiateAuthCommand, RespondToAuthChallengeCommand,
   CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
 import { accountClient } from '../public/account-client.js';
+import { registerMemoryTools } from '../public/site-tools.js';
 import { recallNotes, recallQuestions } from './recall-examples.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -48,9 +49,9 @@ try {
   await accounts.newPassword(first.ChallengeParameters.USER_ID_FOR_SRP || account.Username, chosen, first.Session);
   const { AuthenticationResult } = await login(chosen);
   await accounts.session(AuthenticationResult.IdToken, AuthenticationResult.RefreshToken);
-  async function api(path, method = 'GET', body) {
+  async function api(path, method = 'GET', body, headers = {}) {
     const response = await fetch(origin + '/api' + path, { method, redirect: 'error',
-      headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
+      headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json', ...headers },
       body: body && JSON.stringify(body) });
     assert.ok(response.ok, `${method} ${path}: ${response.status}`);
     return response.status === 204 ? null : response.json();
@@ -178,8 +179,53 @@ try {
   assert.ok(!(await writer.listTools()).tools.some(t => t.name === 'auto_save_memory'));
   assert.ok((await capture('I prefer light mode.')).isError);
   console.log('Live default auto-save, explicit opt-out, simultaneous capture, deduplication, conflict protection, scope, source, undo and disable passed.');
+  // The same question should return different answers when both profiles have a matching fact.
+  const personal = profiles.find(p => p.name === 'Personal');
+  async function share(profile) {
+    const controller = new AbortController();
+    const tools = new Map();
+    await registerMemoryTools({ registerTool: tool => tools.set(tool.name, tool.execute) }, {
+      profile, api: (path, method, body) => api(path, method, body, { 'X-Memrize-Client': 'chatgpt' }),
+      allowDrafts: true, autoSave: true, onCapture() {}, signal: controller.signal,
+    });
+    return { tools, controller };
+  }
+  const workShare = await share(work);
+  const workFact = 'My cat is named Clover.';
+  const personalFact = 'My cat is named Saffron.';
+  const question = "What's my cat's name?";
+  const workSave = await workShare.tools.get('auto_save_memory')({ statement: workFact });
+  assert.equal(workSave.status, 'saved');
+  cleanup.push(() => api(path + '/memories/' + workSave.id, 'DELETE'));
+  const personalWriter = await agent('write', personal.id);
+  const personalSave = (await personalWriter.client.callTool({
+    name: 'auto_save_memory', arguments: { statement: personalFact },
+  })).structuredContent;
+  assert.equal(personalSave.status, 'saved');
+  cleanup.push(() => api('/profiles/' + personal.id + '/memories/' + personalSave.id, 'DELETE'));
+  assert.notEqual(workSave.id, personalSave.id);
+  for (const [client, expected, excluded] of [[paired[1], workSave.id, personalSave.id], [other, personalSave.id, workSave.id]]) {
+    const { results } = (await search(client, question)).structuredContent;
+    assert.equal(results[0]?.id, expected);
+    assert.ok(results.every(row => row.id !== excluded));
+  }
+  workShare.controller.abort();
+  await assert.rejects(workShare.tools.get('search_memory')({ query: question }), { name: 'AbortError' });
+  const personalShare = await share(personal);
+  try {
+    assert.equal((await personalShare.tools.get('memrize_profile')({})).profile, 'Personal');
+    const { results } = await personalShare.tools.get('search_memory')({ query: question });
+    assert.equal(results[0]?.id, personalSave.id);
+    assert.ok(results.every(row => row.id !== workSave.id));
+    assert.equal((await personalShare.tools.get('get_memory')({ id: personalSave.id })).body, personalFact);
+  } finally {
+    personalShare.controller.abort();
+  }
+  console.log('Browser-to-MCP and MCP-to-browser recall, conflicting facts in two populated profiles, and stop-sharing passed.');
   await revoke();
+  assert.ok(!(await api('/remote-connections')).connections.some(connection => connection.id === readerId));
   await assert.rejects(reader.listTools());
+  assert.equal((await search(paired[1], question)).structuredContent.results[0]?.id, workSave.id);
   // Let these records age out of the recent-write fallback to exercise actual index retrieval.
   await new Promise(resolve => setTimeout(resolve, Math.max(0, seededAt + 65000 - Date.now())));
   for (const [question, expected] of recallQuestions) {

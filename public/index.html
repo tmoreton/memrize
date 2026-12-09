@@ -56,17 +56,16 @@
         <section id="memories-page" aria-label="Memories">
           <div class="toolbar">
             <label class="search-field"><span class="search-icon" aria-hidden="true"></span><input type="search" id="search" placeholder="Search memories…" aria-label="Search memories" maxlength="200"></label>
-            <label class="select-field"><span class="sr-only">Memory type</span><select id="kind-filter"><option value="">All types</option><option>Note</option><option>Preference</option><option>Fact</option><option>Workflow</option></select></label>
+            <label class="select-field"><span class="sr-only">Memory type</span><select id="kind-filter"><option value="">All types</option></select></label>
           </div>
           <div class="list-meta"><div id="list-label" class="list-label" role="status"></div>
             <div class="file-actions"><input type="file" id="import-file" accept=".json,application/json" hidden>
-              <button type="button" class="text-button" id="skills">Skills</button>
               <details class="export-menu" id="import-menu">
-                <summary class="text-button">Import</summary>
-                <div class="export-options"><button type="button" id="import">Profile JSON</button><button type="button" id="import-stash">Stash notes</button></div>
+                <summary class="text-button">Import memories</summary>
+                <div class="export-options"><button type="button" id="import">Memrize JSON</button><button type="button" id="import-stash">Stash notes</button></div>
               </details>
               <details class="export-menu" id="export-menu">
-                <summary class="text-button">Export</summary>
+                <summary class="text-button">Export memories</summary>
                 <div class="export-options"><button type="button" id="export-markdown">Download Markdown</button><button type="button" id="export-json">Download JSON</button></div>
               </details></div>
           </div>
@@ -81,11 +80,13 @@
   </div>
   <dialog id="dialog" aria-labelledby="dialog-title">
     <form id="dialog-form">
-      <div class="dialog-header"><div><h2 id="dialog-title"></h2><p id="dialog-description" class="muted" hidden></p></div><button class="icon-button" id="dialog-close" type="button" aria-label="Close">×</button></div>
+      <div class="dialog-header"><div><h2 id="dialog-title" tabindex="-1"></h2><p id="dialog-description" class="muted" hidden></p></div><button class="icon-button" id="dialog-close" type="button" aria-label="Close">×</button></div>
       <div id="dialog-content" class="dialog-content"></div>
       <p id="dialog-error" class="form-error" role="alert" hidden></p>
-      <div id="dialog-extra" class="dialog-extra"></div>
-      <div class="dialog-actions"><button id="dialog-cancel" type="button" class="button secondary">Cancel</button><button id="dialog-submit" type="submit" class="button primary">Save</button></div>
+      <div class="dialog-footer">
+        <div id="dialog-extra" class="dialog-extra"></div>
+        <div class="dialog-actions"><button id="dialog-cancel" type="button" class="button secondary">Cancel</button><button id="dialog-submit" type="submit" class="button primary">Save</button></div>
+      </div>
     </form>
   </dialog>
 </body>

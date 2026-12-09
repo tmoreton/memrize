@@ -1,9 +1,10 @@
-import { sameCaption, titleFromBody } from './memory-text.js';
+import { skillRows, skillFromText, skillFromFolder, encodeSkillText, decodeSkillFile } from './skill-bundle.js';
+import { sameCaption, splitSources, titleFromBody } from './memory-text.js';
 import { chatgptPrompt, projectSetup, projectRequest, hostedSetup, pairingRequest, privateFilePrompt, promptControl, serverName } from './setup.js';
 
 const $ = selector => document.querySelector(selector);
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
-const app = { profiles: [], profileId: null, page: 'memories', items: [], nextOffset: null, hosted: false, desktop: false, remote: false };
+const app = { profiles: [], profileId: null, page: 'memories', items: [], skillPins: [], visibleCount: 16, nextOffset: null, hosted: false, desktop: false, remote: false };
 let invitation = new URLSearchParams(location.hash.slice(1)).get('invite');
 let activeDialog;
 let searchTimer;
@@ -89,8 +90,10 @@ async function openWorkspace(user) {
     app.page = 'memories';
   }
   app.items = [];
+  app.skillPins = [];
+  app.nextOffset = null;
   $('#search').value = '';
-  $('#kind-filter').value = '';
+  $('#kind-filter').replaceChildren(...options([['', 'All types'], ...profileKinds().map(kind => [kind, kind])]));
   $('#account-email').textContent = user.email;
   $('#account-role').textContent = user.role === 'admin' ? 'Administrator' : 'Member';
   $('#avatar').textContent = user.email.slice(0, 2).toUpperCase();
@@ -120,6 +123,10 @@ function memoriesPath(profileId = app.profileId) {
   return `/profiles/${profileId}/memories`;
 }
 
+function profileKinds() {
+  return app.skills ? [...kinds, 'Skill'] : kinds;
+}
+
 function renderNavigation() {
   $('#profiles').replaceChildren(...app.profiles.map(profile => {
     const item = element('button', { type: 'button', class: 'nav-item', click: () => changeProfile(profile.id) }, profile.name);
@@ -138,7 +145,7 @@ function showPage() {
   $('#page-title').textContent = setup ? 'Connect your agent' : memories ? currentProfile()?.name ?? 'Profiles' : 'Agent connections';
   document.title = $('#page-title').textContent + ' · memrize.ai';
   const helperOnly = app.desktop && !app.remote;
-  $('#page-description').textContent = setup ? 'Choose where to use your memories.' : memories ? 'Save decisions, preferences, and notes for your agents.'
+  $('#page-description').textContent = setup ? 'Choose where to use your memories.' : memories ? 'Memories and skills shared with your agents.'
     : helperOnly ? 'Share one profile with Codex or Claude Code.' : 'Choose a profile for each connection.';
   $('#page-action-label').textContent = memories ? 'New memory' : helperOnly ? 'Manage access' : 'New connection';
   $('#memories-page').hidden = !memories;
@@ -173,6 +180,7 @@ function changeProfile(profileId) {
   sessionStorage.setItem('memrize-profile-' + app.userId, profileId);
   app.page = 'memories';
   app.items = [];
+  app.skillPins = [];
   app.nextOffset = null;
   setMenu(false);
   detailRequest += 1;
@@ -192,6 +200,17 @@ function badge(kind) {
   return element('span', { class: 'badge', 'data-kind': kind }, kind);
 }
 
+function memoryBody(body) {
+  const parsed = splitSources(body);
+  if (!parsed) return element('p', { class: 'memory-body' }, body);
+  const items = parsed.sources.map(({ detail, url, title }) => element('li', {},
+    element('a', { href: url, target: '_blank', rel: 'noopener noreferrer', title: url }, title),
+    ...(detail ? [element('span', { class: 'meta' }, detail)] : [])));
+  return element('div', { class: 'memory-details' },
+    ...(parsed.text ? [element('p', { class: 'memory-body' }, parsed.text)] : []),
+    element('section', { class: 'memory-sources' }, element('h3', {}, 'Sources'), element('ul', {}, ...items)));
+}
+
 function editStamp(memory) {
   const editor = memory.lastEditor ?? (memory.version === 1 ? memory.sourceLabel : null);
   const who = editor === $('#account-email').textContent ? 'you' : editor;
@@ -202,12 +221,19 @@ function editStamp(memory) {
 
 function renderList(loading = false) {
   const list = $('#memory-list');
-  const filtered = $('#search').value.trim() || $('#kind-filter').value;
-  $('#list-label').textContent = loading ? 'Loading memories' : `${app.items.length}${app.nextOffset === null ? '' : '+'} ${app.items.length === 1 ? 'memory' : 'memories'}`;
-  $('#more').hidden = loading || app.nextOffset === null;
-  if (!app.items.length) {
+  const query = $('#search').value.trim();
+  const filtered = query || $('#kind-filter').value;
+  const skills = skillRows(app.skillPins, query);
+  const rows = [...skills, ...app.items];
+  if (!query && skills.length) rows.sort((a, b) => b.updatedAt - a.updatedAt);
+  const visible = rows.slice(0, app.visibleCount);
+  const more = rows.length > visible.length || app.nextOffset !== null;
+  const unit = app.skills ? (visible.length === 1 ? 'item' : 'items') : (visible.length === 1 ? 'memory' : 'memories');
+  $('#list-label').textContent = loading ? 'Loading…' : `${visible.length}${more ? '+' : ''} ${unit}`;
+  $('#more').hidden = loading || !more;
+  if (!rows.length) {
     if (loading) { list.replaceChildren(); return; }
-    const blank = empty(filtered ? 'No matching memories' : 'No memories yet',
+    const blank = empty(filtered ? 'No matches' : 'No memories yet',
       filtered ? 'Try a different search or clear your filters.' : 'Start with something your agent should remember, like how to run your project’s tests.');
     if (filtered) blank.append(button('Clear filters', () => {
       $('#search').value = $('#kind-filter').value = '';
@@ -217,21 +243,28 @@ function renderList(loading = false) {
     list.replaceChildren(blank);
     return;
   }
-  list.replaceChildren(...app.items.map(memory => element('button', {
-    type: 'button', class: 'memory-row', 'aria-haspopup': 'dialog',
-    click: () => void loadMemory(memory.id),
-  }, element('div', { class: 'row-top' }, element('span', { class: 'row-title' }, memory.title),
-    badge(memory.kind)),
-  ...(sameCaption(memory.title, memory.preview) ? [] : [element('span', { class: 'row-preview' }, memory.preview)]),
-  element('time', { class: 'row-date', datetime: new Date(memory.updatedAt).toISOString(), title: dateLong.format(memory.updatedAt) }, editStamp(memory)))));
+  list.replaceChildren(...visible.map(row => {
+    const top = element('div', { class: 'row-top' }, element('span', { class: 'row-title' }, row.title), badge(row.kind));
+    const skill = row.kind === 'Skill';
+    const item = element('button', {
+      type: 'button', class: 'memory-row', 'aria-haspopup': 'dialog',
+      click: () => skill ? void loadSkill(row.versions, row.selected) : void loadMemory(row.id),
+    }, top);
+    if (!skill && !sameCaption(row.title, row.preview)) item.append(element('span', { class: 'row-preview' }, row.preview));
+    const stamp = skill
+      ? `${row.versions.length} ${row.versions.length === 1 ? 'version' : 'versions'} · ${dateShort.format(row.updatedAt)}`
+      : editStamp(row);
+    item.append(element('time', { class: 'row-date', datetime: new Date(row.updatedAt).toISOString(), title: dateLong.format(row.updatedAt) }, stamp));
+    return item;
+  }));
 }
 
 function showMemory(memory) {
   dialog({
     title: sameCaption(memory.title, memory.body) ? 'Memory' : memory.title, description: `${currentProfile().name} · ${memory.kind}`,
     controls: [element('div', { class: 'memory-details' },
-      element('p', { class: 'memory-body' }, memory.body),
-      element('p', { class: 'meta' }, editStamp(memory)))],
+      memoryBody(memory.body),
+      memoryProvenance(memory))],
     extra: [button('Copy for chat', async event => {
       const note = sameCaption(memory.title, memory.body) ? memory.body : memory.title + '\n\n' + memory.body;
       const trigger = event.currentTarget;
@@ -259,6 +292,20 @@ function showMemory(memory) {
   });
 }
 
+function memoryProvenance(memory) {
+  const accountEmail = $('#account-email').textContent;
+  const source = memory.source === 'user' && memory.sourceLabel === accountEmail ? 'you' : memory.sourceLabel;
+  const stamp = (action, who, when) => element('p', {},
+    who ? action + ' by ' + who + ' · ' : action + ' · ',
+    element('time', { datetime: new Date(when).toISOString() }, dateLong.format(when)));
+  const details = element('div', { class: 'meta' }, stamp('Created', source, memory.createdAt));
+  if (memory.version > 1) {
+    const editor = memory.lastEditor === accountEmail ? 'you' : memory.lastEditor;
+    details.append(stamp('Updated', editor, memory.updatedAt));
+  }
+  return details;
+}
+
 async function showHistory(id) {
   const path = `${memoriesPath()}/${id}/history`;
   const dialogAtStart = activeDialog;
@@ -275,10 +322,10 @@ async function showHistory(id) {
           element('span', { class: 'meta' }, [version.editor ?? 'Earlier editor unknown', dateLong.format(version.updatedAt)].join(' · '))),
         element('div', { class: 'version-body' },
           element('p', { class: 'meta' }, version.kind + (changes?.length ? ' · Changed ' + changes.join(', ') : '')),
-          element('strong', {}, version.title), element('p', { class: 'memory-body' }, version.body)));
+          element('strong', {}, version.title), memoryBody(version.body)));
       if (index > 0) entry.lastElementChild.append(button('Restore this version', () => {
         dialog({ title: `Restore version ${version.version}?`, description: 'Your current version will stay in history.',
-          controls: [element('p', { class: 'memory-body' }, version.body)], action: 'Restore',
+          controls: [memoryBody(version.body)], action: 'Restore',
           submit: async () => {
             const { memory } = await api(path, 'POST', { version: current.version, restore: version.version });
             await refreshList();
@@ -399,23 +446,50 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
   const kind = $('#kind-filter').value;
   if (query) params.set('q', query);
   if (kind) params.set('kind', kind);
-  let offset = append ? app.nextOffset : 0;
-  const items = [];
-  try {
+  const listKey = JSON.stringify([profileId, query, kind]);
+  append = append && listKey === app.listKey;
+  const isCurrent = () => request === listRequest && app.page === 'memories' && app.profileId === profileId
+    && query === $('#search').value.trim() && kind === $('#kind-filter').value;
+  async function memoryPage() {
+    const items = [];
+    if (kind === 'Skill') return { items, offset: null };
+    let offset = append ? app.nextOffset : 0;
+    if (offset === null) return { items, offset };
     do {
       params.set('limit', Math.min(50, target - items.length));
-      params.set('offset', offset ?? 0);
+      params.set('offset', offset);
       const page = await api(`${memoriesPath(profileId)}?${params}`);
-      if (request !== listRequest || app.page !== 'memories' || app.profileId !== profileId || query !== $('#search').value.trim() || kind !== $('#kind-filter').value) return;
       items.push(...page.items);
       offset = page.nextOffset;
-    } while (items.length < target && offset !== null);
+    } while (isCurrent() && items.length < target && offset !== null);
+    return { items, offset };
+  }
+  const wantSkills = app.skills && (!kind || kind === 'Skill');
+  const [memories, pins] = await Promise.allSettled([
+    memoryPage(),
+    wantSkills ? api(`/profiles/${profileId}/skills?details=1`) : Promise.resolve({ skills: [] }),
+  ]);
+  if (!isCurrent()) return;
+  const sameList = listKey === app.listKey;
+  app.listKey = listKey;
+  if (append) app.visibleCount += 16;
+  else if (!sameList || !preserveCount) app.visibleCount = 16;
+  if (memories.status === 'fulfilled') {
+    const { items, offset } = memories.value;
     const rows = append ? [...app.items, ...items] : items;
     app.items = [...new Map(rows.map(row => [row.id, row])).values()];
     app.nextOffset = offset;
-    renderList();
-  } catch (error) {
-    if (request === listRequest) notice(error.message, true);
+  } else if (!sameList) {
+    app.items = [];
+    app.nextOffset = null;
+  }
+  if (pins.status === 'fulfilled') app.skillPins = pins.value.skills;
+  else if (!sameList) app.skillPins = [];
+  renderList();
+  if (memories.status === 'rejected' || pins.status === 'rejected') {
+    const errors = [memories.status === 'rejected' && 'Memories: ' + memories.reason.message,
+      pins.status === 'rejected' && 'Skills: ' + pins.reason.message];
+    notice(errors.filter(Boolean).join(' '), true);
   }
 }
 
@@ -494,19 +568,46 @@ function dialog({ title, description = '', controls = [], extra = [], action = '
   $('#dialog-cancel').textContent = submit ? 'Cancel' : 'Done';
   if (!modal.open) modal.showModal();
   const firstField = $('#dialog-content .prompt-control button') ?? $('#dialog-content input:not([readonly]), #dialog-content textarea, #dialog-content select');
-  if (firstField) firstField.focus();
-  else $('#dialog-cancel').focus();
+  modal.scrollTop = 0;
+  (firstField ?? $('#dialog-title')).focus();
 }
 
 function memoryEditor(memory) {
   const profileId = app.profileId;
   const textArea = element('textarea', { name: 'body', required: '', maxlength: '4000', placeholder: 'What should the agent remember?' });
   textArea.value = memory?.body ?? '';
+  const available = memory ? kinds : profileKinds();
+  const kind = select('kind', available.map(k => [k, k]), memory?.kind || $('#kind-filter').value);
+  const memoryField = field('Memory', textArea);
+  const mode = select('skillMode', [['write', 'Write instructions'], ['folder', 'Upload a folder']]);
+  const name = input('skillName', '', { maxlength: '64', pattern: '[a-z0-9]+(-[a-z0-9]+)*', placeholder: 'e.g. release-check' });
+  const description = input('skillDescription', '', { maxlength: '1024', placeholder: 'When should the agent use this skill?' });
+  const instructions = element('textarea', { name: 'instructions', required: '', placeholder: 'What steps should the agent follow?' });
+  const folder = element('input', { type: 'file', webkitdirectory: '', multiple: '', required: '' });
+  const kindField = field('Type', kind);
+  const modeField = field('Create skill', mode);
+  const writeFields = [field('Skill name', name), field('Description', description), field('Instructions', instructions)];
+  const folderField = field('Skill folder containing SKILL.md', folder);
+  const controls = () => kind.value === 'Skill'
+    ? [kindField, modeField, ...(mode.value === 'folder' ? [folderField] : writeFields)]
+    : [memoryField, kindField];
+  function update() {
+    $('#dialog-content').replaceChildren(...controls());
+    $('#dialog-submit').textContent = kind.value === 'Skill' ? 'Publish skill' : 'Save memory';
+    (kind.value === 'Skill' ? (mode.value === 'folder' ? folder : name) : textArea).focus();
+  }
+  kind.addEventListener('change', update);
+  mode.addEventListener('change', update);
   dialog({
     title: memory ? 'Edit memory' : 'New memory', description: `Profile · ${currentProfile().name}`,
-    controls: [field('Memory', textArea), field('Type', select('kind', kinds.map(kind => [kind, kind]), memory?.kind))],
-    action: 'Save memory',
+    controls: controls(),
+    action: kind.value === 'Skill' ? 'Publish skill' : 'Save memory',
     submit: async values => {
+      if (kind.value === 'Skill') {
+        const bundle = mode.value === 'folder' ? await skillFromFolder(folder.files)
+          : skillFromText(name.value, description.value, instructions.value);
+        return publishSkill(profileId, bundle);
+      }
       if (!values.body.trim()) {
         textArea.focus();
         throw new Error('Enter a memory before saving.');
@@ -598,9 +699,10 @@ async function refreshConnections() {
         element('p', { class: 'muted' }, 'After sharing, sign in through the memrize.ai MCP helper in your terminal.'));
       return;
     }
-    const [{ connections }, { profiles }] = await Promise.all([api(app.remote ? '/remote-connections' : '/connections'), api('/profiles')]);
+    const [grants, { profiles }] = await Promise.all([api(app.remote ? '/remote-connections' : '/connections'), api('/profiles')]);
     if (request !== connectionsRequest || app.page !== 'connections') return;
     app.profiles = profiles;
+    const connections = grants.connections.filter(connection => connection.revokedAt == null);
     const shares = profiles.filter(p => p.chatgptSharedAt).map(p => {
       const connection = { id: 'chatgpt', label: 'ChatGPT', profileId: p.id };
       return element('article', { class: 'connection-row' }, element('div', { class: 'connection-details' },
@@ -610,16 +712,16 @@ async function refreshConnections() {
     $('#connection-list').replaceChildren(...shares, ...(connections.length ? connections.map(connection => {
       const profileName = app.remote ? app.profiles.find(profile => profile.id === connection.profileId)?.name : connection.profileName;
       const permission = connection.permission ?? 'read';
-      const active = !connection.revokedAt && connection.expiresAt > Date.now();
-      const status = connection.revokedAt ? 'Revoked' : active ? 'Active' : 'Expired';
-      return element('article', { class: 'connection-row' }, element('div', { class: 'connection-details' },
+      const active = connection.expiresAt > Date.now();
+      const status = active ? 'Active' : 'Expired';
+      return element('article', { class: 'connection-row', id: 'connection-' + connection.id }, element('div', { class: 'connection-details' },
         element('strong', {}, connection.label), element('div', { class: 'connection-info' },
           element('span', {}, profileName ?? 'Profile'), element('span', {}, permission === 'edit' ? 'Read, add and edit' : permission === 'write' ? 'Read and add' : 'Read only'),
           element('span', { class: active ? 'connection-status' : '' }, status),
           element('span', {}, connection.lastSearchAt ? 'Last search ' + dateLong.format(connection.lastSearchAt) : 'No recorded search'),
           ...(active ? [element('span', {}, `Expires ${dateShort.format(connection.expiresAt)}`)] : []))),
-      ...(active ? [element('div', { class: 'connection-actions' },
-        ...(permission !== 'read' ? [button('Auto-save ' + (connection.autoSave ? 'on' : 'off'), async event => {
+      element('div', { class: 'connection-actions' },
+        ...(active && permission !== 'read' ? [button('Auto-save ' + (connection.autoSave ? 'on' : 'off'), async event => {
           const trigger = event.currentTarget;
           trigger.disabled = true;
           try {
@@ -629,9 +731,9 @@ async function refreshConnections() {
           } catch (err) { notice(err.message, true); }
           finally { trigger.disabled = false; }
         }, 'secondary', { 'aria-pressed': String(!!connection.autoSave), 'aria-label': 'Auto-save useful memories for ' + connection.label })] : []),
-        ...(app.remote && !connection.project ? [button('Set up', () => reopenSetup(connection))] : []),
-        button('Test memory', () => startMemoryTest(connection)),
-        button('Revoke', () => revokeConnection(connection, profileName), 'secondary delete-button', { 'aria-label': `Revoke ${connection.label}` }))] : []));
+        ...(active && app.remote && !connection.project ? [button('Set up', () => reopenSetup(connection))] : []),
+        ...(active ? [button('Test memory', () => startMemoryTest(connection))] : []),
+        button('Revoke', () => revokeConnection(connection, profileName), 'secondary delete-button', { 'aria-label': `Revoke ${connection.label}` })));
     }) : shares.length ? [] : [empty('No agent connections yet', 'Create a connection to give an agent access to one profile.')]));
     if (app.remote && app.desktop) {
       const helper = element('details', { class: 'setup-details helper-settings' }, element('summary', {}, 'Desktop helper settings'),
@@ -891,13 +993,14 @@ function newConnection({ client } = {}) {
 
 function revokeConnection(connection, profileName) {
   dialog({ title: 'Revoke this connection?',
-    description: `“${connection.label}” will lose access${profileName ? ` to ${profileName}` : ''}.`,
+    description: `This removes “${connection.label}” from your connections and ends its access${profileName ? ` to ${profileName}` : ''}.`,
     action: 'Revoke connection', danger: true,
     submit: async () => {
       const path = app.remote ? '/remote-connections' : '/connections';
       await api(`${path}/${connection.id}`, 'DELETE');
-      await refreshConnections();
+      document.getElementById('connection-' + connection.id)?.remove();
       notice('Connection revoked.');
+      await refreshConnections();
     },
   });
 }
@@ -994,7 +1097,7 @@ $('#import-file').addEventListener('change', async event => {
   if (!file || !profile) return;
   try {
     const data = JSON.parse(await file.text());
-    if (data?.format !== 'memeriz.v1' || !Array.isArray(data.memories)) throw new Error('Choose a memrize.ai profile JSON export.');
+    if (data?.format !== 'memeriz.v1' || !Array.isArray(data.memories)) throw new Error('Choose a memrize.ai memory JSON export.');
     const unique = new Map();
     for (const [index, record] of data.memories.entries()) {
       if (typeof record?.title !== 'string' || typeof record.body !== 'string' || !kinds.includes(record.kind)) {
@@ -1065,48 +1168,71 @@ async function exportProfile(format) {
   } catch (error) { notice(error.message, true); }
   finally { app.exporting = false; }
 }
-$('#skills').addEventListener('click', async () => {
+async function publishSkill(profileId, bundle) {
+  const saved = await api(`/profiles/${profileId}/skills`, 'POST', bundle);
+  if (app.page === 'memories' && app.profileId === profileId) {
+    $('#search').value = '';
+    $('#kind-filter').value = 'Skill';
+    await refreshList();
+    notice(`Published ${saved.name} · ${saved.version.slice(0, 8)}.`);
+  }
+}
+
+async function loadSkill(versions, pin) {
   const profile = currentProfile();
-  const path = '/profiles/' + profile.id + '/skills';
+  const request = ++detailRequest;
+  dialog({ title: pin.name, description: 'Loading skill…' });
+  const current = activeDialog;
   try {
-    const { skills } = await api(path);
-    if (profile.id !== app.profileId) return;
-    const input = element('input', { type: 'file', webkitdirectory: '', multiple: '', required: '' });
-    const published = skills.map(({ name, version }) => button(name + ' · ' + version.slice(0, 8), () => {
-      const target = select('client', [['all', 'Installed coding agents'], ['codex', 'Codex'], ['claude', 'Claude Code'], ['strands', 'Strands']]);
-      const command = element('div', {});
-      const showCommand = () => {
-        const args = target.value === 'strands' ? 'strands ./skills' : target.value;
-        const line = `curl -fsS '${location.origin}/skill.py' | python3 -I - pull ${name} ${version} ${profile.id} ${args}`;
-        command.replaceChildren(copyField('Run on the connected device', line, true, 'Copy install command'));
-      };
-      target.addEventListener('change', showCommand);
-      showCommand();
-      dialog({ title: name, description: 'Install version ' + version.slice(0, 8) + ' from ' + profile.name + '.',
-        controls: [field('Install for', target), command], extra: [button('Download JSON', async () => {
-          try { downloadJSON(name + '-' + version.slice(0, 8) + '.json', await api(path + '/' + name + '/' + version)); }
-          catch (error) { notice(error.message, true); }
-        })] });
-    }));
-    dialog({ title: 'Skills in ' + profile.name, description: 'Choose a version to install, or publish a skill folder.',
-      controls: [...published, element('label', {}, 'Skill folder', input)], action: 'Publish version',
-      submit: async () => {
-        const files = Array.from(input.files).filter(f => f.name !== '.DS_Store');
-        if (!files.length || files.length > 64 || files.reduce((sum, f) => sum + f.size, 0) > 192 * 1024) {
-          throw new Error('Choose a folder with SKILL.md, up to 64 files and 192 KiB.');
-        }
-        const name = files[0].webkitRelativePath.split('/')[0];
-        const bundle = { name, files: await Promise.all(files.map(async f => {
-          const bytes = new Uint8Array(await f.arrayBuffer());
-          let binary = '';
-          for (const byte of bytes) binary += String.fromCharCode(byte);
-          return { path: f.webkitRelativePath.split('/').slice(1).join('/'), data: btoa(binary) };
-        })) };
-        const saved = await api(path, 'POST', bundle);
-        notice('Published ' + name + ' · ' + saved.version.slice(0, 8) + '.');
-      } });
-  } catch (error) { notice(error.message); }
-});
+    const bundle = await api(`/profiles/${profile.id}/skills/${pin.name}/${pin.version}`);
+    if (request !== detailRequest || activeDialog !== current || !$('#dialog').open) return;
+    const sortedFiles = bundle.files.toSorted((a, b) => a.path === 'SKILL.md' ? -1 : b.path === 'SKILL.md' ? 1 : a.path.localeCompare(b.path));
+    const filePicker = select('file', sortedFiles.map(f => [f.path, f.path]));
+    const preview = element('div', { class: 'skill-files' });
+    const showFile = () => {
+      const file = sortedFiles.find(f => f.path === filePicker.value);
+      const { bytes, text } = decodeSkillFile(file);
+      preview.replaceChildren(text === null ? element('p', { class: 'muted' }, `Binary file · ${bytes.length.toLocaleString()} bytes`)
+        : element('pre', { class: 'skill-preview' }, text || '(empty file)'),
+        button('Download file', () => downloadFile(file.path.split('/').at(-1), bytes, 'application/octet-stream')));
+    };
+    filePicker.addEventListener('change', showFile);
+    showFile();
+    const version = select('version', versions.map(v => [v.version, dateLong.format(v.updatedAt) + ' · ' + v.version.slice(0, 8)]), pin.version);
+    version.addEventListener('change', () => void loadSkill(versions, versions.find(v => v.version === version.value)));
+    dialog({ title: pin.name, description: profile.name + ' · Skill',
+      controls: [field('Version', version), field('File', filePicker), preview],
+      extra: [button('Edit instructions', () => {
+        const md = sortedFiles.find(f => f.path === 'SKILL.md');
+        const content = element('textarea', { required: '', name: 'markdown', spellcheck: 'false' });
+        content.value = decodeSkillFile(md).text ?? '';
+        dialog({ title: 'Edit ' + pin.name, description: 'Publish a version with updated SKILL.md instructions and the same supporting files.',
+          controls: [field('SKILL.md', content)], action: 'Publish version', submit: async () => {
+            const files = bundle.files.map(f => f.path === md.path ? { path: md.path, data: encodeSkillText(content.value) } : f);
+            await publishSkill(profile.id, { name: pin.name, files });
+          } });
+      }), button('Install', () => showSkillInstall(profile, pin)),
+      button('Download JSON', () => downloadJSON(pin.name + '-' + pin.version.slice(0, 8) + '.json', bundle))] });
+  } catch (error) {
+    if (request === detailRequest && activeDialog === current && $('#dialog').open) {
+      dialog({ title: pin.name, description: error.message, extra: [button('Try again', () => loadSkill(versions, pin))] });
+    }
+  }
+}
+
+function showSkillInstall(profile, { name, version }) {
+  const target = select('client', [['all', 'Installed coding agents'], ['codex', 'Codex'], ['claude', 'Claude Code'], ['strands', 'Strands']]);
+  const command = element('div', {});
+  const showCommand = () => {
+    const args = target.value === 'strands' ? 'strands ./skills' : target.value;
+    const line = `curl -fsS '${location.origin}/skill.py' | python3 -I - pull ${name} ${version} ${profile.id} ${args}`;
+    command.replaceChildren(copyField('Run on the connected device', line, true, 'Copy install command'));
+  };
+  target.addEventListener('change', showCommand);
+  showCommand();
+  dialog({ title: 'Install ' + name, description: profile.name + ' · ' + version.slice(0, 8),
+    controls: [field('Install for', target), command] });
+}
 $('#export-json').addEventListener('click', () => exportProfile('json'));
 $('#export-markdown').addEventListener('click', () => exportProfile('markdown'));
 document.addEventListener('click', event => {
@@ -1189,7 +1315,6 @@ async function initialize() {
   }
   try {
     ({ hosted: app.hosted, desktop: app.desktop, remote: app.remote, skills: app.skills } = await api('/config'));
-    $('#skills').hidden = !app.skills;
     if (!app.hosted && invitation) {
       const { email } = await api('/invitations/lookup', 'POST', { token: invitation });
       $('#auth-email').value = email;

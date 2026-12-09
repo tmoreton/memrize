@@ -170,4 +170,5 @@ test('project approval installs both native hook configurations and scopes actua
   assert.equal(store.listMemories(work.id, { query: 'Lisbon', limit: 4, offset: 0 }).items.length, 0);
   store.revokeGrant(user.id, req.agents.find(a => a.client === 'codex').id, Date.now());
   assert.equal(await hook('codex', 'How should I install dependencies here?'), '');
+  assert.equal((await approve({ ...body, agents: body.agents.filter(a => a.client === 'codex') })).status, 409);
 });

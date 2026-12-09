@@ -29,7 +29,7 @@ In a local or hosted profile, choose **Import → Stash notes**, select the moun
 
 ## Skills
 
-Choose **Skills** in the profile and publish a standard skill folder. Its `SKILL.md` must include YAML frontmatter with a `name` matching the folder and a nonempty `description`. Older published bundles are still downloadable. Local installations use files and hosted installations use private S3. Agents can read the profile’s pins with `list_skills` and `get_skill`.
+Choose **New memory → Type → Skill** in the profile. Enter a name, description and instructions, or upload a standard skill folder. Uploaded `SKILL.md` files need YAML frontmatter with a `name` matching the folder and a nonempty `description`. Skills appear alongside memories and under the **Skill** type filter. Open a skill to browse its versions, preview text files, download assets, or publish edited instructions. Edits preserve supporting files and earlier versions. Local installations use files and hosted installations use private S3. Agents can read the profile’s pins with `list_skills` and `get_skill`.
 
 Select a version, pick the target, and copy the install command to the connected device. Run it inside the linked coding project or on a device paired through the current installer. For AWS, select **Strands**, set the skills directory, and pass `--connection /path/to/connection.json` when using a downloaded profile connection. Point the Strands AgentSkills plugin at that directory. The command checks the profile and full content hash before installing. Run it with a new pin to update. Local edits block replacement.
 

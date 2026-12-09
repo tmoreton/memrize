@@ -37,7 +37,7 @@ Choose **Test memory** on a connection and paste the question into a fresh agent
 
 Open a profile to search, edit, or review previous versions of a memory. Export a profile as Markdown to read it elsewhere, or as JSON to import it into another workspace. Connections have their own permissions and can be revoked from the dashboard.
 
-Choose **Import → Stash notes** to bring notes from a native mount into the selected profile. Choose **Skills** to publish a standard skill folder or copy the install command for a pinned version. [Memory and skill storage](docs/storage.md)
+Choose **Import → Stash notes** to bring notes from a native mount into the selected profile. Under **New memory → Type → Skill**, write instructions or upload a standard skill folder. Open a skill in the profile list to browse its versions and files or copy an install command. [Memory and skill storage](docs/storage.md)
 
 ## Development
 

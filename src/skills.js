@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { parseDocument } from 'yaml';
@@ -66,11 +66,15 @@ export class LocalSkills {
     } finally { await rm(tmp, { recursive: true, force: true }); }
     return { name, version };
   }
-  async list(owner, profile) {
+  async list(owner, profile, { details = false } = {}) {
     const root = join(this.root, scope(owner, profile));
     const items = [];
     for (const name of await directories(root)) if (skillName.safeParse(name).success) {
-      for (const version of await directories(join(root, name))) if (skillVersion.safeParse(version).success) items.push({ name, version });
+      for (const version of await directories(join(root, name))) if (skillVersion.safeParse(version).success) {
+        const pin = { name, version };
+        if (details) pin.updatedAt = Math.trunc((await stat(join(root, name, version))).mtimeMs);
+        items.push(pin);
+      }
     }
     return items;
   }
@@ -104,7 +108,7 @@ export class CloudSkills {
       Body: body, ContentType: 'application/json' }));
     return { name, version };
   }
-  async list(owner, profile) {
+  async list(owner, profile, { details = false } = {}) {
     const prefix = 'skills/' + scope(owner, profile) + '/';
     const items = [];
     let next;
@@ -112,7 +116,11 @@ export class CloudSkills {
       const page = await this.client.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix, ContinuationToken: next }));
       for (const object of page.Contents ?? []) {
         const [name, version] = object.Key.slice(prefix.length).split('/');
-        if (skillName.safeParse(name).success && skillVersion.safeParse(version).success) items.push({ name, version });
+        if (skillName.safeParse(name).success && skillVersion.safeParse(version).success) {
+          const pin = { name, version };
+          if (details) pin.updatedAt = object.LastModified.getTime();
+          items.push(pin);
+        }
       }
       next = page.NextContinuationToken;
     } while (next);
