@@ -261,7 +261,7 @@ export class Store {
       const candidates = this.notes ? this.db.prepare(`SELECT ${columns} FROM memories m ${where}`).all(...parameters) : this.db.prepare(`SELECT ${columns} FROM memories m ${where}
         AND m.rowid IN (SELECT rowid FROM memory_fts WHERE memory_fts MATCH ?)`)
         .all(...parameters, candidateTerms(terms).map(term => `"${term}"*`).join(' OR '));
-      rows = rankMemories(candidates, terms).slice(offset, offset + limit + 1);
+      rows = rankMemories(candidates, terms, query).slice(offset, offset + limit + 1);
     } else {
       rows = this.db.prepare(`SELECT ${columns} FROM memories m ${where}
         ORDER BY m.updated_at DESC, m.id DESC LIMIT ? OFFSET ?`).all(...parameters, limit + 1, offset);

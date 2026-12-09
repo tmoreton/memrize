@@ -12,6 +12,8 @@ DynamoDB stores the text, the last ten revisions, permissions and an embedding f
 
 Stash, Codex and Claude Code use the same scoped Memrize MCP endpoint. Use the [agent setup guide](agents.md) to connect a local machine or a trusted AWS agent. The local Stash installation requires no cloud model.
 
+Both versions use the same text ranking rules. Exact phrases win ties, and common variants such as “sign off” and “approve” can find the same note. Hosted search also retrieves candidates by meaning, so it can recognize additional paraphrases.
+
 ## Upgrading an AgentCore installation
 
 1. Package and upload the new release to the existing assets bucket. Preserve the previous release key and source template.

@@ -41,23 +41,55 @@ function words(text) {
     .replace(/['’]s\b/gu, '').match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
+function singular(term) {
+  if (term === 'named') return 'name';
+  if (term === 'repositories') return 'repository';
+  if (/^[a-z]{3,}s$/u.test(term) && !/(ss|us|is)$/u.test(term)) return term.slice(0, -1);
+  return term;
+}
+
 // Treat a dependency-install question as a package-manager lookup on both backends.
 const packageWords = ['pnpm', 'npm', 'yarn', 'bun'];
 const packageQuestion = /\b(?:package manager|dependency installer|install(?:ing)? (?:the |project )?(?:dependencies|packages))\b/iu;
 
+// Apply the same vocabulary to the query, the local FTS lookup and the final ranking.
+const aliases = new Map();
+for (const group of [
+  ['approve', 'approves', 'approved', 'approval', 'approvals', 'sign off', 'signs off', 'signed off', 'signoff'],
+  ['deploy', 'deployed', 'deploying', 'deployment', 'deployments', 'software release', 'releasing software'],
+  ['repo', 'repos', 'repository', 'repositories'],
+  ['dark mode', 'dark theme'], ['light mode', 'light theme'],
+  ['cat', 'cats', 'feline'], ['dog', 'dogs', 'canine'],
+  ['name', 'named', 'called'],
+]) {
+  for (const term of group) aliases.set(term, group);
+}
+
+function phraseTerms(tokens, keepWords = false) {
+  const terms = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const pair = tokens[i] + ' ' + tokens[i + 1];
+    if (aliases.has(pair)) {
+      if (keepWords) terms.push(tokens[i], tokens[i + 1]);
+      terms.push(pair);
+      i++;
+    } else terms.push(tokens[i]);
+  }
+  return terms;
+}
+
 export function candidateTerms(terms) {
-  return terms.flatMap(term => term === 'package-manager' ? [...packageWords, 'package', 'install', 'dependency'] : [term]);
+  return [...new Set(terms.flatMap(term => term === 'package-manager'
+    ? [...packageWords, 'package', 'install', 'dependency']
+    : (aliases.get(term) ?? [term]).flatMap(variant => variant.split(' '))))];
 }
 
 export function searchTerms(query) {
   const subject = packageQuestion.test(query);
-  const tokens = words(subject ? query.replace(packageQuestion, '') : query);
+  const question = query.replace(/\b(who|what|which) needs? to\b/giu, '$1');
+  const tokens = phraseTerms(words(subject ? question.replace(packageQuestion, '') : question));
   const meaningful = tokens.filter(term => !filler.has(term));
-  const terms = (meaningful.length || subject ? meaningful : tokens).map(term => {
-    if (term === 'named') return 'name';
-    if (/^[a-z]{3,}s$/u.test(term) && !/(ss|us|is)$/u.test(term)) return term.slice(0, -1);
-    return term;
-  });
+  const terms = (meaningful.length || subject ? meaningful : tokens).map(singular);
   if (subject) {
     const focused = terms.filter(term => !['here', 'project', 'repo', 'repository'].includes(term));
     return ['package-manager', ...new Set(focused)].slice(0, 12);
@@ -65,21 +97,37 @@ export function searchTerms(query) {
   return [...new Set(terms)].slice(0, 12);
 }
 
-export function rankMemories(rows, terms) {
+export function rankMemories(rows, terms, query = '') {
+  const queryWords = words(query);
+  const phrase = queryWords.length > 1 ? ' ' + queryWords.join(' ') + ' ' : null;
   function relevance(row) {
-    const title = words(row.title);
-    const body = words(row.body);
+    const titleWords = words(row.title);
+    const bodyWords = words(row.body);
+    const title = phraseTerms(titleWords, true).map(singular);
+    const body = phraseTerms(bodyWords, true).map(singular);
     let matched = 0;
     let quality = 0;
     for (const term of terms) {
       const concept = term === 'package-manager' && (packageQuestion.test(row.title + ' ' + row.body)
         || packageWords.some(word => title.includes(word) || body.includes(word)));
-      const score = concept ? 3 : title.includes(term) ? 4 : title.some(word => word.startsWith(term)) ? 3
-        : body.includes(term) ? 2 : Number(body.some(word => word.startsWith(term)));
+      const variants = aliases.get(term);
+      let score = 0;
+      if (title.includes(term)) score = 6;
+      else if (body.includes(term)) score = 5;
+      else if (concept) score = 4;
+      else if (variants) {
+        if (variants.some(word => title.includes(word))) score = 4;
+        else if (variants.some(word => body.includes(word))) score = 3;
+      } else if (title.some(word => word.startsWith(term))) score = 2;
+      else if (body.some(word => word.startsWith(term))) score = 1;
       if (score) matched++;
       quality += score;
     }
-    return matched >= Math.min(terms.length, Math.max(2, Math.ceil(terms.length * 2 / 3))) ? matched * 100 + quality : 0;
+    if (matched < Math.min(terms.length, Math.max(2, Math.ceil(terms.length * 2 / 3)))) return 0;
+    let phraseBonus = 0;
+    if (phrase && (' ' + titleWords.join(' ') + ' ').includes(phrase)) phraseBonus = 2;
+    else if (phrase && (' ' + bodyWords.join(' ') + ' ').includes(phrase)) phraseBonus = 1;
+    return (matched * 100 + quality) * 10 + phraseBonus;
   }
   return rows.map(row => ({ row, score: relevance(row) }))
     .filter(item => item.score > 0)

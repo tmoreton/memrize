@@ -85,7 +85,7 @@ export async function listVectorMemories(store, profile, { query, kind, offset, 
   const rows = await loadRows(store, profile, [...hitsKeys, ...recent.map(ref => ref.memoryKey)]);
   const candidates = [...rows.values()].filter(row => !kind || row.kind === kind);
   // Re-read current revisions and include recent committed writes while the vector index catches up.
-  const exact = rankMemories(candidates, searchTerms(query));
+  const exact = rankMemories(candidates, searchTerms(query), query);
   const similarity = row => row.embedding?.reduce((sum, n, i) => sum + n * vector[i], 0) ?? 0;
   const semantic = candidates.map(row => ({ row, score: similarity(row) })).sort((a, b) => b.score - a.score);
   const ordered = [...new Set([...exact, ...semantic.map(hit => hit.row)])];

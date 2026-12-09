@@ -5,6 +5,7 @@ import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { Store } from '../src/store.js';
 import { StashNotes } from '../src/stash-notes.js';
+import { recallNotes, recallQuestions } from '../scripts/recall-examples.mjs';
 
 test('native Stash migrates legacy notes, preserves arbitrary Markdown, history, profile isolation and revocation', async t => {
   const dir = mkdtempSync('/tmp/memrize-notes-');
@@ -53,5 +54,11 @@ test('native Stash migrates legacy notes, preserves arbitrary Markdown, history,
     store.createMemory(work.id, input, 'user', 'QA', now);
     assert.equal(store.deleteMemory(work.id, original.id), true);
     assert.throws(() => notes.read(work.id, row.stash_ref), { code: 'ENOENT' });
+    for (const [title, body] of recallNotes) {
+      store.createMemory(personal.id, { title, body, kind: 'Fact' }, 'user', 'QA', Date.now());
+    }
+    for (const [query, expected] of recallQuestions) {
+      assert.equal(store.listMemories(personal.id, { query, limit: 3, offset: 0 }).items[0]?.title, expected, query);
+    }
   } finally { store.close(); }
 });

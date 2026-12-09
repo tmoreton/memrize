@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AdminCreateUserCommand, AdminDeleteUserCommand, InitiateAuthCommand, RespondToAuthChallengeCommand,
   CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
 import { accountClient } from '../public/account-client.js';
+import { recallNotes, recallQuestions } from './recall-examples.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
@@ -70,6 +71,14 @@ try {
   }
   const { client: reader, revoke, id: readerId } = await agent('read');
   const { client: writer, id: writerId } = await agent('edit');
+  const { profile: evaluation } = await api('/profiles', 'POST', { name: 'Recall evaluation' });
+  const evaluationPath = '/profiles/' + evaluation.id + '/memories';
+  const { client: evaluator } = await agent('read', evaluation.id);
+  for (const [title, body] of recallNotes) {
+    const { memory } = await api(evaluationPath, 'POST', { title, body, kind: 'Fact' });
+    cleanup.push(() => api(evaluationPath + '/' + memory.id, 'DELETE'));
+  }
+  const seededAt = Date.now();
   const config = await api('/config');
   const readerTools = ['search_memory', 'get_memory', ...(config.skills ? ['list_skills', 'get_skill'] : [])];
   assert.deepEqual((await reader.listTools()).tools.map(t => t.name).sort(), readerTools.sort());
@@ -168,6 +177,15 @@ try {
   console.log('Live default auto-save, explicit opt-out, simultaneous capture, deduplication, conflict protection, scope, source, undo and disable passed.');
   await revoke();
   await assert.rejects(reader.listTools());
+  // Let these records age out of the recent-write fallback to exercise actual index retrieval.
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, seededAt + 65000 - Date.now())));
+  for (const [question, expected] of recallQuestions) {
+    const dashboard = await api(evaluationPath + '?' + new URLSearchParams({ q: question, limit: '3' }));
+    assert.equal(dashboard.items[0]?.title, expected, 'Dashboard: ' + question);
+    const agentResult = await evaluator.callTool({ name: 'search_memory', arguments: { query: question, limit: 3 } });
+    assert.equal(agentResult.structuredContent?.results[0]?.title, expected, 'MCP: ' + question);
+  }
+  console.log('Verified all', recallQuestions.length, 'indexed recall questions through the dashboard API and MCP.');
   console.log('Live Cognito login, cross-agent question recall, profile isolation, sample verification, edit attribution, grouped project approval, idempotent decision capture, package-manager recall, export and revocation passed.');
 } finally {
   try {
