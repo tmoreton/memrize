@@ -7,7 +7,7 @@ function forwardWorkspace(hosted) {
     app: { handler: requestListener },
     eventSourceName: 'AWS_API_GATEWAY_V2',
     respondWithErrors: false,
-    binarySettings: { contentTypes: ['application/zip'] },
+    binarySettings: { contentTypes: ['application/zip', 'image/png'] },
   });
   const host = new URL(hosted.origin).host;
 

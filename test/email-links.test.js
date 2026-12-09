@@ -114,6 +114,7 @@ test('sign-in emails identify the intended recipient in the fragment and preserv
   const email = 'reader+sample@example.test';
   const event = { triggerSource: 'CustomMessage_Authentication', request: { userAttributes: { email }, codeParameter: '{####}' }, response: {} };
   const sent = await handler(event);
+  assert.match(sent.response.emailMessage, /<img src="https:\/\/mem\.example\.test\/email-wordmark\.png"[^>]*alt="memrize\.ai"/u);
   const link = new URL(sent.response.emailMessage.match(/href="([^"]+)"/u)[1].replace('&amp;', '&').replace('{####}', '12345678'));
   assert.equal(link.origin + link.pathname, 'https://mem.example.test/email-link');
   assert.equal(link.search, '');

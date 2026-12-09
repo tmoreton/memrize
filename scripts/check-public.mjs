@@ -22,5 +22,9 @@ for (const path of ['/api/profiles', '/api/agent/profile', '/mcp']) await check(
 const metadata = await (await check('/.well-known/oauth-protected-resource/mcp', 200)).json();
 assert.equal(metadata.resource, origin + '/mcp');
 const source = Buffer.from(await (await check('/download/memeriz.zip', 200)).arrayBuffer());
+const logo = await check('/email-wordmark.png', 200);
+assert.equal(logo.headers.get('content-type'), 'image/png');
+assert.equal(Buffer.from(await logo.arrayBuffer()).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+await check('/memory-network.js', 200);
 assert.equal(source.readUInt32LE(0), 0x04034b50);
 console.log('Public landing page, account screens, private routes, discovery, assets and ZIP passed.');

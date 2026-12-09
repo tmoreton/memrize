@@ -1,9 +1,25 @@
 .landing {
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   min-height: 100vh;
   min-height: 100svh;
   font-size: 15px;
+}
+#memory-network {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+  mask-image: radial-gradient(ellipse at 50% 36%, transparent 12%, rgb(0 0 0 / .2) 36%, black 74%);
+}
+@media (max-width: 560px) {
+  #memory-network { mask-image: radial-gradient(ellipse at 50% 32%, transparent 20%, rgb(0 0 0 / .18) 52%, black 95%); }
+}
+@media print, (forced-colors: active) {
+  #memory-network { display: none; }
 }
 .site-header, .landing footer {
   display: flex;
@@ -53,7 +69,7 @@
 .hero-actions .primary { min-height: 46px; padding-inline: 22px; }
 .local-link { gap: 6px; }
 .example, .local-panel { border: 1px solid var(--edge); border-radius: 16px; }
-.example { display: grid; grid-template-columns: 1fr 1fr; margin: 0; }
+.example { display: grid; grid-template-columns: 1fr 1fr; margin: 0; background: var(--page); }
 .exchange { min-width: 0; padding: clamp(20px, 3vw, 32px); }
 .exchange + .exchange { border-left: 1px solid var(--edge); }
 .exchange h2 { margin: 0 0 12px; color: var(--muted); font-size: 13px; font-weight: 550; }

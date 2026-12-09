@@ -24,6 +24,8 @@ const assets = new Map([
   ['/site-tools.js', ['site-tools.js', 'text/javascript; charset=utf-8']],
   ['/setup.js', ['setup.js', 'text/javascript; charset=utf-8']],
   ['/landing.js', ['landing.js', 'text/javascript; charset=utf-8']],
+  ['/memory-network.js', ['memory-network.js', 'text/javascript; charset=utf-8']],
+  ['/email-wordmark.png', ['email-wordmark.png', 'image/png']],
   ['/landing.css', ['landing.css', 'text/css; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
