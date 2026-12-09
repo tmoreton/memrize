@@ -25,6 +25,7 @@ test('an index result must match the authorized owner, profile, and a current re
   const client = { async send(cmd) {
     if (cmd.constructor.name === 'SearchVectorsCommand') {
       assert.equal(cmd.input.ExpressionAttributeValues[':scope'], pk + '#work');
+      assert.equal(cmd.input.TopK, 6);
       return { SearchResults: [row, { pk: 'USER#other', sk }, { pk, sk: 'MEMORY#personal#one' },
         { pk, sk: 'MEMORY#work#deleted' }].map(Item => ({ Item })) };
     }

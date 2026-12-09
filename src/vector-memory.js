@@ -76,7 +76,7 @@ export async function listVectorMemories(store, profile, { query, kind, offset, 
   const vector = await store.embed(query);
   const [hits, recent] = await Promise.all([
     store.client.send(new SearchVectorsCommand({ TableName: store.table, IndexName: indexName, SearchVector: vector,
-      TopK: 100, SearchConditionExpression: '#scope = :scope' + (kind ? ' AND #kind = :kind' : ''),
+      TopK: Math.min(100, offset + limit + 1), SearchConditionExpression: '#scope = :scope' + (kind ? ' AND #kind = :kind' : ''),
       ExpressionAttributeNames: { '#scope': 'memoryScope', ...(kind && { '#kind': 'kind' }) },
       ExpressionAttributeValues: { ':scope': store.pk + '#' + profile, ...(kind && { ':kind': kind }) } })),
     timeline(store, profile, kind, 0, recentLimit, Date.now() - 60000),
@@ -86,8 +86,8 @@ export async function listVectorMemories(store, profile, { query, kind, offset, 
   const candidates = [...rows.values()].filter(row => !kind || row.kind === kind);
   // Re-read current revisions and include recent committed writes while the vector index catches up.
   const exact = rankMemories(candidates, searchTerms(query));
-  const scores = row => row.embedding?.reduce((sum, n, i) => sum + n * vector[i], 0) ?? 0;
-  const semantic = candidates.map(row => ({ row, score: scores(row) })).sort((a, b) => b.score - a.score);
+  const similarity = row => row.embedding?.reduce((sum, n, i) => sum + n * vector[i], 0) ?? 0;
+  const semantic = candidates.map(row => ({ row, score: similarity(row) })).sort((a, b) => b.score - a.score);
   const ordered = [...new Set([...exact, ...semantic.map(hit => hit.row)])];
   return { rows: ordered.slice(offset, offset + limit), nextOffset: offset + limit < ordered.length ? offset + limit : null };
 }
