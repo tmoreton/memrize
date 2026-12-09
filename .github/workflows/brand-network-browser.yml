@@ -1,0 +1,20 @@
+name: Check homepage motion and sign-in email
+on: [push]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --prefix /tmp/memrize-browser --no-audit --no-fund --ignore-scripts playwright-core@1.57.0
+      - run: node .github/browser-check.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: memrize-previews
+          path: /tmp/memrize-previews
+          retention-days: 1
