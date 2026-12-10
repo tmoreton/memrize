@@ -11,17 +11,25 @@ memrize.ai stores selected notes, preferences and project decisions in profiles.
 - **A chat that can operate a browser:** Open the [workspace]({{workspaceOrigin}}/app) for the user and let them complete sign-in. Help them choose a profile, save a note they select and open it again to verify. With their permission, use **Copy for chat** to bring that note into the conversation.
 - **A text-only chat, including a Grok or ChatGPT conversation without these tools:** Give the user a clickable [workspace link]({{workspaceOrigin}}/app). On the public cloud they can sign in or create their workspace there. If this is their first visit, choose **Skip for now** on the connection screen and **New memory** in a profile. Save one note, reopen it, choose **Copy for chat**, then paste it here. Respond from the pasted note and describe it as a snapshot. This works without a live connection.
 
+If a connector or installer is unavailable in this chat, give the user the [workspace link]({{workspaceOrigin}}/app) and guide them through saving their first note and using **Copy for chat**.
+
 ## Start an approval from a shell
 
 <!-- direct setup -->
-For a persistent Codex or Claude Code connection, run setup on the computer hosting that agent using curl, Python 3.9+ and the installed agent CLI. This Codex example lets the user choose their profile in the browser.
+For a persistent Codex or Claude Code connection, run setup on the computer hosting that agent using curl, Python 3.9+ and the installed agent CLI. This example verifies the public cloud download against its [published checksum and source on GitHub](https://github.com/tmoreton/memrize/blob/main/docs/agents.md#verify-the-cloud-installer). On self-hosted workspaces the installer includes the owner’s domain. The user chooses their profile in the browser.
 
 ```sh
 (
   setup_file=$(mktemp) || exit 1
   trap 'rm -f "$setup_file"' EXIT
-  curl -fsS '{{workspaceOrigin}}/connect.py' -o "$setup_file" &&
-    python3 -I "$setup_file" codex --access write --begin
+  curl -fsS '{{workspaceOrigin}}/connect.py' -o "$setup_file" || exit 1
+  if [ '{{workspaceOrigin}}' = 'https://memrize.ai' ]; then
+    python3 -I -c 'import hashlib, pathlib, sys
+actual = hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest()
+if actual != "3475b0230ee2d3972239d18e224ab3fb44d27659f2f72fbc39ae7e865ead7bac":
+    sys.exit("Cloud installer checksum mismatch")' "$setup_file" || exit 1
+  fi
+  python3 -I "$setup_file" codex --access write --begin
 )
 ```
 
@@ -29,7 +37,7 @@ For Claude Code, use `claude` in place of `codex`. When the user specifies a pro
 
 For a one-hour session, use the same download command with `agent --session --access write --begin` after `"$setup_file"`. This works in other network-enabled shells without a Codex or Claude Code installation. A restricted Codex or Claude Code chat can also add `--session` before `--begin` to finish inside the current chat.
 
-Show the user the installer’s approval link and matching code. On the public cloud, they can create a workspace or sign in during approval. The user verifies their email in the browser and confirms the code, account, profile and permission. Keep sign-in codes and connection credentials out of the conversation.
+Show the user the installer’s approval link and eight-character comparison code in this chat. The same code appears on the browser approval screen so they can match the request before approving the account, profile and permission. If sign-in is needed, the user enters the separate, private email sign-in code in their browser. The connection credential stays on the agent’s machine.
 
 After approval, run the continuation command from that exact request. For a native connection, use the MCP server named in the result. If this chat only loads new tools on startup, report the installer’s verified profile and explain how to use the connection in a fresh chat. For a session, run the printed helper’s `finish` command and list `tools`. Use its `call TOOL_NAME` command with a JSON object on standard input. Run `close` when the session is finished.
 <!-- end direct setup -->

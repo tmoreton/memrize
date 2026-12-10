@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createGatewayHandler } from '../src/gateway.js';
@@ -189,6 +190,10 @@ test('public search pages are discoverable on the official host and keep session
   assert.equal(instructions.statusCode, 200);
   assert.match(instructions.headers['content-type'], /^text\/markdown/u);
   assert.ok(instructions.body.includes(official + '/connect.py') && instructions.body.includes('prepare_handoff'));
+  const installerDigest = createHash('sha256').update((await get('/connect.py')).body).digest('hex');
+  assert.ok(instructions.body.includes('if actual != "' + installerDigest + '":'));
+  const guide = await readFile(new URL('../docs/agents.md', import.meta.url), 'utf8');
+  assert.ok(guide.includes('checksum of `' + official + '/connect.py` is `' + installerDigest + '`'), 'Update the public cloud checksum when the installer changes');
   assert.doesNotMatch(instructions.body, /\{\{|<!--/u);
   const directory = await get('/llms.txt');
   assert.equal(directory.statusCode, 200);
@@ -209,7 +214,7 @@ test('public search pages are discoverable on the official host and keep session
   assert.match((await get('/welcome')).body, /rel="canonical"[^>]*href="https:\/\/memrize\.ai\/"/u);
   const cloudPrompt = home.body.match(/<textarea id="cloud-setup-prompt"[^>]*>([^<]+)<\/textarea>/u)?.[1];
   assert.ok(cloudPrompt?.includes(official + '/agents.md') && cloudPrompt.includes(official + '/signup'));
-  assert.ok(cloudPrompt.includes('agent --session --access write --begin'));
+  assert.ok(cloudPrompt.includes('one-hour session') && cloudPrompt.includes('Copy for chat'));
   assert.match(home.body, /href="https:\/\/github\.com\/tmoreton\/memrize#readme"/u);
   assert.ok(!home.body.includes('local-install') && !home.body.includes('{{cloudPrompt}}'));
   for (const method of ['GET', 'HEAD']) {
@@ -238,7 +243,7 @@ test('self-hosted workspaces can read guides without advertising their installat
   const privateHandler = createGatewayHandler({ apiId, apiDomain, hosted: { ...auth, publicSignup: false, user: () => null } });
   const privateHome = (await privateHandler(event('/'))).body;
   assert.ok(privateHome.includes(origin + '/agents.md') && privateHome.includes('href="' + origin + '/app"'));
-  assert.ok(!privateHome.includes('agent --session --access write --begin') && !privateHome.includes('https://memrize.ai/signup'));
+  assert.ok(!privateHome.includes('one-hour session') && !privateHome.includes('https://memrize.ai/signup'));
   const instructions = await handler(event('/agents.md'));
   assert.match(instructions.headers['x-robots-tag'], /noindex/iu);
   assert.ok(instructions.body.includes(origin + '/app') && !instructions.body.includes('/connect.py'));

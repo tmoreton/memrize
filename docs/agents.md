@@ -2,6 +2,12 @@
 
 Two agents connected to the same memrize.ai account and profile can read the same saved note across computers. For a new cloud workspace, copy the setup prompt from the [homepage](https://memrize.ai/) into your current chat. The [agent instructions](https://memrize.ai/agents.md) cover coding agents, temporary shell sessions, ChatGPT site tools, remote MCP clients and text-only chats. The dashboard also offers **Agent connections → New connection**.
 
+## Verify the cloud installer
+
+The SHA-256 checksum of `https://memrize.ai/connect.py` is `3475b0230ee2d3972239d18e224ab3fb44d27659f2f72fbc39ae7e865ead7bac`. Save the download to a file and run `shasum -a 256 FILE` on macOS or `sha256sum FILE` on Linux. Compare the entire digest before running the file. Each self-hosted installer contains its workspace address, so this checksum applies only to the public cloud.
+
+You can also review the [installer source](../public/connect.py), the [MCP client it includes](../public/agent_client.py) and the [code that assembles the download](../src/agent-scripts.js).
+
 ## Start a handoff from Codex or Claude Code
 
 Ask the agent with your decision to follow the [agent setup guide](https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent) and prepare a handoff. On macOS or Linux with curl and Python 3.9+, a Codex sender can begin setup with the following command. A persistent connection uses the installed CLI and its user settings.

@@ -13,7 +13,7 @@ assert.match(home, /href="\/agents\.md"/u);
 assert.match(home, /<link rel="icon" href="\/favicon.ico"/u);
 const prompt = home.match(/<textarea id="cloud-setup-prompt"[^>]*>([^<]+)<\/textarea>/u)?.[1];
 assert.ok(prompt?.includes(origin + '/agents.md') && prompt.includes(origin + '/chatgpt') && prompt.includes(origin + '/signup'));
-assert.ok(prompt.includes('agent --session --access write --begin') && prompt.includes('Copy for chat'));
+assert.ok(prompt.includes('one-hour session') && prompt.includes('Copy for chat'));
 assert.ok(home.includes('href="' + origin + '/signup"') && home.includes('https://github.com/tmoreton/memrize#readme'));
 const icon = await check('/favicon.ico', 200);
 assert.equal(icon.headers.get('content-type'), 'image/vnd.microsoft.icon');
