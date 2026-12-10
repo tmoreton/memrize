@@ -235,6 +235,36 @@ try {
     assert.equal(agentResult.structuredContent?.results[0]?.title, expected, 'MCP: ' + question);
   }
   console.log('Verified all', recallQuestions.length, 'indexed recall questions through the dashboard API and MCP.');
+  const indexTestNotes = new Set();
+  cleanup.push(async () => {
+    for (const id of indexTestNotes) await api(path + '/memories/' + id, 'DELETE');
+  });
+  const manualInput = { title: 'Smoke home city', body: 'I live in Austin.', kind: 'Fact' };
+  const importedInput = { title: 'Smoke editor', body: 'I prefer Vim.', kind: 'Preference' };
+  const { memory: manual } = await api(path + '/memories', 'POST', manualInput);
+  indexTestNotes.add(manual.id);
+  assert.equal((await api(path + '/import', 'POST', { memories: [importedInput], preview: false })).added, 1);
+  const imported = (await api(path + '/export')).items.find(note => note.title === importedInput.title);
+  assert.ok(imported);
+  indexTestNotes.add(imported.id);
+  const browserCapture = async statement => {
+    const outcome = await api(path + '/auto-save', 'POST', { statement });
+    if (outcome.status === 'saved') indexTestNotes.add(outcome.id);
+    return outcome;
+  };
+  assert.deepEqual(await browserCapture(manualInput.body), { status: 'duplicate', id: manual.id });
+  assert.deepEqual(await browserCapture('I live in Boston.'), { status: 'conflict', id: manual.id });
+  const importedCheck = await paired[0].callTool({ name: 'auto_save_memory', arguments: { statement: importedInput.body } });
+  if (importedCheck.structuredContent?.status === 'saved') indexTestNotes.add(importedCheck.structuredContent.id);
+  assert.deepEqual(importedCheck.structuredContent, { status: 'duplicate', id: imported.id });
+  await api(path + '/memories/' + manual.id, 'PATCH', { ...importedInput, body: 'I prefer Emacs.', version: manual.version });
+  assert.equal((await browserCapture(manualInput.body)).status, 'saved');
+  // A conflicting entry must win even when another memory matches the submitted preference.
+  assert.deepEqual(await browserCapture(importedInput.body), { status: 'conflict', id: manual.id });
+  await api(path + '/memories/' + manual.id, 'DELETE');
+  indexTestNotes.delete(manual.id);
+  assert.deepEqual(await browserCapture(importedInput.body), { status: 'duplicate', id: imported.id });
+  console.log('Verified auto-save after manual save, import, subject-changing edit and delete through the hosted API and MCP.');
   console.log('Live Cognito login, cross-agent question recall, profile isolation, sample verification, edit attribution, grouped project approval, idempotent decision capture, package-manager recall, export and revocation passed.');
 } finally {
   try {

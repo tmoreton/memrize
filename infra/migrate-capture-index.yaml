@@ -1,0 +1,38 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Temporary operator-only backfill and verification for the Memrize auto-save subject index.
+Parameters:
+  TableName: {Type: String}
+  RuntimeRoleName: {Type: String}
+  RuntimeRoleArn: {Type: String}
+  AssetsBucket: {Type: String}
+  ReleaseKey: {Type: String}
+Resources:
+  ProfileDiscovery:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: !Sub '${AWS::StackName}-profiles'
+      Roles: [!Ref RuntimeRoleName]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: dynamodb:Scan
+            Resource: !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TableName}'
+            Condition:
+              'ForAllValues:StringEquals': {'dynamodb:Attributes': [pk, sk, captureIndexVersion]}
+              'Null': {'dynamodb:Attributes': 'false'}
+  IndexPage:
+    Type: AWS::Lambda::Function
+    DependsOn: ProfileDiscovery
+    Properties:
+      Role: !Ref RuntimeRoleArn
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      Handler: src/migrate-capture-index.handler
+      Timeout: 90
+      MemorySize: 512
+      Code: {S3Bucket: !Ref AssetsBucket, S3Key: !Ref ReleaseKey}
+      Environment:
+        Variables: {MEMORY_TABLE: !Ref TableName}
+Outputs:
+  FunctionName: {Value: !Ref IndexPage}

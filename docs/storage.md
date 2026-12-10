@@ -14,6 +14,10 @@ Stash, Codex and Claude Code use the same scoped Memrize MCP endpoint. Use the [
 
 Both versions use the same text ranking rules. Exact phrases win ties, and common variants such as “sign off” and “approve” can find the same note. Hosted search also retrieves candidates by meaning, so it can recognize additional paraphrases.
 
+Hosted auto-save checks recognized subjects using strongly consistent reads in the workspace table. Saves, imports, edits, undo, and deletions maintain these entries in the memory transaction. New profiles use the index immediately. Older profiles continue checking their existing notes until their backfill completes.
+
+For an existing installation, deploy the updated runtime and wait for invocations of the previous release to finish. Deploy the temporary `infra/migrate-capture-index.yaml` stack with the runtime role, table and deployed release. Run `node scripts/backfill-capture-index.mjs backfill FUNCTION_NAME`, then run it with `verify` in place of `backfill`. Use the function name from the temporary stack's output. Both passes are restartable. Verification checks current memories and index entries in both directions. Remove the temporary stack after verification reports zero mismatches and zero profiles awaiting backfill. Keep index maintenance enabled on subsequent releases, including when rolling back unrelated changes.
+
 ## Upgrading an AgentCore installation
 
 1. Package and upload the new release to the existing assets bucket. Preserve the previous release key and source template.

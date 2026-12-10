@@ -29,6 +29,14 @@ function canceled(error) {
 const profileKey = id => `PROFILE#${id}`;
 const memoryPrefix = id => `MEMORY#${id}#`;
 const memoryKey = (profileId, id) => `${memoryPrefix(profileId)}${id}`;
+const capturePrefix = (profileId, subject) => `CAPTURE#${profileId}#${subject}#`;
+const captureIndexVersion = 1;
+
+function captureIndexItem(profileId, row) {
+  const entry = candidate(row?.body);
+  return entry ? { sk: capturePrefix(profileId, entry.subject) + row.id, id: row.id, body: row.body } : null;
+}
+
 const remotePrefix = 'REMOTE_CONNECTION#';
 const remoteKey = id => `${remotePrefix}${id}`;
 export class DynamoStore {
@@ -64,6 +72,17 @@ export class DynamoStore {
     return { Put: { TableName: this.table, Item: { ...this.key(sk), ...item }, ConditionExpression: 'attribute_not_exists(sk)' } };
   }
 
+  captureIndexWrites(profileId, previous, next) {
+    const before = captureIndexItem(profileId, previous);
+    const after = captureIndexItem(profileId, next);
+    const writes = [];
+    if (before && before.sk !== after?.sk) {
+      writes.push({ Delete: { TableName: this.table, Key: this.key(before.sk) } });
+    }
+    if (after) writes.push({ Put: { TableName: this.table, Item: { pk: this.pk, ...after } } });
+    return writes;
+  }
+
   async transact(operations, previous) {
     const TransactItems = [...operations];
     // Imports contain at most 25 notes. Bound embedding concurrency within each transaction.
@@ -77,6 +96,7 @@ export class DynamoStore {
         TransactItems[start + i] = { Put: { ...operation.Put, Item: next } };
         const entry = timelineItem(this.pk, profile, item);
         TransactItems.push({ Put: { TableName: this.table, Item: entry } });
+        TransactItems.push(...this.captureIndexWrites(profile, previous, item));
         if (previous && timelineKey(profile, previous) !== entry.sk) {
           TransactItems.push({ Delete: { TableName: this.table, Key: this.key(timelineKey(profile, previous)) } });
         }
@@ -223,10 +243,41 @@ export class DynamoStore {
       ExpressionAttributeValues: { ':enabled': enabled, ':now': now, ':w': 'write', ':e': 'edit' } } }]);
   }
 
-  captureCandidates(profileId) {
-    return this.readPrefix(memoryPrefix(profileId), {
+  async captureCandidates(profileId, subject) {
+    const profile = await this.read(profileKey(profileId));
+    const prefix = profile?.captureIndexVersion === captureIndexVersion
+      ? capturePrefix(profileId, subject) : memoryPrefix(profileId);
+    return this.readPrefix(prefix, {
       ProjectionExpression: '#id, #body', ExpressionAttributeNames: { '#id': 'id', '#body': 'body' },
     });
+  }
+
+  async backfillCaptureIndex(profileId, afterId) {
+    const { Items, LastEvaluatedKey } = await this.client.send(new QueryCommand({
+      TableName: this.table, ConsistentRead: true, Limit: 50,
+      KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
+      ExpressionAttributeValues: { ':pk': this.pk, ':prefix': memoryPrefix(profileId) },
+      ProjectionExpression: '#id, #body',
+      ExpressionAttributeNames: { '#id': 'id', '#body': 'body' },
+      ...(afterId && { ExclusiveStartKey: this.key(memoryKey(profileId, afterId)) }),
+    }));
+    const rows = Items ?? [];
+    let indexed = 0;
+    for (const row of rows) {
+      const writes = this.captureIndexWrites(profileId, null, row);
+      if (!writes.length) continue;
+      // If the record changed since this page was read, its writer already maintained the index.
+      const current = { ConditionCheck: { TableName: this.table, Key: this.key(memoryKey(profileId, row.id)),
+        ConditionExpression: '#body = :body', ExpressionAttributeNames: { '#body': 'body' },
+        ExpressionAttributeValues: { ':body': row.body } } };
+      if (await this.transact([current, ...writes])) indexed++;
+    }
+    const next = LastEvaluatedKey?.sk.slice(memoryPrefix(profileId).length) ?? null;
+    if (!next) await this.client.send(new UpdateCommand({
+      TableName: this.table, Key: this.key(profileKey(profileId)), ConditionExpression: 'attribute_exists(id)',
+      UpdateExpression: 'SET captureIndexVersion = :version', ExpressionAttributeValues: { ':version': captureIndexVersion },
+    }));
+    return { examined: rows.length, indexed, next };
   }
 
   async autoSave(profileId, statement, label, connection) {
@@ -281,7 +332,7 @@ export class DynamoStore {
     const id = randomUUID();
     const written = await this.transact([
       this.put(`NAME#${name.toLowerCase()}`, { id }),
-      this.put(profileKey(id), { id, name, createdAt: now }),
+      this.put(profileKey(id), { id, name, createdAt: now, captureIndexVersion }),
     ]);
     return written ? { id, name } : null;
   }
@@ -429,6 +480,7 @@ export class DynamoStore {
       ConditionExpression: '#v = :v' + (receipt ? ' AND autoReceipt = :receipt' : ''),
       ExpressionAttributeNames: { '#v': 'version' },
       ExpressionAttributeValues: { ':v': row.version, ...(receipt && { ':receipt': receipt }) } } },
-      { Delete: { TableName: this.table, Key: this.key(timelineKey(profileId, row)) } }]);
+      { Delete: { TableName: this.table, Key: this.key(timelineKey(profileId, row)) } },
+      ...this.captureIndexWrites(profileId, row, null)]);
   }
 }
