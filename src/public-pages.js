@@ -3,14 +3,27 @@ import { readFile } from 'node:fs/promises';
 const publicRoot = new URL('../public/', import.meta.url);
 const siteOrigin = 'https://memrize.ai';
 const pages = new Map([
-  ['/', 'landing.html'],
-  ['/guides', 'guides.html'],
-  ['/guides/share-memory-claude-code-codex', 'guide-share-memory-claude-code-codex.html'],
-  ['/guides/separate-project-memories', 'guide-separate-project-memories.html'],
-  ['/guides/run-ai-memory-locally', 'guide-run-ai-memory-locally.html'],
-  ['/guides/share-project-brief-chatgpt-claude-code-codex', 'guide-share-project-brief-chatgpt-claude-code-codex.html'],
-  ['/guides/agents-md-claude-md-handoff-shared-memory', 'guide-agents-md-claude-md-handoff-shared-memory.html'],
+  ['/', ['landing.html', 'memrize.ai']],
+  ['/integrations', ['integrations.html', 'Integrations']],
+  ['/integrations/codex', ['integration-codex.html', 'Shared memory in Codex']],
+  ['/integrations/claude-code', ['integration-claude-code.html', 'Shared memory in Claude Code']],
+  ['/integrations/chatgpt', ['integration-chatgpt.html', 'Shared memory in ChatGPT']],
+  ['/guides', ['guides.html', 'Guides']],
+  ['/guides/share-memory-claude-code-codex', ['guide-share-memory-claude-code-codex.html', 'Transfer a saved note between Codex and Claude Code']],
+  ['/guides/separate-project-memories', ['guide-separate-project-memories.html', 'Keep memories separate for different clients']],
+  ['/guides/run-ai-memory-locally', ['guide-run-ai-memory-locally.html', 'Run a local AI memory workspace']],
+  ['/guides/share-project-brief-chatgpt-claude-code-codex', ['guide-share-project-brief-chatgpt-claude-code-codex.html', 'Reuse a project brief across ChatGPT, Claude Code and Codex']],
+  ['/guides/agents-md-claude-md-handoff-shared-memory', ['guide-agents-md-claude-md-handoff-shared-memory.html', 'Choose between AGENTS.md, CLAUDE.md, a handoff note and shared memory']],
 ]);
+const publicFooter = `<footer class="public-footer">
+  <div class="public-footer-inner">
+    <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
+    <nav aria-label="Explore memrize.ai"><h2>Explore</h2>
+      <a href="/integrations">Integrations</a><a href="/guides">Guides</a><a href="/agents.md">Agent instructions</a></nav>
+    <nav aria-label="Project resources"><h2>Resources</h2>
+      <a href="/llms.txt">Documentation index</a><a href="https://github.com/tmoreton/memrize">Source on GitHub</a><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache 2.0 license</a></nav>
+  </div>
+</footer>`;
 const websiteMetadata = JSON.stringify({
   '@context': 'https://schema.org',
   '@type': 'WebSite',
@@ -46,11 +59,41 @@ export async function servePublicPage(request, response, path, hosted, origin) {
     ].join('\n'));
   }
 
+  const directSetup = !hosted || (hosted.remote && hosted.agentSetup);
+  if (path === '/agents.md' || path === '/llms.txt') {
+    if (!indexableSite) response.setHeader('X-Robots-Tag', 'noindex');
+    if (path === '/llms.txt') {
+      const sections = ['# memrize.ai', '> A shared memory workspace for selected notes, preferences and project decisions.',
+        '## Start here', '- [Agent setup and MCP tools](' + origin + '/agents.md)'];
+      for (const hub of ['/integrations', '/guides']) {
+        sections.push('## ' + pages.get(hub)[1]);
+        sections.push(Array.from(pages).filter(([url]) => url.startsWith(hub + '/'))
+          .map(([url, [, title]]) => '- [' + title + '](' + origin + url + ')').join('\n'));
+      }
+      return finish('text/plain', sections.join('\n\n') + '\n');
+    }
+    let instructions = await readFile(new URL('agents.md', publicRoot), 'utf8');
+    if (!directSetup) {
+      const setup = hosted.remote
+        ? 'In [Agent connections]({{workspaceOrigin}}/app), choose New connection, select the agent and profile, then run the provided setup command on the computer hosting the agent.'
+        : 'This installation offers [Copy for chat]({{workspaceOrigin}}/app) to share a selected note. Open the note in the workspace and paste the copied text into the receiving chat.';
+      instructions = instructions.replace(/<!-- direct setup -->[\s\S]*?<!-- end direct setup -->/u, setup);
+    } else {
+      instructions = instructions.replace(/<!-- (?:end )?direct setup -->\n?/gu, '');
+    }
+    return finish('text/markdown', instructions.replaceAll('{{workspaceOrigin}}', () => origin));
+  }
+  const unslashed = path.slice(0, -1);
+  if (path.endsWith('/') && pages.has(unslashed)) {
+    response.writeHead(308, { Location: unslashed + new URL(request.url, origin).search });
+    response.end();
+    return true;
+  }
   const canonicalPath = path === '/welcome' || path === '/signed-out' ? '/' : path;
-  const file = pages.get(canonicalPath);
-  if (!file) {
-    if (path.startsWith('/guides/')) {
-      return finish('text/html', '<!doctype html><html lang="en"><title>Guide not found · memrize.ai</title><h1>Guide not found</h1><a href="/guides">Browse the guides</a></html>', 404);
+  const page = pages.get(canonicalPath);
+  if (!page) {
+    if (path.startsWith('/guides/') || path.startsWith('/integrations/')) {
+      return finish('text/html', '<!doctype html><html lang="en"><title>Page not found · memrize.ai</title><h1>Page not found</h1><a href="/guides">Browse guides</a> · <a href="/integrations">Explore integrations</a></html>', 404);
     }
     return false;
   }
@@ -63,13 +106,12 @@ export async function servePublicPage(request, response, path, hosted, origin) {
       return true;
     }
   }
+  const [file] = page;
   if (!indexableSite || path === '/signed-out') response.setHeader('X-Robots-Tag', 'noindex');
   let markup = await readFile(new URL(file, publicRoot), 'utf8');
   if (file === 'guide-share-memory-claude-code-codex.html') {
-    const directSetup = !hosted || (hosted.remote && hosted.agentSetup);
     if (directSetup) {
-      markup = markup.replaceAll('{{workspaceOrigin}}', () => origin)
-        .replace('{{whereToConnect}}', hosted
+      markup = markup.replace('{{whereToConnect}}', hosted
           ? 'Run setup on each computer that runs an agent. Both computers need access to this workspace’s HTTPS address. You can open the printed approval link in a browser on another device.'
           : 'This workspace listens on loopback. Run both agents on the computer hosting it and open the approval link there. For a handoff between computers, use one HTTPS workspace reachable from both.')
         .replace('{{accountStep}}', hosted?.publicSignup && hosted.emailLinks
@@ -82,7 +124,18 @@ export async function servePublicPage(request, response, path, hosted, origin) {
       markup = markup.replace(/<!-- direct agent setup -->[\s\S]*?<!-- end direct agent setup -->/u, '<p>' + fallback + '</p>');
     }
   }
-  return finish('text/html', markup.replaceAll('{{canonical}}', siteOrigin + canonicalPath)
+  let breadcrumbs = '';
+  if (indexableSite && canonicalPath !== '/') {
+    const hub = '/' + canonicalPath.split('/')[1];
+    const trail = hub === canonicalPath ? ['/', hub] : ['/', hub, canonicalPath];
+    const data = { '@context': 'https://schema.org', '@type': 'BreadcrumbList',
+      itemListElement: trail.map((url, i) => ({ '@type': 'ListItem', position: i + 1, name: pages.get(url)[1], item: siteOrigin + url })) };
+    breadcrumbs = '<script type="application/ld+json">' + JSON.stringify(data) + '</script>';
+  }
+  return finish('text/html', markup.replace('</head>', '<link rel="help" type="text/markdown" href="/agents.md">' + breadcrumbs + '</head>')
+    .replace('{{publicFooter}}', publicFooter)
+    .replaceAll('{{workspaceOrigin}}', () => origin)
+    .replaceAll('{{canonical}}', siteOrigin + canonicalPath)
     .replace('{{websiteMetadata}}', indexableSite && path !== '/signed-out'
       ? '<script type="application/ld+json">' + websiteMetadata + '</script>' : '')
     .replaceAll('{{homeUrl}}', hosted ? '/' : '/welcome')

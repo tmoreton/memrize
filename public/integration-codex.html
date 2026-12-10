@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Give OpenAI Codex read access to one memrize.ai profile. Retrieve a decision in a fresh chat, open a handoff by ID, and verify which account the tool used.">
+  <title>Use shared project memory in Codex · memrize.ai</title>
+  <link rel="canonical" href="{{canonical}}">
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/guides.css">
+  <script type="module" src="/guide-handoff.js"></script>
+</head>
+<body class="guides-page">
+  <a class="skip-to-guide" href="#main">Skip to content</a>
+  <header class="guides-header">
+    <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
+    <nav aria-label="Main"><a href="/integrations">Integrations</a><a href="/guides">Guides</a><a href="/app">Sign in</a></nav>
+  </header>
+  <main id="main" tabindex="-1">
+    <article class="guide-layout integration-article">
+      <header class="guide-intro">
+        <a class="back-to-guides" href="/integrations"><span aria-hidden="true">←</span> All integrations</a>
+        <h1>How do I give Codex memory across sessions?</h1>
+        <p>Connect Codex to the memrize.ai profile that holds your project’s decisions. In a fresh chat, it can search that profile or open an exact note ID from another agent’s handoff.</p>
+      </header>
+      <nav class="guide-contents" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#connect">Connect a profile</a></li>
+            <li><a href="#recall">Try a fresh chat</a></li>
+            <li><a href="#checkout">Scope a checkout</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="guide-body">
+        <section class="guide-section">
+          <h2 id="connect" tabindex="-1">Connect Codex to a profile</h2>
+          <p>Open Codex on the computer where you work. For a lookup, choose <strong>Read only</strong>. If you use multiple accounts, check the email address on the approval screen and use the MCP server named at the end of setup.</p>
+          <p id="handoff-setup-prompt">Help me connect Codex to the memrize.ai profile I choose. Follow the setup instructions at {{workspaceOrigin}}/guides/share-memory-claude-code-codex#start-in-your-agent. Request read-only access, show me the approval code and link, and verify the connection after I approve. Tell me the profile name.</p>
+          <p>The <a href="/guides/share-memory-claude-code-codex#start-in-your-agent">coding-agent setup guide</a> includes the available setup options for this workspace. For local memory, run Codex on the computer hosting it. If the workspace offers only <strong>Copy for chat</strong>, paste the saved note into Codex.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="recall" tabindex="-1">Recall a decision in a fresh chat</h2>
+          <p>For a quick test, save the example below in the profile Codex can read. Then open a fresh Codex chat and ask for the decision.</p>
+          <dl class="guide-example">
+            <dt>Example saved note</dt><dd>The Orchard website uses pnpm to install dependencies.</dd>
+            <dt>Ask Codex</dt><dd>Look up the Orchard website in memrize.ai. Which package manager should I use to install dependencies?</dd>
+          </dl>
+          <p>The answer should be <code>pnpm</code>. To verify that Codex opened a specific note, choose <strong>Test recall</strong> on that note in your workspace and use its prompt. The workspace identifies which connection opened it.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="checkout" tabindex="-1">Use a different profile for each checkout</h2>
+          <p>If two clients have different project rules, link each Git checkout through <strong>Agent connections → New connection → Coding project</strong> and select its profile. In a fresh Codex session, review the memrize.ai hook in <code>/hooks</code> to enable automatic lookup. An ordinary MCP connection also supports explicit lookups outside a Git checkout.</p>
+          <p>To resume work from Claude Code, paste its handoff prompt into Codex and have it open the saved note ID using the same workspace and profile.</p>
+        </section>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/guides/separate-project-memories">Keep two clients’ release rules separate</a></li>
+            <li><a href="/guides/share-memory-claude-code-codex#handoff">Receive a note from Claude Code</a></li>
+            <li><a href="/guides/agents-md-claude-md-handoff-shared-memory">Choose between AGENTS.md and shared memory</a></li>
+          </ul>
+        </nav>
+      </div>
+    </article>
+  </main>
+  {{publicFooter}}
+</body>
+</html>

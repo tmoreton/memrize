@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="Share preferences and project decisions across your connected AI agents. Create a free workspace or run memrize.ai locally.">
-  <title>memrize.ai · Shared memory for AI agents</title>
+  <meta name="description" content="Save project decisions and briefs in a shared memory workspace. See how Codex, Claude Code and ChatGPT can use a note you choose to share.">
+  <title>Shared memory for Codex, Claude Code and ChatGPT · memrize.ai</title>
   <link rel="canonical" href="{{canonical}}">
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
   {{websiteMetadata}}
@@ -15,25 +15,40 @@
 </head>
 <body class="landing">
   <a class="skip-to-main" href="#main">Skip to content</a>
-  <canvas id="memory-network" aria-hidden="true"></canvas>
   <header class="site-header">
-    <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
-    <nav aria-label="Main navigation">
-      <a href="/guides">Guides</a>
-      <a href="/app">Sign in</a>
-    </nav>
+    <div class="landing-wrap masthead">
+      <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
+      <nav aria-label="Main navigation">
+        <a href="/integrations">Integrations</a>
+        <a href="/guides">Guides</a>
+        <a href="/app">Sign in</a>
+      </nav>
+      <a class="button primary header-action" href="{{startUrl}}">{{startLabel}}</a>
+    </div>
   </header>
   <main id="main" tabindex="-1">
-    <section class="hero" aria-labelledby="headline">
-      <h1 id="headline">Shared memory for <br><em>your AI agents.</em></h1>
-      <p>Save preferences and project decisions once. Bring them into Claude Code, Codex, and ChatGPT.</p>
-      <div class="hero-actions">
-        <a class="button primary" href="{{startUrl}}">{{startLabel}}</a>
+    <section class="landing-wrap hero" aria-labelledby="headline">
+      <div class="hero-copy">
+        <h1 id="headline">Share memory <em>between AI agents.</em></h1>
+        <p>Save a decision, a preference or a project brief once. Let Codex, Claude Code or ChatGPT pick it up in a new conversation through a profile you choose.</p>
+        <div class="hero-actions">
+          <a class="button primary" href="/guides/share-memory-claude-code-codex#start-in-your-agent">Start in your agent <span aria-hidden="true">→</span></a>
+          <a class="button secondary" href="/agents.md">Read agent instructions</a>
+        </div>
         <a id="local-link" class="local-link" href="#local">Run locally <span aria-hidden="true">↓</span></a>
       </div>
+      <figure class="note-scene" aria-label="Example project memory shared between Claude Code and Codex">
+        <canvas id="memory-network" aria-hidden="true"></canvas>
+        <div class="note-sheet">
+          <div class="note-meta"><span class="note-kind">Saved decision</span><span>Work profile</span></div>
+          <h2>Use pnpm for Orchard</h2>
+          <p>Install dependencies with <code>pnpm install</code> and commit the updated <code>pnpm-lock.yaml</code> file.</p>
+          <div class="note-route"><span>Claude Code</span><span class="route-line" aria-hidden="true"></span><span class="sr-only">to</span><span>Codex</span></div>
+        </div>
+      </figure>
     </section>
 
-    <section id="local" class="local-panel" tabindex="-1" aria-labelledby="local-title">
+    <section id="local" class="landing-wrap local-panel" tabindex="-1" aria-labelledby="local-title">
       <div class="local-heading">
         <h2 id="local-title">Local setup</h2>
         <a href="#local-link" class="close-local" aria-label="Close local setup">Close</a>
@@ -51,28 +66,88 @@ npm start</code></pre>
       </details>
     </section>
 
-    <figure class="example" aria-label="Example of one project memory shared between two agents">
-      <div class="exchange">
-        <h2>Saved in Claude Code</h2>
-        <blockquote>“We use pnpm for this repo.”</blockquote>
+    <section class="example-band" aria-labelledby="examples-title">
+      <div class="landing-wrap">
+        <h2 class="section-title" id="examples-title">What can the next agent recall?</h2>
+        <p class="section-intro">Explore three examples of what a fresh chat can retrieve from a saved note.</p>
+        <div class="workbench" id="recall-examples">
+          <section id="coding-handoff" class="scenario" data-tab="Coding handoff">
+            <h3>Carry a coding decision into another agent</h3>
+            <div class="conversation">
+              <div class="conversation-turn">
+                <h4>Ask Codex</h4>
+                <blockquote>“I’m setting up Orchard. Which package manager did we agree to use?”</blockquote>
+              </div>
+              <div class="conversation-turn answer">
+                <h4>From the saved decision</h4>
+                <p>Use pnpm. Run <code>pnpm install</code> and commit the updated lockfile.</p>
+                <a href="/guides/share-memory-claude-code-codex#start-in-your-agent">Try the coding handoff <span aria-hidden="true">→</span></a>
+              </div>
+            </div>
+          </section>
+          <section id="writing-brief" class="scenario" data-tab="Writing brief">
+            <h3>Reuse a writing brief in ChatGPT</h3>
+            <div class="conversation">
+              <div class="conversation-turn">
+                <h4>Ask ChatGPT</h4>
+                <blockquote>“Using the Orchard welcome brief, who am I writing for and what tone should I use?”</blockquote>
+              </div>
+              <div class="conversation-turn answer">
+                <h4>From the shared brief</h4>
+                <p>Write for first-time volunteer ushers. Keep the tone calm and practical.</p>
+                <a href="/guides/share-project-brief-chatgpt-claude-code-codex">Share a brief with ChatGPT <span aria-hidden="true">→</span></a>
+              </div>
+            </div>
+          </section>
+          <section id="client-projects" class="scenario" data-tab="Client projects">
+            <h3>Recall the release window for one client</h3>
+            <div class="conversation">
+              <div class="conversation-turn">
+                <h4>Ask Claude Code</h4>
+                <blockquote>“In the Harbor Press checkout, when is our release window?”</blockquote>
+              </div>
+              <div class="conversation-turn answer">
+                <h4>From the Harbor Press profile</h4>
+                <p>Harbor Press releases on Thursdays at 2 pm. The agent reads the profile assigned to this checkout.</p>
+                <a href="/guides/separate-project-memories">Set up client profiles <span aria-hidden="true">→</span></a>
+              </div>
+            </div>
+          </section>
+        </div>
       </div>
-      <div class="exchange">
-        <h2>Recalled in Codex</h2>
-        <p>Install dependencies with <code>pnpm install</code>.</p>
-      </div>
-      <figcaption>
-        <a href="/guides/share-memory-claude-code-codex#start-in-your-agent">Start a handoff in Codex or Claude Code <span aria-hidden="true">→</span></a>
-        <a href="/guides/share-project-brief-chatgpt-claude-code-codex">Share a brief with ChatGPT <span aria-hidden="true">→</span></a>
-      </figcaption>
-    </figure>
+    </section>
+
+    <div class="landing-wrap information">
+      <section class="questions" aria-labelledby="questions-title">
+        <h2 class="section-title" id="questions-title">Common questions</h2>
+        <details open>
+          <summary>What can a connected agent access?</summary>
+          <p>You approve one profile and its permissions. Read-only access lets an agent search and open notes in that profile. Choose read and add when you want the agent to save a new note. You can revoke a connection in your workspace.</p>
+        </details>
+        <details>
+          <summary>Can I pick up a chat on another computer?</summary>
+          <p>Ask your first agent to save the decision, summary or next step you want to carry over. Paste its handoff prompt into the other agent with access to the same hosted workspace and profile. It opens that note by ID. Your chat histories stay in their original apps.</p>
+        </details>
+        <details>
+          <summary>How does ChatGPT read a saved note?</summary>
+          <p>In a browser that supports site tools, approve a profile and keep its sharing tab open for a live lookup. In a text-only chat, open a note and use <strong>Copy for chat</strong> to paste a snapshot. <a href="/guides/share-project-brief-chatgpt-claude-code-codex">See both ChatGPT workflows</a></p>
+        </details>
+        <details>
+          <summary>Can I keep all my memories on my computer?</summary>
+          <p>Yes. Run the local workspace and connect agents that run on the same machine. For agents on different computers, use a hosted workspace they can both reach. <a href="/guides/run-ai-memory-locally">Read the local setup guide</a></p>
+        </details>
+      </section>
+      <section class="starting-points" aria-labelledby="guides-title">
+        <h2 class="section-title" id="guides-title">Setup guides</h2>
+        <ul>
+          <li><a href="/integrations">Choose your agent integration</a></li>
+          <li><a href="/guides/share-memory-claude-code-codex">Transfer a note between coding agents</a></li>
+          <li><a href="/guides/agents-md-claude-md-handoff-shared-memory">Compare shared memory, AGENTS.md and CLAUDE.md</a></li>
+          <li><a href="/guides">Browse all guides</a></li>
+        </ul>
+      </section>
+    </div>
   </main>
-  <footer>
-    <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache 2.0</a>
-    <a class="github-link" href="https://github.com/tmoreton/memrize" aria-label="memrize on GitHub" title="memrize on GitHub">
-      <svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 16 16" fill="currentColor">
-        <path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/>
-      </svg>
-    </a>
-  </footer>
+  {{publicFooter}}
 </body>
 </html>

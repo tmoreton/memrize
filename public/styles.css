@@ -64,6 +64,22 @@ h1 { font-family: var(--serif); font-weight: 500; letter-spacing: -.045em; line-
 .brand-mark::before, .brand-mark::after { content: ''; position: absolute; border: 1.6px solid currentColor; border-radius: 3px; width: 12px; height: 15px; background: var(--page); }
 .brand-mark::before { left: 1px; top: 4px; transform: rotate(-14deg); }
 .brand-mark::after { left: 6px; top: 2px; transform: rotate(5deg); }
+.public-footer { margin-top: auto; border-top: 1px solid var(--edge); background: var(--page); }
+.public-footer-inner {
+  width: min(100%, 76rem); margin-inline: auto; padding: clamp(28px, 4vw, 52px) clamp(20px, 5vw, 68px);
+  display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 20px clamp(20px, 6vw, 80px); align-items: start;
+}
+.public-footer .wordmark { justify-self: start; min-height: 40px; }
+.public-footer nav { display: grid; justify-items: start; }
+.public-footer h2 { margin: 0 0 7px; color: var(--ink); font-family: inherit; font-size: 14px; font-weight: 600; line-height: 1.6; }
+.public-footer nav a { display: flex; align-items: center; min-height: 34px; color: var(--muted); font-size: 14px; }
+.public-footer nav a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 600px) {
+  .public-footer-inner { grid-template-columns: 1fr 1fr; }
+  .public-footer .wordmark { grid-column: 1 / -1; }
+  .public-footer nav a { min-height: 44px; }
+}
+@media print { .public-footer { display: none; } }
 .workspace { min-height: 100dvh; display: grid; grid-template-columns: 232px minmax(0, 1fr); }
 .sidebar { display: flex; flex-direction: column; position: sticky; top: 0; min-width: 0; height: 100dvh; background: var(--sidebar); border-right: 1px solid var(--edge); }
 .sidebar-brand { display: flex; margin: 25px 19px 40px; }

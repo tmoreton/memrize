@@ -92,3 +92,57 @@
   .guides-header nav, .back-to-guides, .guide-contents, .guide-next { display: none; }
   .guide-layout { display: block; padding: 0; }
 }
+
+.directory-intro { max-width: 43rem; }
+.directory-intro p {
+  margin: 18px 0 0;
+  max-width: 61ch;
+  color: var(--muted);
+  font-size: clamp(17px, 2vw, 20px);
+  line-height: 1.55;
+}
+.directory-intro a, .directory-tail a, .related-reading a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+.directory-intro a:hover, .directory-tail a:hover, .related-reading a:hover { text-decoration-thickness: 2px; }
+.integration-directory {
+  list-style: none;
+  padding: 0;
+  margin: clamp(28px, 5vw, 50px) 0 0;
+}
+.integration-directory li { border-top: 1px solid var(--edge); }
+.integration-directory li:last-child { border-bottom: 1px solid var(--edge); }
+.integration-directory a {
+  display: grid;
+  grid-template-columns: minmax(9rem, .8fr) minmax(13rem, 1.4fr) auto;
+  align-items: baseline;
+  gap: clamp(16px, 4vw, 38px);
+  padding: 24px 2px;
+}
+.integration-directory h2, .directory-tail h2, .related-reading h2 {
+  font: 400 clamp(25px, 3vw, 33px)/1.2 var(--serif);
+  letter-spacing: -.035em;
+}
+.integration-directory a:hover h2 { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .15em; }
+.integration-directory p, .directory-tail p { color: var(--muted); line-height: 1.56; }
+.integration-method { color: var(--muted); display: block; margin-top: 4px; font-size: .84rem; }
+.directory-arrow { color: var(--muted); font-size: 1.35rem; }
+.directory-tail { max-width: 62ch; margin-top: clamp(34px, 5vw, 60px); }
+.directory-tail p { margin-top: 12px; }
+.related-reading { border-top: 1px solid var(--edge); margin-top: 40px; padding-top: 24px; }
+.related-reading ul { list-style: none; margin: 12px 0 0; padding: 0; }
+.related-reading li + li { margin-top: 7px; }
+.integration-article .prompt-control { margin-top: 16px; }
+.integration-article .prompt-control + p { margin-top: 14px; }
+@media (max-width: 560px) {
+  .integration-directory a { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; padding: 19px 0; }
+  .integration-directory p { grid-column: 1; }
+  .directory-arrow { grid-area: 1 / 2; }
+}
+@media (max-width: 450px) {
+  .guides-header { flex-wrap: wrap; gap: 0 14px; padding-inline: 16px; }
+  .guides-header nav { gap: 12px; }
+  .guides-header nav a { font-size: 14px; }
+}

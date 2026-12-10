@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Save a selected decision from Claude Code to a memrize.ai profile, verify the saved wording, and prepare a handoff for Codex or a later Claude Code session.">
+  <title>Save project decisions from Claude Code · memrize.ai</title>
+  <link rel="canonical" href="{{canonical}}">
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/guides.css">
+  <script type="module" src="/guide-handoff.js"></script>
+</head>
+<body class="guides-page">
+  <a class="skip-to-guide" href="#main">Skip to content</a>
+  <header class="guides-header">
+    <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
+    <nav aria-label="Main"><a href="/integrations">Integrations</a><a href="/guides">Guides</a><a href="/app">Sign in</a></nav>
+  </header>
+  <main id="main" tabindex="-1">
+    <article class="guide-layout integration-article">
+      <header class="guide-intro">
+        <a class="back-to-guides" href="/integrations"><span aria-hidden="true">←</span> All integrations</a>
+        <h1>How do I save project decisions from Claude Code?</h1>
+        <p>Give Claude Code permission to add notes to a memrize.ai profile. It can save the decision you select, read it back, and prepare a prompt for the next agent to open that exact note.</p>
+      </header>
+      <nav class="guide-contents" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#connect">Connect Claude Code</a></li>
+            <li><a href="#save">Save and verify</a></li>
+            <li><a href="#handoff">Hand off the note</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="guide-body">
+        <section class="guide-section">
+          <h2 id="connect" tabindex="-1">Choose the account and profile for this project</h2>
+          <p>Start in the Claude Code session that contains the decision. Request <strong>Read and add</strong> to create a note. For an existing note you only want to retrieve, <strong>Read only</strong> is sufficient.</p>
+          <p id="handoff-setup-prompt">Help me connect Claude Code to memrize.ai using {{workspaceOrigin}}/guides/share-memory-claude-code-codex#start-in-your-agent. Ask which account and profile I want, request read and add access, and show me the link and matching code for approval. After setup, ask which decision I want to save.</p>
+          <p>Match the code shown in Claude Code to the one on the approval screen. Check the account, profile and access there. Use the MCP server named by setup for this project. If your installation offers only <strong>Copy for chat</strong>, save the decision in the workspace and paste the note into Claude Code.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="save" tabindex="-1">Save one decision and read it back</h2>
+          <p>Ask Claude Code to save the agreed wording. It returns a note ID that you can use to verify the result.</p>
+          <dl class="guide-example">
+            <dt>Ask Claude Code</dt><dd>Remember this decision for Fern Studio: our release window opens Tuesday at 10 am. Open the saved note and read the release window back to me.</dd>
+            <dt>Check the result</dt><dd>The saved note should name Fern Studio and say Tuesday at 10 am.</dd>
+          </dl>
+          <p>To change the wording of an existing note, edit it in your workspace or approve a connection with edit access. If a project needs standing instructions in the repository itself, put those in <code>CLAUDE.md</code>.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="handoff" tabindex="-1">Give the next agent the exact note</h2>
+          <p>Ask Claude Code to run <code>prepare_handoff</code> on the saved note ID. Paste its prompt into Codex or another Claude Code chat. The receiver needs its own approved read access to the same workspace and profile. It can then open the ID and tell you the release window.</p>
+          <p>Agents on different computers need a workspace both can reach. A workspace running on localhost is available on the computer hosting it.</p>
+        </section>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/guides/share-memory-claude-code-codex#verify">Verify a handoff between two agents</a></li>
+            <li><a href="/integrations/codex">Connect Codex as the receiver</a></li>
+            <li><a href="/guides/agents-md-claude-md-handoff-shared-memory#files">Keep standing project rules in CLAUDE.md</a></li>
+          </ul>
+        </nav>
+      </div>
+    </article>
+  </main>
+  {{publicFooter}}
+</body>
+</html>

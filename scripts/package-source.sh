@@ -17,6 +17,7 @@ cp README.md ROADMAP.md LICENSE THIRD-PARTY-NOTICES.txt package.json package-loc
 cp docs/*.md "$folder/docs/"
 cp src/*.js "$folder/src/"
 cp public/*.html public/*.css public/*.js "$folder/public/"
+cp public/agents.md "$folder/public/"
 cp public/*.py "$folder/public/"
 cp public/email-wordmark.png public/recall-receipt.png public/favicon.ico "$folder/public/"
 cp scripts/*.sh scripts/*.mjs "$folder/scripts/"

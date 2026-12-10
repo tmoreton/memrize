@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Use ChatGPT desktop site tools to read an approved memrize.ai profile, or paste one saved note into a web or mobile chat with Copy for chat.">
+  <title>Use a saved memory in ChatGPT · memrize.ai</title>
+  <link rel="canonical" href="{{canonical}}">
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/guides.css">
+  <script type="module" src="/guide-handoff.js"></script>
+</head>
+<body class="guides-page">
+  <a class="skip-to-guide" href="#main">Skip to content</a>
+  <header class="guides-header">
+    <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
+    <nav aria-label="Main"><a href="/integrations">Integrations</a><a href="/guides">Guides</a><a href="/app">Sign in</a></nav>
+  </header>
+  <main id="main" tabindex="-1">
+    <article class="guide-layout integration-article">
+      <header class="guide-intro">
+        <a class="back-to-guides" href="/integrations"><span aria-hidden="true">←</span> All integrations</a>
+        <h1>How do I use my saved memories in ChatGPT?</h1>
+        <p>ChatGPT can look up notes from the profile you share in a supported desktop browser tab. For a web, mobile or text-only conversation, you can paste the contents of one note.</p>
+      </header>
+      <nav class="guide-contents" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#connect">Share a profile</a></li>
+            <li><a href="#brief">Try a brief</a></li>
+            <li><a href="#copy">Use one note in any chat</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="guide-body">
+        <section class="guide-section">
+          <h2 id="connect" tabindex="-1">Share a profile in ChatGPT desktop</h2>
+          <p>Open <a href="/chatgpt">ChatGPT setup</a> inside the ChatGPT desktop app’s built-in browser. You can also paste this prompt into ChatGPT Work on desktop to open the right page.</p>
+          <p id="handoff-setup-prompt">Open {{workspaceOrigin}}/chatgpt in the desktop app’s built-in browser. Let me sign in, choose my memrize.ai profile and share it with read-only access. Then tell me which profile the memrize_profile site tool reports.</p>
+          <p>Choose <strong>Read only</strong> for a lookup, then <strong>Share in this tab</strong>. Keep that tab open while chatting. If site tools are unavailable for your account or model, use the copy option below.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="brief" tabindex="-1">Ask about a saved brief</h2>
+          <p>Save the following brief in the profile you shared, or use an existing one. Ask ChatGPT a question that the saved note answers.</p>
+          <dl class="guide-example">
+            <dt>Example saved brief</dt><dd>The Orchard welcome guide is for first-time volunteer ushers. Use a calm, practical tone.</dd>
+            <dt>Ask ChatGPT</dt><dd>Look up the Orchard welcome guide in memrize.ai. Who is it for, and what tone should its opening paragraph use?</dd>
+          </dl>
+          <p>Check the audience and tone against the note. You can edit the note in your workspace and ask ChatGPT to look it up again. Choose <strong>Stop sharing</strong> or close the setup tab to end live access.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="copy" tabindex="-1">Paste one note into a web or mobile chat</h2>
+          <p>Open the note in <a href="/app">your workspace</a>, choose <strong>Copy for chat</strong>, and paste it into ChatGPT along with your question. The conversation gets a copy of that text. Paste an updated copy if you change the original note.</p>
+        </section>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/guides/share-project-brief-chatgpt-claude-code-codex">Use the same project brief in three assistants</a></li>
+            <li><a href="/guides/separate-project-memories">Choose a profile for a client project</a></li>
+          </ul>
+        </nav>
+      </div>
+    </article>
+  </main>
+  {{publicFooter}}
+</body>
+</html>

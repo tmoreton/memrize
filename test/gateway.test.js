@@ -122,7 +122,8 @@ test('public search pages are discoverable on the official host and keep session
     '/guides/share-project-brief-chatgpt-claude-code-codex',
     '/guides/agents-md-claude-md-handoff-shared-memory',
   ];
-  const pages = ['/', '/guides', ...guides];
+  const integrations = ['/integrations/codex', '/integrations/claude-code', '/integrations/chatgpt'];
+  const pages = ['/', '/guides', ...guides, '/integrations', ...integrations];
   const titles = new Set();
   const descriptions = new Set();
   for (const path of pages) {
@@ -138,11 +139,20 @@ test('public search pages are discoverable on the official host and keep session
     titles.add(title);
     descriptions.add(description);
     assert.match(page.body, /href="\/guides"/u);
+    assert.match(page.body, /<footer class="public-footer">/u);
+    assert.match(page.body, /href="\/agents\.md"/u);
+    if (path !== '/') {
+      const crumb = [...page.body.matchAll(/<script type="application\/ld\+json">([^<]+)<\/script>/gu)]
+        .map(match => JSON.parse(match[1])).find(item => item['@type'] === 'BreadcrumbList');
+      assert.equal(crumb?.itemListElement.at(-1).item, official + path);
+    }
     if (path === '/guides') {
       for (const guide of guides) assert.ok(page.body.includes('href="' + guide + '"'), guide);
     } else if (guides.includes(path)) {
       assert.match(page.body, /<h1\b[^>]*>[^?]+\?\s*<\/h1>/u);
       assert.ok(guides.some(guide => guide !== path && page.body.includes('href="' + guide + '"')), path);
+    } else if (path === '/integrations') {
+      for (const route of integrations) assert.ok(page.body.includes('href="' + route + '"'), route);
     }
     const head = await get(path, { method: 'HEAD' });
     assert.equal(head.statusCode, 200, path);
@@ -175,7 +185,16 @@ test('public search pages are discoverable on the official host and keep session
   assert.ok(defaultPolicy);
   assert.doesNotMatch(defaultPolicy, /^Disallow:\s*\/\s*$/imu);
   assert.match(robots.body, /^Sitemap:\s*https:\/\/memrize\.ai\/sitemap\.xml\s*$/imu);
-  for (const [path, resource] of [['/robots.txt', robots], ['/sitemap.xml', sitemap], ['/favicon.ico', icon]]) {
+  const instructions = await get('/agents.md');
+  assert.equal(instructions.statusCode, 200);
+  assert.match(instructions.headers['content-type'], /^text\/markdown/u);
+  assert.ok(instructions.body.includes(official + '/connect.py') && instructions.body.includes('prepare_handoff'));
+  assert.doesNotMatch(instructions.body, /\{\{|<!--/u);
+  const directory = await get('/llms.txt');
+  assert.equal(directory.statusCode, 200);
+  assert.match(directory.headers['content-type'], /^text\/plain/u);
+  for (const path of ['/agents.md', ...integrations, ...guides]) assert.ok(directory.body.includes('(' + official + path + ')'), path);
+  for (const [path, resource] of [['/agents.md', instructions], ['/llms.txt', directory], ['/robots.txt', robots], ['/sitemap.xml', sitemap], ['/favicon.ico', icon]]) {
     const head = await get(path, { method: 'HEAD' });
     assert.equal(head.statusCode, 200);
     assert.equal(head.headers['content-type'], resource.headers['content-type']);
@@ -195,6 +214,10 @@ test('public search pages are discoverable on the official host and keep session
     assert.equal(redirect.headers.location, '/app');
     assert.match(redirect.headers['cache-control'], /no-store/u);
     assert.equal((await get('/guides/missing', { method })).statusCode, 404);
+    assert.equal((await get('/integrations/missing', { method })).statusCode, 404);
+    const slash = await get('/integrations/codex/?from=agent', { method });
+    assert.equal(slash.statusCode, 308);
+    assert.equal(slash.headers.location, '/integrations/codex?from=agent');
   }
   assert.equal((await get('/api/profiles')).statusCode, 401);
 });
@@ -208,6 +231,12 @@ test('self-hosted workspaces can read guides without advertising their installat
   assert.match(robots.body, /^Disallow:\s*\/\s*$/imu);
   assert.equal((await handler(event('/sitemap.xml'))).statusCode, 404);
   assert.doesNotMatch((await handler(event('/'))).body, /application\/ld\+json/u);
+  const instructions = await handler(event('/agents.md'));
+  assert.match(instructions.headers['x-robots-tag'], /noindex/iu);
+  assert.ok(instructions.body.includes(origin + '/app') && !instructions.body.includes('/connect.py'));
+  const directory = await handler(event('/llms.txt'));
+  assert.match(directory.headers['x-robots-tag'], /noindex/iu);
+  assert.ok(directory.body.includes('(' + origin + '/guides/run-ai-memory-locally)'));
 });
 
 test('handoff commands use the serving workspace and only offer supported setup paths', async () => {

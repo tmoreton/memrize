@@ -8,6 +8,8 @@ async function check(path, status, method = 'GET') {
 const home = await (await check('/', 200)).text();
 assert.match(home, /Create free workspace/u);
 assert.match(home, /href="\/guides"/u);
+assert.match(home, /href="\/integrations"/u);
+assert.match(home, /href="\/agents\.md"/u);
 assert.match(home, /<link rel="icon" href="\/favicon.ico"/u);
 const icon = await check('/favicon.ico', 200);
 assert.equal(icon.headers.get('content-type'), 'image/vnd.microsoft.icon');
@@ -24,6 +26,16 @@ const guides = [
   '/guides/share-project-brief-chatgpt-claude-code-codex',
   '/guides/agents-md-claude-md-handoff-shared-memory',
 ];
+const integrations = ['/integrations/codex', '/integrations/claude-code', '/integrations/chatgpt'];
+const integrationIndex = await (await check('/integrations', 200)).text();
+for (const path of integrations) {
+  assert.ok(integrationIndex.includes('href="' + path + '"'), path);
+  const page = await (await check(path, 200)).text();
+  assert.match(page, /<h1\b[^>]*>.+?<\/h1>/u);
+  assert.match(page, /href="\/agents\.md"/u);
+  assert.ok(!page.includes('{{'), path);
+  await check(path, 200, 'HEAD');
+}
 for (const path of guides) {
   assert.ok(index.includes('href="' + path + '"'), path);
   const guide = await check(path, 200);
@@ -34,6 +46,17 @@ for (const path of guides) {
   await check(path, 200, 'HEAD');
 }
 await check('/guides/missing', 404);
+await check('/integrations/missing', 404);
+const instructions = await check('/agents.md', 200);
+assert.match(instructions.headers.get('content-type'), /^text\/markdown/u);
+const agentText = await instructions.text();
+assert.ok(agentText.includes(origin + '/connect.py') && agentText.includes('prepare_handoff') && !agentText.includes('{{'));
+const directory = await check('/llms.txt', 200);
+assert.match(directory.headers.get('content-type'), /^text\/plain/u);
+const machineIndex = await directory.text();
+for (const path of ['/agents.md', ...integrations, ...guides]) assert.ok(machineIndex.includes('(' + origin + path + ')'), path);
+await check('/agents.md', 200, 'HEAD');
+await check('/llms.txt', 200, 'HEAD');
 const robots = await check('/robots.txt', 200);
 assert.match(robots.headers.get('content-type'), /^text\/plain\b/u);
 if (origin === 'https://memrize.ai') {
@@ -47,7 +70,7 @@ if (origin === 'https://memrize.ai') {
   const sitemap = await check('/sitemap.xml', 200);
   assert.match(sitemap.headers.get('content-type'), /\bxml\b/u);
   const locations = [...(await sitemap.text()).matchAll(/<loc>([^<]+)<\/loc>/gu)].map(match => match[1]).sort();
-  assert.deepEqual(locations, ['/', '/guides', ...guides].map(path => origin + path).sort());
+  assert.deepEqual(locations, ['/', '/guides', ...guides, '/integrations', ...integrations].map(path => origin + path).sort());
 } else {
   assert.doesNotMatch(home, /application\/ld\+json/u);
   assert.match(await robots.text(), /^Disallow:\s*\/\s*$/imu);
@@ -77,4 +100,4 @@ for (const path of ['/email-wordmark.png', '/recall-receipt.png']) {
 }
 await check('/memory-network.js', 200);
 assert.equal(source.readUInt32LE(0), 0x04034b50);
-console.log('Landing page, guides, crawler discovery, account screens, private routes, assets and ZIP passed.');
+console.log('Homepage, guides, integrations, agent instructions, search discovery, account screens, private routes, assets and ZIP passed.');
