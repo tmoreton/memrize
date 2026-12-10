@@ -1,6 +1,31 @@
 # Connect your agents
 
-Open **Agent connections → New connection** in the workspace you want to share. Choose a profile and an access level for each connection. Two agents connected to the same profile can use the same memories.
+Two agents connected to the same memrize.ai account and profile can read the same saved note across computers. Start from a coding chat for a direct MCP connection. The dashboard also offers **Agent connections → New connection**.
+
+## Start a handoff from Codex or Claude Code
+
+Ask the agent with your decision to follow the [agent setup guide](https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent) and prepare a handoff. On macOS or Linux with curl and Python 3.9+, a Codex sender can begin setup with the following command. A persistent connection uses the installed CLI and its user settings.
+
+```sh
+(
+  setup_file=$(mktemp) || exit 1
+  trap 'rm -f "$setup_file"' EXIT
+  curl -fsS 'https://memrize.ai/connect.py' -o "$setup_file" &&
+    python3 -I "$setup_file" codex --profile 'Work' --access write --begin
+)
+```
+
+Run setup on the machine that runs each agent. `--begin` returns immediately so the agent can show you the approval URL and matching code. Open it in your browser, verify your email if prompted and approve the profile and permission. You can create the requested profile during approval. The agent then runs the continuation command printed by setup. For a receiving Claude Code client, use `claude --profile 'Work' --access read --begin` in place of the Codex arguments. To send the other way, give Claude Code write access and Codex read access. Choose the same account and profile on both machines. If you use multiple accounts, add `--account you@example.com` with the intended address on each machine.
+
+For a persistent connection, reopen the agent after verification to load its native tools. You can select an earlier conversation with `codex resume` or `claude --resume`. To inspect configured servers, use `codex mcp list` or `claude mcp list`. [Codex MCP documentation](https://developers.openai.com/codex/mcp/) · [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp)
+
+For a one-time transfer in the current chat, add `--session` before `--begin`. This also works when the shell can write a private temporary directory and reach the workspace but cannot change user settings. After approval, run the printed helper’s `finish` command. Run `tools` to list its MCP tools, then `call TOOL_NAME` with one JSON object on standard input. For example, the source can call `remember` with the selected note and then `prepare_handoff` with the returned ID. The receiver uses its own helper to call `get_memory` with that ID. Run each helper’s `close` command after use. A chat with neither MCP nor an outbound shell can receive a note through **Copy for chat**.
+
+1. In the source chat, select a saved note or a passage from the current conversation or a file. For an existing note, use `search_memory` to identify it. For new material, ask the agent to save the chosen text with `remember` and `deduplicate: true`.
+2. Ask the source agent to call `prepare_handoff` with the saved ID and give you the destination prompt. Paste it into the agent that will resume the work.
+3. The receiving agent opens that ID with `get_memory` on its connection to the same workspace and profile. Ask it to quote the decision or tell you the next step. Your conversations stay in their original apps.
+
+To make an independent copy in another memrize.ai workspace or profile, authorize a source read connection and a destination write connection. Have the agent read the selected source ID, save its title, kind and text with `remember` on the destination, and verify the new ID with `get_memory` there.
 
 ## Local workspace
 
@@ -12,7 +37,7 @@ In **ChatGPT desktop**, the setup prompt opens [ChatGPT setup](https://memrize.a
 
 In a **text-only chat**, open a memory in your workspace, choose **Copy for chat**, and paste it into the conversation. This shares a copy of that one note. For a larger snapshot, use the profile’s Markdown export.
 
-## Connect Codex or Claude Code to your AWS workspace
+## Connect Codex or Claude Code from the dashboard
 
 1. Open **Agent connections → New connection**, choose **Codex** or **Claude Code**, then select the profile and permissions. **Read and add** with auto-save is the default for new connections.
 2. Open **Other setup options → Copy terminal command** and paste it into Terminal on the computer that runs your agent. Use Python 3.9+, curl, and the Codex or Claude Code CLI. To use chat, choose **Copy setup prompt**. Both use the same command.

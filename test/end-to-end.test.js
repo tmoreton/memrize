@@ -81,6 +81,10 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   assert.match(workspace.data, /src="\/app\.js"/u);
   const guideIndex = await fetch(base + '/guides');
   assert.equal(guideIndex.status, 200);
+  const handoffGuide = await request(base, '/guides/share-memory-claude-code-codex');
+  assert.ok(handoffGuide.data.includes(base + '/connect.py'));
+  assert.ok(handoffGuide.data.includes(base + '/guides/share-memory-claude-code-codex#start-in-your-agent'));
+  assert.match(handoffGuide.data, /listens on loopback/u);
   assert.match(guideIndex.headers.get('x-robots-tag'), /\bnoindex\b/iu);
   assert.equal((await request(base, '/sitemap.xml')).status, 404);
   assert.equal((await api('/profiles')).status, 401);
@@ -152,7 +156,7 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   const personalAgent = await connect(base, personalGrant.token, 'personal');
   t.after(() => Promise.all([laptop.close(), desktop.close(), personalAgent.close()]));
   assert.deepEqual((await laptop.listTools()).tools.map(tool => tool.name).sort(),
-    ['get_memory', 'get_skill', 'list_skills', 'search_memory']);
+    ['get_memory', 'get_skill', 'list_skills', 'prepare_handoff', 'search_memory']);
   const skill = { name: 'workflow', files: [{ path: 'SKILL.md', data: Buffer.from('---\nname: workflow\ndescription: Test a workflow.\n---\nQA workflow').toString('base64') }] };
   const skillPath = '/profiles/' + work.id + '/skills';
   const pin = await api(skillPath, { ...owner, method: 'POST', body: skill });
@@ -189,6 +193,13 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   const access = (await api(accessPath, owner)).data.connections;
   assert.deepEqual(access.map(g => g.label).sort(), ['Desktop', 'Laptop']);
   assert.ok(access.every(g => g.lastSearchAt && g.lastLookupAt && g.lastLookupId === record.id));
+  const handoff = await laptop.callTool({ name: 'prepare_handoff', arguments: { id: record.id } });
+  assert.equal(handoff.structuredContent.workspace, base);
+  assert.equal(handoff.structuredContent.profile.id, work.id);
+  assert.ok(handoff.structuredContent.prompt.includes(record.id));
+  assert.match(handoff.structuredContent.prompt, /local workspace/u);
+  assert.equal((await get(desktop, handoff.structuredContent.id)).structuredContent.memory.id, record.id);
+  assert.equal((await personalAgent.callTool({ name: 'prepare_handoff', arguments: { id: record.id } })).isError, true);
   const injectedScope = await personalAgent.callTool({ name: 'get_memory', arguments: { id: record.id, profileId: work.id } });
   assert.equal(injectedScope.isError, true);
   const remember = await personalAgent.callTool({ name: 'remember', arguments: { title: 'Tea order', kind: 'Preference', body: 'Order green tea.' } });

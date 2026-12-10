@@ -106,7 +106,7 @@ test('HTTP API forwards authenticated cookies and decodes JSON bodies', async ()
 test('public search pages are discoverable on the official host and keep session routes separate', async () => {
   const official = 'https://memrize.ai';
   const serve = createGatewayHandler({ apiId, apiDomain: 'memrize.ai', hosted: {
-    ...auth, origin: official, publicSignup: true, emailLinks: {},
+    ...auth, origin: official, publicSignup: true, emailLinks: {}, remote: {}, agentSetup: {},
     user: request => request.headers.cookie?.split('; ').includes(session) ? user : null,
   } });
   function get(path, options) {
@@ -208,6 +208,25 @@ test('self-hosted workspaces can read guides without advertising their installat
   assert.match(robots.body, /^Disallow:\s*\/\s*$/imu);
   assert.equal((await handler(event('/sitemap.xml'))).statusCode, 404);
   assert.doesNotMatch((await handler(event('/'))).body, /application\/ld\+json/u);
+});
+
+test('handoff commands use the serving workspace and only offer supported setup paths', async () => {
+  const path = '/guides/share-memory-claude-code-codex';
+  const requestGuide = features => createGatewayHandler({ apiId, apiDomain,
+    hosted: { ...auth, ...features } })(event(path));
+  const direct = await requestGuide({ remote: {}, agentSetup: {} });
+  assert.equal(direct.statusCode, 200);
+  assert.ok(direct.body.includes(origin + path + '#start-in-your-agent'));
+  assert.equal(direct.body.split(origin + '/connect.py').length - 1, 2);
+  assert.match(direct.body, /codex --profile 'Work' --access write --begin/u);
+  assert.match(direct.body, /claude --profile 'Work' --access read --begin/u);
+  assert.ok(direct.body.includes('href="https://memrize.ai' + path + '"'));
+  assert.doesNotMatch(direct.body, /https:\/\/memrize\.ai\/connect\.py|\{\{|sign-in email/u);
+  const dashboard = await requestGuide({ remote: {} });
+  assert.match(dashboard.body, /starts connections in the dashboard/u);
+  const manual = await requestGuide({});
+  assert.match(manual.body, /Copy for chat/u);
+  for (const page of [dashboard, manual]) assert.doesNotMatch(page.body, /connect\.py|id="handoff-setup-prompt"|\{\{/u);
 });
 
 test('browser session handoff requires same-origin JSON and a valid ID token', async () => {

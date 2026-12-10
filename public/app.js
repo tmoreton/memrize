@@ -1,6 +1,6 @@
 import { skillRows, skillFromText, skillFromFolder, encodeSkillText, decodeSkillFile } from './skill-bundle.js';
 import { sameCaption, splitSources, titleFromBody } from './memory-text.js';
-import { chatgptPrompt, projectSetup, projectRequest, hostedSetup, pairingRequest, privateFilePrompt, promptControl, recallTestPrompt, serverName } from './setup.js';
+import { agentRequest, chatgptPrompt, projectSetup, projectRequest, hostedSetup, pairingRequest, privateFilePrompt, promptControl, recallTestPrompt, serverName } from './setup.js';
 
 const $ = selector => document.querySelector(selector);
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
@@ -832,9 +832,14 @@ function showChatSetup(client, { connection }) {
 
 async function checkPairing() {
   const fragment = location.hash || sessionStorage.getItem('memeriz-pair') || '';
+  const onboarding = agentRequest(fragment);
   const project = projectRequest(fragment);
   const request = pairingRequest(fragment);
   sessionStorage.removeItem('memeriz-pair');
+  if (onboarding) {
+    history.replaceState(null, '', location.pathname);
+    return approveAgent(onboarding);
+  }
   if (project) {
     history.replaceState(null, '', location.pathname);
     return approveProject(project);
@@ -859,6 +864,37 @@ async function checkPairing() {
         connectionApproved(connection, 'Connection approved', 'Return to your agent to finish setup.');
       } });
   } catch (error) { notice(error.message, true); }
+}
+
+function approveAgent({ client, id, hash, deadline, profile, account, access, session }) {
+  const name = client === 'codex' ? 'Codex' : 'Claude Code';
+  if (deadline <= Date.now()) return notice('The setup link expired. Run setup again in your agent.', true);
+  const email = $('#account-email').textContent;
+  if (account && account.toLowerCase() !== email.toLowerCase()) {
+    return dialog({ title: 'Choose the matching account', description: 'This request is for ' + account +
+      '. You are signed in as ' + email + '. Sign out and reopen the approval link from your agent.' });
+  }
+  const matchesProfile = p => p.name.toLowerCase() === profile?.toLowerCase();
+  const existing = app.profiles.find(matchesProfile);
+  const profiles = profile ? [existing ? [existing.id, existing.name] : ['create', 'Create profile “' + profile + '”']]
+    : app.profiles.map(p => [p.id, p.name]);
+  const permissions = [['read', 'Read only'], ['write', 'Read and add'], ['edit', 'Read, add and edit']];
+  const choices = permissions.slice(0, permissions.findIndex(([value]) => value === access) + 1);
+  dialog({ title: 'Connect ' + name + '?', description: 'Signed in as ' + email + '. Match this code with the one in your agent before approving.',
+    controls: [element('strong', { class: 'pairing-code' }, hash.slice(0, 8).toUpperCase()),
+      field('Shared profile', select('profileId', profiles, profile ? profiles[0][0] : app.profileId)),
+      field('Permission', select('permission', choices, access)),
+      element('p', { class: 'muted' }, session ? 'This temporary session can access the profile for one hour.' : 'This connection lasts 30 days.')],
+    action: 'Approve connection', submit: async values => {
+      let profileId = values.profileId;
+      if (profileId === 'create') {
+        const current = (await api('/profiles')).profiles.find(matchesProfile);
+        profileId = current?.id ?? (await api('/profiles', 'POST', { name: profile })).profile.id;
+      }
+      await api('/agent-setup/approve', 'POST', { client, id, hash, deadline, account, requestedProfile: profile, session,
+        profileId, permission: values.permission });
+      dialog({ title: 'Connection approved', description: 'Return to ' + name + ' to finish verification and use your memories.' });
+    } });
 }
 
 function promptSetupControls(prompt, alternative) {
@@ -1331,7 +1367,7 @@ $('#dialog-form').addEventListener('submit', async event => {
 async function initialize() {
   if (location.pathname === '/connect') {
     // Preserve the request on our origin before any redirect to sign-in.
-    if (projectRequest(location.hash) || pairingRequest(location.hash)) sessionStorage.setItem('memeriz-pair', location.hash);
+    if (agentRequest(location.hash) || projectRequest(location.hash) || pairingRequest(location.hash)) sessionStorage.setItem('memeriz-pair', location.hash);
     const memory = /^#memory=([a-f0-9-]{36}\.[a-f0-9-]{36})$/u.exec(location.hash);
     if (memory) sessionStorage.setItem('memrize-open-memory', memory[1]);
     location.replace('/app');
@@ -1366,7 +1402,7 @@ async function initialize() {
 void initialize();
 
 window.addEventListener('hashchange', () => {
-  if (projectRequest(location.hash) || (app.remote && pairingRequest(location.hash))) { void checkPairing(); return; }
+  if (agentRequest(location.hash) || projectRequest(location.hash) || (app.remote && pairingRequest(location.hash))) { void checkPairing(); return; }
   const nextInvite = new URLSearchParams(location.hash.slice(1)).get('invite');
   if (!app.hosted && nextInvite && nextInvite !== invitation) {
     invitation = nextInvite;

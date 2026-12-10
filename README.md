@@ -24,11 +24,17 @@ The local server listens on the loopback interface and stores memory bodies as n
 
 ## Connect an agent
 
-After sign-in, choose your agent or open **Agent connections → New connection**. Select the same memory profile on each device where you want shared context.
+You can start in Codex or Claude Code on the computer where your decision lives. Paste this into the source chat.
+
+> Help me hand off a memory to my other coding agent. Follow https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent. If setup is needed, use --begin, show me the approval link, and finish after I approve. Use the session-only option if needed. Ask which note I want to share and give me its handoff prompt.
+
+Verify your email and approve the connection in your browser. Paste the resulting prompt into the receiving agent, even on another computer. Approve read access to the same account and profile there. The receiver can then open the exact note by ID. [Agent setup commands and a worked handoff](docs/agents.md#start-a-handoff-from-codex-or-claude-code)
+
+For project hooks or other clients, sign in and choose **Agent connections → New connection**.
 
 | Agent | How to connect |
 | --- | --- |
-| Codex or Claude Code | Choose **Coding project**, paste the prompt in the checkout, and approve each agent’s access. Use the device-wide option to connect without Git. |
+| Codex or Claude Code | Start a handoff from chat, or choose **Coding project** for automatic recall in a particular Git checkout. |
 | ChatGPT desktop with site tools | Open the setup prompt in the built-in browser, choose a profile, and select **Share in this tab**. |
 | Strands Stash or another remote MCP client | Choose **Other MCP client / Stash** and configure its Streamable HTTP endpoint and bearer token. |
 | Text-only chat | Open a memory, choose **Copy for chat**, and paste that note into the conversation. |

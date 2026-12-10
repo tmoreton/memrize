@@ -5,6 +5,7 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, BatchGetCommand, SearchVectorsCommand, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { SimpleJwksCache } from 'aws-jwt-verify/jwk';
 import { DynamoStore } from '../src/dynamo-store.js';
+import { agentSetupReceipts } from '../src/hosted-workspace.js';
 import { createGatewayHandler } from '../src/gateway.js';
 import { hostedAuthentication } from '../src/hosted-auth.js';
 import { codexCallbackId } from '../src/remote-connection.js';
@@ -56,6 +57,12 @@ function tableFixture() {
   note(personal, personalNote, 'Personal example');
   client.send = async command => {
     const { Key, ExpressionAttributeValues: values, TransactItems } = command.input;
+    if (command instanceof UpdateCommand && command.input.TableName === 'receipts') {
+      const row = rows.get(Key.id);
+      if (!row || row.expiresAt <= values[':now']) throw Object.assign(new Error(), { name: 'ConditionalCheckFailedException' });
+      assert.equal(command.input.ConditionExpression, 'attribute_exists(#owner) AND expiresAt > :now');
+      return { Attributes: row };
+    }
     if (command instanceof GetCommand) {
       assert.equal(command.input.ConsistentRead, true);
       return { Item: rows.get(key(Key.pk, Key.sk)) };
@@ -77,7 +84,7 @@ function tableFixture() {
       return {};
     }
     if (command instanceof TransactWriteCommand) {
-      assert.equal(TransactItems.length, 2);
+      assert.equal(TransactItems.length, TransactItems[2]?.Put?.TableName === 'receipts' ? 3 : 2);
       const share = TransactItems[0].Update;
       if (share) {
         assert.equal(share.UpdateExpression, 'SET chatgptSharedAt = :now');
@@ -90,6 +97,15 @@ function tableFixture() {
       }
       const { Put } = TransactItems[0];
       const { Update } = TransactItems[1];
+      if (TransactItems[2]) {
+        const { Put: receipt } = TransactItems[2];
+        assert.equal(receipt.TableName, 'receipts');
+        assert.equal(receipt.ConditionExpression, 'attribute_not_exists(id)');
+        if (rows.has(receipt.Item.id) || rows.has(key(Put.Item.pk, Put.Item.sk))) {
+          throw Object.assign(new Error(), { name: 'TransactionCanceledException', CancellationReasons: [{ Code: 'ConditionalCheckFailed' }] });
+        }
+        rows.set(receipt.Item.id, receipt.Item);
+      }
       assert.deepEqual(Update.Key, { pk: Put.Item.pk, sk: 'SETTINGS#ONBOARDING' });
       assert.equal(Update.ExpressionAttributeValues[':pending'], false);
       save({ ...Update.Key, agentSetupPending: false });
@@ -141,6 +157,42 @@ function endpoint(handler) {
   };
 }
 
+test('a new agent can claim only its authenticated profile approval with the original proof', async () => {
+  const { auth } = authFixture();
+  const { client, rows } = tableFixture();
+  const request = endpoint(createGatewayHandler({ apiId: 'workspace', apiDomain,
+    hosted: { ...auth, agentSetup: agentSetupReceipts(client, 'receipts'), store: subject => new DynamoStore(client, 'fixture', subject),
+      user: req => ({ 'fixture=owner': user, 'fixture=other': other })[req.headers.cookie] ?? null },
+  }));
+  const id = workNote, proof = 'v'.repeat(43), hash = createHash('sha256').update(proof).digest('hex');
+  const approval = { id, hash, deadline: Date.now() + 900_000, client: 'claude', profileId: work,
+    permission: 'read', account: user.email, requestedProfile: 'work', session: true };
+  const approve = (body = approval, browser = 'fixture=owner', requestOrigin = origin) =>
+    request('/api/agent-setup/approve', { method: 'POST', requestOrigin, browser, body });
+  const poll = body => request('/api/agent-setup/status', { method: 'POST', body });
+  assert.deepEqual((await poll({ id, proof })).data, {});
+  assert.equal((await approve(approval, 'anonymous')).status, 401);
+  assert.equal((await approve(approval, 'fixture=other')).status, 403);
+  assert.equal((await approve(approval, 'fixture=owner', 'https://elsewhere.example')).status, 403);
+  assert.equal((await approve({ ...approval, requestedProfile: 'Personal' })).status, 403);
+  assert.equal((await approve({ ...approval, deadline: Date.now() - 1 })).status, 410);
+  assert.equal((await approve()).status, 204);
+  const issued = await new DynamoStore(client, 'fixture', user.id).remoteConnection(id);
+  assert.equal(issued.expiresAt - issued.createdAt, 3_600_000);
+  assert.equal((await approve()).status, 409);
+  assert.equal((await poll({ id, proof: 'x'.repeat(43) })).status, 202);
+  assert.equal((await poll({ id, proof, account: other.email })).status, 409);
+  assert.deepEqual((await poll({ id, proof, account: user.email })).data, { owner: user.id });
+  const call = await request('/mcp', { method: 'POST', token: 'mz_' + user.id + '.' + id + '.' + proof,
+    body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } });
+  assert.equal(call.status, 200);
+  assert.ok(call.data.result.tools.some(tool => tool.name === 'search_memory'));
+  assert.ok(!call.data.result.tools.some(tool => tool.name === 'remember'));
+  const receipt = [...rows.values()].find(row => row.id?.startsWith('agent-setup#'));
+  receipt.expiresAt = 0;
+  assert.equal((await poll({ id, proof })).status, 202);
+});
+
 test('hosted MCP verifies Cognito and limits each revocable connection to its profile', async () => {
   const { auth, jwt } = authFixture();
   const { client, rows } = tableFixture();
@@ -185,7 +237,7 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   assert.equal((await request(devicePath, { ...approve, body: { ...approve.body, deadline: 1 } })).status, 410);
   assert.equal((await request(devicePath, approve)).status, 204);
   assert.equal((await request(devicePath, approve)).status, 204);
-  assert.deepEqual((await deviceTools(deviceKey)).data.result.tools.map(t => t.name), ['search_memory', 'get_memory']);
+  assert.deepEqual((await deviceTools(deviceKey)).data.result.tools.map(t => t.name), ['search_memory', 'get_memory', 'prepare_handoff']);
   assert.equal((await deviceTools(deviceKey.replace(user.id, other.id))).status, 403);
   const personalConnection = await add('Home Claude', personal);
   assert.notEqual(workConnection.key, personalConnection.key);
@@ -208,7 +260,7 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   assert.equal((await listWithReference(user.id, reference.slice(0, -1) + (reference.endsWith('a') ? 'b' : 'a'))).status, 403);
   assert.equal((await call(reference)).status, 401);
   const tokenTools = await call(tokenGrant.data.key);
-  assert.deepEqual(tokenTools.data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'auto_save_memory', 'remember', 'edit_memory']);
+  assert.deepEqual(tokenTools.data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'prepare_handoff', 'auto_save_memory', 'remember', 'edit_memory']);
   assert.equal((await call(`mz_${user.id}.${workConnection.key}`)).status, 403);
   assert.equal((await call(tokenGrant.data.key.replace(user.id, other.id))).status, 403);
   assert.equal((await request(`${path}/${tokenGrant.data.connection.id}`, { browser, method: 'DELETE' })).status, 204);
@@ -234,13 +286,19 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   assert.equal(initialize.status, 200);
   assert.equal(initialize.data.result.protocolVersion, '2025-11-25');
   const tools = await rpc(workConnection.key, 'tools/list', {});
-  assert.deepEqual(tools.data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory']);
+  assert.deepEqual(tools.data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'prepare_handoff']);
   const search = key => rpc(key, 'tools/call', { name: 'search_memory', arguments: { query: 'example' } });
   assert.deepEqual((await search(workConnection.key)).data.result.structuredContent.results,
     [{ id: workNote, title: 'Work example', kind: 'Note', preview: 'Example note' }]);
   assert.equal((await search(personalConnection.key)).data.result.structuredContent.results[0].id, personalNote);
   assert.equal((await rpc(workConnection.key, 'tools/call', { name: 'get_memory', arguments: { id: personalNote } }))
     .data.result.isError, true);
+  const handoff = (await rpc(workConnection.key, 'tools/call', { name: 'prepare_handoff', arguments: { id: workNote } })).data.result.structuredContent;
+  assert.equal(handoff.workspace, origin);
+  assert.equal(handoff.profile.id, work);
+  assert.ok(handoff.prompt.includes(workNote) && handoff.prompt.includes(origin));
+  assert.ok(!handoff.prompt.includes('Example note'));
+  assert.equal((await rpc(personalConnection.key, 'tools/call', { name: 'prepare_handoff', arguments: { id: workNote } })).data.result.isError, true);
   for (const claims of [{ aud: origin }, { aud: undefined }, { client_id: 'desktop' },
     { scope: 'email' }, { token_use: 'id' }, { exp: 1 }]) {
     assert.equal((await rpc(workConnection.key, 'tools/list', {}, jwt(claims))).status, 401);

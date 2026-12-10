@@ -32,6 +32,8 @@ const assets = new Map([
   ['/favicon.ico', ['favicon.ico', 'image/vnd.microsoft.icon']],
   ['/landing.css', ['landing.css', 'text/css; charset=utf-8']],
   ['/guides.css', ['guides.css', 'text/css; charset=utf-8']],
+  ['/handoff.js', ['handoff.js', 'text/javascript; charset=utf-8']],
+  ['/guide-handoff.js', ['guide-handoff.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
   ['/email-link.js', ['email-link.js', 'text/javascript; charset=utf-8']],
@@ -59,6 +61,11 @@ const projectApproval = z.strictObject({
   owner: z.string().regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u), profileId: id, project: profileInput.shape.name, deadline: z.number().int().safe(),
   agents: z.array(z.strictObject({ client: z.enum(['codex', 'claude']), id, hash: z.string().regex(/^[a-f0-9]{64}$/u),
     permission: grantInput.shape.permission, autoSave: grantInput.shape.autoSave })).min(1).max(2),
+});
+const agentApproval = z.strictObject({
+  id, hash: z.string().regex(/^[a-f0-9]{64}$/u), deadline: z.number().int().safe(),
+  client: z.enum(['claude', 'codex']), profileId: id, permission: grantInput.shape.permission,
+  account: email.optional(), requestedProfile: profileInput.shape.name.optional(), session: z.boolean().optional(),
 });
 const empty = z.object({});
 const listOptions = z.object({
@@ -218,7 +225,7 @@ async function remoteMcp(request, response, hosted, deviceOnly = false) {
   const canRead = () => authorizedRemoteConnection(store, connectionKey, authentication);
   const connection = await canRead();
   assert(connection, 403, 'Use an active connection from Agent connections in the workspace.');
-  return await serveHostedMcp(request, response, await readJson(request), store, connection, canRead);
+  return await serveHostedMcp(request, response, await readJson(request), store, connection, canRead, hosted.origin);
 }
 
 async function remoteConnections(request, response, parts, store, user, remote, now) {
@@ -284,12 +291,12 @@ export function createApp(defaultStore, { hosted } = {}) {
       let store = defaultStore;
       let hostedUser;
       if (hosted) response.setHeader('Strict-Transport-Security', 'max-age=31536000');
-      if (await servePublicPage(request, response, path, hosted)) return;
+      if (await servePublicPage(request, response, path, hosted, origin)) return;
       if (accountHeadings.has(path) || ['/app', '/connect', '/chatgpt', '/email-link'].includes(path) || (!hosted && path === '/')) {
         response.setHeader('X-Robots-Tag', 'noindex');
       }
       if (method === 'GET') {
-        if (path === '/skill.py' || (hosted?.remote && path === '/connect.py') || ((!hosted || hosted.remote) && path === '/project.py')) {
+        if (path === '/skill.py' || ((!hosted || hosted.remote) && ['/connect.py', '/project.py'].includes(path))) {
           response.setHeader('Content-Type', 'text/plain; charset=utf-8');
           return response.end(await agentScript(path.slice(1), origin));
         }
@@ -306,6 +313,23 @@ export function createApp(defaultStore, { hosted } = {}) {
           response.setHeader('Content-Type', asset[1]);
           return response.end(method === 'HEAD' ? undefined : await readFile(new URL(asset[0], root)));
         }
+      }
+      if ((!hosted || hosted.remote) && method === 'POST' && path === '/api/agent-setup/status') {
+        const { id: requestId, proof, account } = parse(z.strictObject({ id, proof: secret, account: email.optional() }), await readJson(request));
+        let owner;
+        if (hosted) {
+          assert(hosted.agentSetup, 404, 'This workspace requires a setup command from Agent connections.');
+          const record = await hosted.agentSetup.lookup(requestId, digest(proof), now);
+          assert(!record || !account || record.accountHash === digest(account), 409, 'The approving account does not match.');
+          owner = record?.owner;
+        } else {
+          const grant = store.grant(digest('mem_' + proof), now);
+          if (grant?.id === requestId) {
+            assert(!account || store.userByEmail(account)?.id === grant.userId, 409, 'The approving account does not match.');
+            owner = grant.userId;
+          }
+        }
+        return owner ? send(response, 200, { owner }) : send(response, 202, {});
       }
       if (hosted) {
         if (hosted.remote && method === 'GET' && path === remoteMetadataPath) {
@@ -408,7 +432,7 @@ export function createApp(defaultStore, { hosted } = {}) {
           return send(response, 405);
         }
         const payload = await readJson(request);
-        return await serveMcp(request, response, payload, store, grant, hash);
+        return await serveMcp(request, response, payload, store, grant, hash, origin);
       }
       if (parts[0] === 'api' && parts[1] === 'agent' && parts[2] === 'memories') {
         const { grant, hash } = await requireAgentAccess(request, response, store);
@@ -477,6 +501,26 @@ export function createApp(defaultStore, { hosted } = {}) {
       assert(parts[0] === 'api', 404, 'Page not found.');
       const user = hosted ? hostedUser : browserSession(store, request);
       assert(user, 401, 'Sign in to continue.');
+      if ((!hosted || hosted.remote) && method === 'POST' && path === '/api/agent-setup/approve') {
+        assert(request.headers.origin === origin, 403, 'Approve from your workspace.');
+        const input = parse(agentApproval, await readJson(request));
+        assert(input.deadline > now && input.deadline <= now + 16 * 60_000, 410, 'The setup link expired. Run setup again in your agent.');
+        const profile = await store.profile(user.id, input.profileId);
+        assert(profile && (!input.account || input.account === user.email.toLowerCase()) &&
+          (!input.requestedProfile || input.requestedProfile.toLowerCase() === profile.name.toLowerCase()), 403, 'Choose the requested account and profile.');
+        const label = (input.client === 'codex' ? 'Codex' : 'Claude Code') + (input.session ? ' session · ' : ' · ') + profile.name;
+        const expiresAt = now + (input.session ? 60 * 60_000 : GRANT_MS);
+        const grant = { ...input, label, autoSave: false, authentication: 'token' };
+        if (hosted) {
+          assert(hosted.agentSetup, 404, 'This workspace requires a setup command from Agent connections.');
+          const receipt = hosted.agentSetup.write(input.id, input.hash, user.id, digest(user.email.toLowerCase()), input.deadline);
+          assert(await store.createRemoteConnection(grant, input.hash, now, expiresAt, input.id, receipt),
+            409, 'This request was already approved. Return to your agent.');
+        } else {
+          assert(store.createProjectGrants(profile.id, [grant], now, expiresAt), 409, 'This request was already approved. Return to your agent.');
+        }
+        return send(response, 204);
+      }
       if ((!hosted || hosted.remote) && method === 'POST' && path === '/api/project-approval') {
         assert(request.headers.origin === origin, 403, 'Approve from your workspace.');
         const { owner, profileId, project, deadline, agents } = parse(projectApproval, await readJson(request));

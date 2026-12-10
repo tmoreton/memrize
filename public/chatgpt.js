@@ -63,7 +63,7 @@ el('share').addEventListener('submit', async event => {
   const controller = new AbortController();
   sharing = controller;
   try {
-    await registerMemoryTools(context, { profile, allowDrafts, autoSave, api, signal: controller.signal, onCapture: (outcome, statement) => {
+    await registerMemoryTools(context, { workspace: location.origin, profile, allowDrafts, autoSave, api, signal: controller.signal, onCapture: (outcome, statement) => {
       if (!['saved', 'conflict'].includes(outcome.status)) return;
       capture = { ...outcome, statement };
       const saved = outcome.status === 'saved';

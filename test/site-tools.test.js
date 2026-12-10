@@ -31,7 +31,7 @@ test('ChatGPT reads only the shared profile, stages changes for review, and stop
   async function connect(allowDrafts, autoSave = false) {
     const tools = new Map(), controller = new AbortController();
     await registerMemoryTools({ registerTool(def) { tools.set(def.name, def.execute); } },
-      { profile: work, allowDrafts, autoSave, api, onCapture: outcome => captures.push(outcome), review: draft => drafts.push(draft), signal: controller.signal });
+      { workspace: origin, profile: work, allowDrafts, autoSave, api, onCapture: outcome => captures.push(outcome), review: draft => drafts.push(draft), signal: controller.signal });
     return { tools, controller };
   }
   const accessRows = () => api('/profiles/' + work.id + '/agent-access').then(r => r.connections);
@@ -45,12 +45,17 @@ test('ChatGPT reads only the shared profile, stages changes for review, and stop
   assert.ok(onboarding.profiles.find(p => p.id === work.id).chatgptSharedAt);
   assert.equal(onboarding.profiles.find(p => p.id === personal.id).chatgptSharedAt, undefined);
   assert.equal((await accessRows())[0].id, 'chatgpt');
-  assert.deepEqual([...tools.keys()], ['memrize_profile', 'search_memory', 'get_memory']);
+  assert.deepEqual([...tools.keys()], ['memrize_profile', 'search_memory', 'get_memory', 'prepare_handoff']);
   assert.equal((await tools.get('memrize_profile')({})).profile, work.name);
   const search = await tools.get('search_memory')({ query: 'marker' });
   assert.deepEqual(search.results.map(r => r.id), [saved.id]);
   assert.equal((await tools.get('get_memory')({ id: saved.id })).body, note.body);
   await assert.rejects(tools.get('get_memory')({ id: privateNote.id }), /404/u);
+  const handoff = await tools.get('prepare_handoff')({ id: saved.id });
+  assert.equal(handoff.workspace, origin);
+  assert.equal(handoff.profile.id, work.id);
+  assert.ok(handoff.prompt.includes(saved.id) && !handoff.prompt.includes(note.body));
+  await assert.rejects(tools.get('prepare_handoff')({ id: privateNote.id }), /404/u);
   controller.abort();
   await assert.rejects(tools.get('search_memory')({ query: 'marker' }), { name: 'AbortError' });
   const writable = (await connect(true)).tools;

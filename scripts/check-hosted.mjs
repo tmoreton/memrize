@@ -84,7 +84,7 @@ try {
   }
   const seededAt = Date.now();
   const config = await api('/config');
-  const readerTools = ['search_memory', 'get_memory', ...(config.skills ? ['list_skills', 'get_skill'] : [])];
+  const readerTools = ['search_memory', 'get_memory', 'prepare_handoff', ...(config.skills ? ['list_skills', 'get_skill'] : [])];
   assert.deepEqual((await reader.listTools()).tools.map(t => t.name).sort(), readerTools.sort());
   const input = { title: 'My dogs name is Jack', body: 'Initial content.', kind: 'Fact' };
   const added = await writer.callTool({ name: 'remember', arguments: input });
@@ -97,6 +97,12 @@ try {
   const found = await search(reader, 'What’s my dog’s name?');
   assert.equal(found.structuredContent.results[0].id, id);
   const { client: other } = await agent('read', profiles.find(p => p.name === 'Personal').id);
+  const handoff = (await writer.callTool({ name: 'prepare_handoff', arguments: { id } })).structuredContent;
+  assert.equal(handoff.profile.id, work.id);
+  assert.equal(handoff.workspace, origin);
+  assert.ok(handoff.prompt.includes(id) && !handoff.prompt.includes('Updated content.'));
+  assert.equal((await reader.callTool({ name: 'get_memory', arguments: { id: handoff.id } })).structuredContent.memory.body, 'Updated content.');
+  assert.equal((await other.callTool({ name: 'prepare_handoff', arguments: { id } })).isError, true);
   if (config.skills) {
     const bundle = { name: 'smoke-skill', files: [{ path: 'SKILL.md', data: Buffer.from('---\nname: smoke-skill\ndescription: Test a hosted skill.\n---\n# Synthetic skill').toString('base64') }] };
     const pinned = await api(path + '/skills', 'POST', bundle);
@@ -185,7 +191,7 @@ try {
     const controller = new AbortController();
     const tools = new Map();
     await registerMemoryTools({ registerTool: tool => tools.set(tool.name, tool.execute) }, {
-      profile, api: (path, method, body) => api(path, method, body, { 'X-Memrize-Client': 'chatgpt' }),
+      workspace: origin, profile, api: (path, method, body) => api(path, method, body, { 'X-Memrize-Client': 'chatgpt' }),
       allowDrafts: true, autoSave: true, onCapture() {}, signal: controller.signal,
     });
     return { tools, controller };
@@ -218,6 +224,9 @@ try {
     assert.equal(results[0]?.id, personalSave.id);
     assert.ok(results.every(row => row.id !== workSave.id));
     assert.equal((await personalShare.tools.get('get_memory')({ id: personalSave.id })).body, personalFact);
+    const reference = await personalShare.tools.get('prepare_handoff')({ id: personalSave.id });
+    assert.equal(reference.profile.id, personal.id);
+    assert.equal((await other.callTool({ name: 'get_memory', arguments: { id: reference.id } })).structuredContent.memory.body, personalFact);
   } finally {
     personalShare.controller.abort();
   }

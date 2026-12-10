@@ -18,7 +18,7 @@ const websiteMetadata = JSON.stringify({
   url: siteOrigin + '/',
 });
 
-export async function servePublicPage(request, response, path, hosted) {
+export async function servePublicPage(request, response, path, hosted, origin) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return false;
   const indexableSite = hosted?.origin === siteOrigin && hosted.publicSignup;
 
@@ -64,7 +64,24 @@ export async function servePublicPage(request, response, path, hosted) {
     }
   }
   if (!indexableSite || path === '/signed-out') response.setHeader('X-Robots-Tag', 'noindex');
-  const markup = await readFile(new URL(file, publicRoot), 'utf8');
+  let markup = await readFile(new URL(file, publicRoot), 'utf8');
+  if (file === 'guide-share-memory-claude-code-codex.html') {
+    const directSetup = !hosted || (hosted.remote && hosted.agentSetup);
+    if (directSetup) {
+      markup = markup.replaceAll('{{workspaceOrigin}}', () => origin)
+        .replace('{{whereToConnect}}', hosted
+          ? 'Run setup on each computer that runs an agent. Both computers need access to this workspace’s HTTPS address. You can open the printed approval link in a browser on another device.'
+          : 'This workspace listens on loopback. Run both agents on the computer hosting it and open the approval link there. For a handoff between computers, use one HTTPS workspace reachable from both.')
+        .replace('{{accountStep}}', hosted?.publicSignup && hosted.emailLinks
+          ? 'Use the sign-in email to open your existing workspace or create one.'
+          : hosted ? 'Sign in with an account on this workspace.' : 'Sign in with the local account from your workspace invitation.');
+    } else {
+      const fallback = hosted.remote
+        ? 'This installation starts connections in the dashboard. In <a href="/app">Agent connections</a>, choose <strong>New connection</strong>, select your agent, and copy its setup command to the computer running it. Repeat for the receiver using the same profile.'
+        : 'Open a note in <a href="/app">your workspace</a>, choose <strong>Copy for chat</strong>, and paste it into the receiving chat. Ask your workspace administrator about enabling remote MCP connections for shared access.';
+      markup = markup.replace(/<!-- direct agent setup -->[\s\S]*?<!-- end direct agent setup -->/u, '<p>' + fallback + '</p>');
+    }
+  }
   return finish('text/html', markup.replaceAll('{{canonical}}', siteOrigin + canonicalPath)
     .replace('{{websiteMetadata}}', indexableSite && path !== '/signed-out'
       ? '<script type="application/ld+json">' + websiteMetadata + '</script>' : '')

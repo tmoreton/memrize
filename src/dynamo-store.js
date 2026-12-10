@@ -89,7 +89,7 @@ export class DynamoStore {
     for (let start = 0; start < operations.length; start += 4) {
       await Promise.all(operations.slice(start, start + 4).map(async (operation, i) => {
         const item = operation.Put?.Item;
-        if (!item?.sk.startsWith('MEMORY#')) return;
+        if (!item?.sk?.startsWith('MEMORY#')) return;
         const profile = item.sk.split('#')[1];
         const next = { ...item, memoryScope: this.pk + '#' + profile,
           embedding: await this.embed(item.title + '\n' + item.body) };
@@ -220,11 +220,12 @@ export class DynamoStore {
     }
   }
 
-  async createRemoteConnection({ profileId, label, permission, authentication, client, autoSave: requested }, tokenHash, now, expiresAt) {
-    const id = randomUUID();
+  async createRemoteConnection({ profileId, label, permission, authentication, client, autoSave: requested }, tokenHash, now, expiresAt, id = randomUUID(), receipt) {
     const autoSave = newConnectionAutoSave(permission, requested);
     const connection = { id, profileId, label, permission, autoSave, authentication, ...(client && { client }), tokenHash, createdAt: now, expiresAt };
-    return await this.transact([this.put(remoteKey(id), connection), { Update: this.completedSetupUpdate() }]) ? connection : null;
+    const changes = [this.put(remoteKey(id), connection), { Update: this.completedSetupUpdate() }];
+    if (receipt) changes.push(receipt);
+    return await this.transact(changes) ? connection : null;
   }
 
   createProjectGrants(profileId, grants, now, expiresAt) {

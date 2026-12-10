@@ -1,10 +1,12 @@
+import { memoryHandoff } from './handoff.js';
+
 const memoryId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
 const schema = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const id = { type: 'string', description: 'Memory ID returned by search.', pattern: memoryId.source };
 const body = { type: 'string', minLength: 1, maxLength: 4000 };
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
 
-export async function registerMemoryTools(context, { profile, allowDrafts, autoSave = false, api, review, onCapture, signal }) {
+export async function registerMemoryTools(context, { profile, allowDrafts, autoSave = false, workspace, api, review, onCapture, signal }) {
   const path = '/profiles/' + encodeURIComponent(profile.id) + '/memories';
   const receiptPath = '/profiles/' + encodeURIComponent(profile.id) + '/chatgpt-memories';
   async function get(id, record = false) {
@@ -36,6 +38,10 @@ export async function registerMemoryTools(context, { profile, allowDrafts, autoS
   tool('get_memory', 'Read a memory returned by search in the shared profile.', { id }, true, async args => {
     const { id, title, body, kind } = await get(args.id, true);
     return { id, title, body, kind };
+  });
+  tool('prepare_handoff', 'Prepare a prompt for another agent to open one selected saved note with its own connection.', { id }, true, async args => {
+    const memory = await get(args.id);
+    return memoryHandoff(workspace, profile, memory.id);
   });
   if (allowDrafts) {
     if (autoSave) tool('auto_save_memory',

@@ -1,11 +1,14 @@
 """Connect a local Codex or Claude Code installation to a memrize.ai workspace."""
+import argparse
 import contextlib
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import subprocess
@@ -13,15 +16,18 @@ import sys
 import tempfile
 import time
 from urllib.error import HTTPError
-from agent_client import probe_profile, save
+from urllib.parse import quote, urlsplit
+from uuid import uuid4
+from agent_client import NoRedirect, atomic_write, call, probe_profile, read_json, rpc, save
+from urllib.request import Request, build_opener
 import webbrowser
 
 ORIGIN = "MEMERIZ_ORIGIN"
 
 
-def verified_profile(credential):
+def verified_profile(credential, url):
     try:
-        return probe_profile({"url": ORIGIN + "/mcp/device", "token": credential})["id"]
+        return probe_profile({"url": url, "token": credential})
     except HTTPError as error:
         if error.code in (401, 403):
             return False
@@ -69,12 +75,10 @@ def claude_user_entry(name):
     return json.loads(path.read_text()).get("mcpServers", {}).get(name)
 
 
-def connect(agent, owner, connection, cwd):
+def native_client(agent):
     exe = shutil.which(agent)
     if not exe:
         raise RuntimeError("Install the " + agent + " CLI on this computer and run the command again.")
-    name = "memory-" + connection.replace("-", "")[:16]
-    url = ORIGIN + "/mcp/device"
     config_paths = {"codex": Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex"),
                     "claude": Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home())}
     try:
@@ -83,19 +87,30 @@ def connect(agent, owner, connection, cwd):
             pass
     except OSError:
         raise RuntimeError("Your chat cannot write the agent settings. Paste the same setup command directly into Terminal.") from None
+    return exe
+
+
+def current_entry(agent, exe, name, cwd):
     if agent == "codex":
         with codex_server(exe, cwd) as rpc:
             current = rpc("config/read", {})["config"].get("mcp_servers", {}).get(name)
-        headers = (current or {}).get("http_headers") or {}
     else:
         current = claude_user_entry(name)
-        headers = (current or {}).get("headers") or {}
+    return current
+
+
+def connect(agent, owner, connection, cwd):
+    exe = native_client(agent)
+    name = "memory-" + connection.replace("-", "")[:16]
+    url = ORIGIN + "/mcp/device"
+    current = current_entry(agent, exe, name, cwd)
     if current and current.get("url") not in (ORIGIN + "/mcp", url):
         raise RuntimeError("An unrelated server already uses this name. Its settings were preserved.")
+    headers = (current or {}).get("http_headers" if agent == "codex" else "headers") or {}
     prefix = "mzd_" + owner + "." + connection + "."
     existing = headers.get("Authorization", "").removeprefix("Bearer ")
     credential = existing
-    profile = verified_profile(existing) if existing.startswith(prefix) else None
+    profile = verified_profile(existing, url) if existing.startswith(prefix) else None
     if not profile:
         secret = secrets.token_urlsafe(32)
         credential = prefix + secret
@@ -106,20 +121,29 @@ def connect(agent, owner, connection, cwd):
         print("Approve " + fingerprint[:4] + "-" + fingerprint[4:] + " in memrize.ai. If your browser doesn’t open, visit:\n" + link, flush=True)
         webbrowser.open(link)
         while time.time() < deadline:
-            profile = verified_profile(credential)
+            profile = verified_profile(credential, url)
             if profile:
                 break
             time.sleep(3)
         else:
             raise RuntimeError("Approval expired. Run the same command to try again.")
+    install_native(agent, exe, name, url, credential, current, cwd)
+    devices = Path.home() / ".memrize" / "devices"
+    save(devices / (connection + ".json"), {"url": url, "token": credential, "profile": profile["id"], "client": agent})
+    print("Connected. Verified search_memory. Open a new agent chat to use memrize.ai.")
+
+
+def install_native(agent, exe, name, url, credential, current, cwd):
+    headers = (current or {}).get("http_headers" if agent == "codex" else "headers") or {}
+    if (current or {}).get("url") != url or headers.get("Authorization") != "Bearer " + credential:
         header = {"Authorization": "Bearer " + credential}
         if agent == "codex":
             with codex_server(exe, cwd) as rpc:
                 # Read again after browser approval so unrelated changes made meanwhile survive.
-                current = rpc("config/read", {})["config"].get("mcp_servers", {}).get(name) or {}
-                if current and current.get("url") not in (ORIGIN + "/mcp", url):
+                latest = rpc("config/read", {})["config"].get("mcp_servers", {}).get(name)
+                if latest != current:
                     raise RuntimeError("This entry changed during setup. Run the command again.")
-                settings = {k: v for k, v in current.items() if v is not None and k not in (
+                settings = {k: v for k, v in (current or {}).items() if v is not None and k not in (
                     "oauth", "oauth_resource", "scopes", "bearer_token_env_var", "http_headers", "env_http_headers", "http_headers_helper")}
                 settings.update(url=url, http_headers=header)
                 rpc("config/batchWrite", {"edits": [{"keyPath": "mcp_servers." + name,
@@ -143,22 +167,253 @@ def connect(agent, owner, connection, cwd):
         result = cli(exe, ["mcp", "get", name], cwd)
         if result.returncode or "Connected" not in result.stdout:
             raise RuntimeError("Settings saved. Restart Claude Code and check its memrize.ai tools.")
+
+
+def validate_request(profile, account):
+    if profile and (len(profile) > 40 or not profile.isprintable()):
+        raise RuntimeError("Choose a profile name of up to 40 printable characters.")
+    if account and (len(account) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", account)):
+        raise RuntimeError("Choose a valid workspace email address.")
+
+
+def approval_url(state, options, session):
+    proof = state["proof"]
+    local = urlsplit(ORIGIN).scheme == "http"
+    fingerprint = hashlib.sha256((("mem_" if local else "") + proof).encode()).hexdigest()
+    request = dict(options, id=state["id"], hash=fingerprint, deadline=state["deadline"], session=session)
+    link = ORIGIN + "/connect#agent=" + quote(json.dumps(request, separators=(",", ":")), safe="")
+    print("Open this link in your browser and match code " + fingerprint[:8].upper() + ":\n" + link, flush=True)
+    return link
+
+
+def claim(state, account):
+    status = {"id": state["id"], "proof": state["proof"]}
+    if account:
+        status["account"] = account
+    req = Request(ORIGIN + "/api/agent-setup/status", data=json.dumps(status).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with build_opener(NoRedirect()).open(req, timeout=10) as response:
+            owner = json.load(response).get("owner")
+    except HTTPError as error:
+        if error.code == 404:
+            raise RuntimeError("This workspace requires a setup command from Agent connections.") from None
+        raise
+    if not owner:
+        return None
+    return "mem_" + state["proof"] if urlsplit(ORIGIN).scheme == "http" else "mz_" + owner + "." + state["id"] + "." + state["proof"]
+
+
+def new_request():
+    return {"id": str(uuid4()), "proof": secrets.token_urlsafe(32), "deadline": int(time.time() * 1000) + 15 * 60_000}
+
+
+def connect_options(agent, profile, access, account):
+    options = {"client": agent, "access": access}
+    if profile:
+        options["profile"] = profile
+    if account:
+        options["account"] = account
+    return options
+
+
+def setup_command(options, session=False):
+    args = [options["client"], "--access", options["access"]]
+    for key in ("profile", "account"):
+        if key in options:
+            args.extend(["--" + key, options[key]])
+    if session:
+        args.extend(["--session", "--begin"])
+    return ("""(p=$(mktemp) && trap 'rm -f "$p"' EXIT && curl -fsS """ + shlex.quote(ORIGIN + "/connect.py") +
+            ' -o "$p" && python3 -I "$p" ' + shlex.join(args) + ')')
+
+
+def setup_agent(options, cwd, begin):
+    exe = native_client(options["client"])
     devices = Path.home() / ".memrize" / "devices"
-    save(devices / (connection + ".json"), {"url": url, "token": credential, "profile": profile, "client": agent})
-    print("Connected. Verified search_memory. Open a new agent chat to use memrize.ai.")
+    devices.mkdir(mode=0o700, parents=True, exist_ok=True)
+    identity = [ORIGIN, options["client"], options.get("profile"), options["access"], options.get("account")]
+    path = devices / ("setup-" + hashlib.sha256(json.dumps(identity).encode()).hexdigest() + ".json")
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = read_json(path, {})
+        if state.get("token") and not verified_profile(state["token"], ORIGIN + "/mcp"):
+            state = {}
+        if not state.get("token") and state.get("deadline", 0) <= time.time() * 1000:
+            state = new_request()
+            save(path, state)
+        if not state.get("token"):
+            if begin:
+                approval_url(state, options, False)
+                print("After approving, run this command in the same agent environment:\n" + setup_command(options))
+                return
+            if not finish_approval(path, state, options, False, wait=True):
+                raise RuntimeError("Approval expired. Run the same setup command to try again.")
+        profile, permission = verified_access(state, options)
+        name = "memory-" + state["id"].replace("-", "")[:16]
+        url = ORIGIN + "/mcp"
+        current = current_entry(options["client"], exe, name, cwd)
+        if current and current.get("url") != url:
+            raise RuntimeError("An unrelated server already uses this name. Its settings were preserved.")
+        install_native(options["client"], exe, name, url, state["token"], current, cwd)
+        print("Connected. Verified search_memory in " + profile + " (" + permission + " access).")
+        print("MCP server: " + name + ". Open a fresh chat to use its tools.")
+
+
+def finish_approval(path, state, options, session, wait):
+    opened = False
+    while time.time() * 1000 < state["deadline"]:
+        try:
+            credential = claim(state, options.get("account"))
+        except HTTPError as error:
+            if error.code == 409:
+                if not session:
+                    path.unlink(missing_ok=True)
+                raise RuntimeError("A different account approved this request. Start a new setup request.") from None
+            raise
+        if credential:
+            state.pop("proof")
+            state["token"] = credential
+            save(path, state)
+            return True
+        if not opened:
+            link = approval_url(state, options, session)
+            if not wait:
+                return False
+            webbrowser.open(link)
+            opened = True
+        time.sleep(3)
+    return False
+
+
+def verified_access(state, options):
+    conn = {"token": state["token"], "url": ORIGIN + "/mcp"}
+    profile = probe_profile(conn)["name"]
+    if options.get("profile") and profile.lower() != options["profile"].lower():
+        raise RuntimeError("The approved profile does not match the requested name. Check your account and run setup again.")
+    available = {tool["name"] for tool in rpc(conn, "tools/list", timeout=10)["tools"]}
+    permission = "edit" if "edit_memory" in available else "write" if "remember" in available else "read"
+    ranks = ["read", "write", "edit"]
+    if ranks.index(permission) > ranks.index(options["access"]):
+        raise RuntimeError("The approved permissions exceed the request. Review access and run setup again.")
+    return profile, permission
+
+
+def start_session(options, begin):
+    directory = Path(tempfile.mkdtemp(prefix="memrize-session-", dir="/tmp"))
+    helper = directory / "connect.py"
+    state = dict(new_request(), options=options)
+    atomic_write(helper, Path(__file__).read_bytes())
+    path = directory / "state.json"
+    save(path, state)
+    prefix = "python3 -I " + shlex.quote(str(helper))
+    if begin:
+        approval_url(state, options, True)
+    elif finish_approval(path, state, options, True, wait=True):
+        profile, permission = verified_access(state, options)
+        state["ready"] = True
+        save(path, state)
+        print("Connected. Verified search_memory in " + profile + " (" + permission + " access).")
+    print("After approval, verify this session in the same chat:\n" + prefix + " finish")
+    print("List available MCP tools: " + prefix + " tools")
+    print("Call one: " + prefix + " call TOOL_NAME (pass one JSON arguments object on stdin).")
+    print("Close this session: " + prefix + " close")
+
+
+def session_action(argv):
+    parser = argparse.ArgumentParser(description="Use this one-hour memrize.ai session.")
+    parser.add_argument("action", choices=("finish", "tools", "call", "close"))
+    parser.add_argument("tool", nargs="?")
+    args = parser.parse_args(argv)
+    if (args.tool is not None) != (args.action == "call"):
+        parser.error("Specify a tool name only with call.")
+    helper = Path(__file__).resolve()
+    directory = helper.parent
+    if (directory.parent != Path("/tmp").resolve() or not directory.name.startswith("memrize-session-")
+            or directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o077):
+        raise RuntimeError("Use the private helper path printed by --session.")
+    path = directory / "state.json"
+    if args.action == "close":
+        path.unlink(missing_ok=True)
+        helper.unlink()
+        directory.rmdir()
+        print("Removed this session’s local helper and credentials. Its workspace grant expires one hour after approval.")
+        return
+    state = read_json(path, {})
+    if not state.get("options"):
+        raise RuntimeError("This session is unavailable. Start another with --session --begin.")
+    if args.action == "finish":
+        if not state.get("token") and not finish_approval(path, state, state["options"], True, wait=False):
+            raise RuntimeError("Finish approval first. If the link expired, start a new session.")
+        profile, permission = verified_access(state, state["options"])
+        state["ready"] = True
+        save(path, state)
+        print("Connected. Verified search_memory in " + profile + " (" + permission + " access). Use this session in the current chat.")
+        return
+    if not state.get("ready"):
+        raise RuntimeError("Run the printed finish command after approval.")
+    conn = {"url": ORIGIN + "/mcp", "token": state["token"]}
+    # Recheck current server permissions for every call, including expiry and revocation.
+    tools = rpc(conn, "tools/list", timeout=15)["tools"]
+    if args.action == "tools":
+        print(json.dumps(tools, ensure_ascii=False))
+        return
+    if args.tool not in {tool["name"] for tool in tools}:
+        raise RuntimeError("This tool is unavailable with the session’s approved permissions.")
+    data = sys.stdin.buffer.read(32769)
+    if len(data) > 32768:
+        raise ValueError("Tool arguments exceed 32 KiB.")
+    arguments = json.loads(data)
+    if not isinstance(arguments, dict):
+        raise ValueError("Pass tool arguments as a JSON object.")
+    value = rpc(conn, "tools/call", {"name": args.tool, "arguments": arguments}, timeout=30)
+    if value.get("isError"):
+        raise RuntimeError("The workspace declined the requested tool operation.")
+    print(json.dumps(value.get("structuredContent", value.get("content", [])), ensure_ascii=False))
 
 
 if __name__ == "__main__":
-    uuid = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
-    if len(sys.argv) != 3 or sys.argv[1] not in ("codex", "claude") or not re.fullmatch(uuid + r"\." + uuid, sys.argv[2]):
-        sys.exit("Copy your connection command from memrize.ai → Agent connections → Set up.")
+    os.umask(0o077)
+    if sys.argv[1:2] in (["finish"], ["tools"], ["call"], ["close"]):
+        try:
+            session_action(sys.argv[1:])
+        except (ValueError, OSError, RuntimeError, KeyError) as error:
+            sys.exit(str(error))
+        sys.exit(0)
+    parser = argparse.ArgumentParser(description="Connect this agent to one memrize.ai profile.")
+    parser.add_argument("agent", choices=["codex", "claude"])
+    parser.add_argument("connection", nargs="?", help="Existing dashboard connection reference")
+    parser.add_argument("--profile", help="Shared profile name")
+    parser.add_argument("--account", help="Expected workspace email address")
+    parser.add_argument("--access", choices=["read", "write", "edit"], default="read")
+    parser.add_argument("--begin", action="store_true", help="Print the approval URL and resume command, then exit")
+    parser.add_argument("--session", action="store_true", help="Use a one-hour private helper without changing native settings")
+    args = parser.parse_args()
     try:
         if hasattr(signal, "SIGALRM"):
             def timed_out(signum, frame):
                 raise RuntimeError("Setup timed out. Run the same command again.")
             signal.signal(signal.SIGALRM, timed_out)
-            signal.alarm(420)
+            signal.alarm(17 * 60)
         with tempfile.TemporaryDirectory() as work:
-            connect(sys.argv[1], *sys.argv[2].split("."), work)
+            if args.connection:
+                uuid = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
+                if not re.fullmatch(uuid + r"\." + uuid, args.connection) or args.profile or args.account or args.access != "read" or args.begin or args.session:
+                    parser.error("Use the existing connection reference alone or omit it for a new connection.")
+                connect(args.agent, *args.connection.split("."), work)
+            else:
+                profile = args.profile.strip() if args.profile else None
+                account = args.account.strip().lower() if args.account else None
+                validate_request(profile, account)
+                options = connect_options(args.agent, profile, args.access, account)
+                if args.session:
+                    start_session(options, args.begin)
+                else:
+                    try:
+                        setup_agent(options, work, args.begin)
+                    except (PermissionError, RuntimeError) as error:
+                        if isinstance(error, PermissionError) or "cannot write" in str(error) or str(error).startswith("Install the "):
+                            raise RuntimeError("Native settings are unavailable here. Start a one-hour session in this chat:\n" +
+                                               setup_command(options, session=True)) from None
+                        raise
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

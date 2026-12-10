@@ -4,11 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="Connect both coding agents to one memrize.ai profile, save a project decision in Claude Code, and verify that a fresh Codex chat retrieves it.">
-  <title>Share project memory between Claude Code and Codex · memrize.ai</title>
+  <meta name="description" content="Transfer a saved memory from Codex to Claude Code or back. Start setup in chat, approve access, and retrieve the exact note on another computer.">
+  <title>Transfer memory between Codex and Claude Code · memrize.ai</title>
   <link rel="canonical" href="{{canonical}}">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/guides.css">
+  <script type="module" src="/guide-handoff.js"></script>
 </head>
 <body class="guides-page">
   <a class="skip-to-guide" href="#main">Skip to content</a>
@@ -20,46 +21,70 @@
     <article class="guide-layout">
       <header class="guide-intro">
         <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
-        <h1>How do I share project decisions between Claude Code and Codex?</h1>
-        <p>Connect both agents to the same memrize.ai profile. Give Claude Code permission to save a decision and Codex permission to read it. When you switch tools, a fresh Codex chat in the connected checkout can retrieve the saved note.</p>
+        <h1>How do I transfer a memory between Codex and Claude Code?</h1>
+        <p>Ask the agent that has the decision to save it in memrize.ai and prepare a handoff. Paste the resulting prompt into the other agent. With access to the same workspace and profile, it can open the exact note. For a handoff between computers, use a workspace reachable from both. Each app keeps its own chat history.</p>
       </header>
       <nav class="guide-contents" aria-label="On this page">
         <details open>
           <summary>On this page</summary>
           <ul>
-            <li><a href="#connect">Connect both agents</a></li>
-            <li><a href="#handoff">Try a handoff</a></li>
-            <li><a href="#verify">Verify the lookup</a></li>
+            <li><a href="#start-in-your-agent">Start in your agent</a></li>
+            <li><a href="#handoff">Send and receive a note</a></li>
+            <li><a href="#verify">Verify the transfer</a></li>
+            <li><a href="#connect">Link a Git checkout</a></li>
             <li><a href="#verified-handoff">A verified handoff</a></li>
           </ul>
         </details>
       </nav>
       <div class="guide-body">
         <section class="guide-section">
-          <h2 id="connect" tabindex="-1">Connect both agents</h2>
-          <p>Use a Git checkout on macOS or Linux with Git, curl, Python 3.9 or later, and both coding agents installed. Sign in to your memrize.ai workspace.</p>
-          <ol>
-            <li>Choose <strong>Coding project</strong> on the first setup screen, or open <strong>Agent connections → New connection</strong> and choose <strong>Coding project</strong>.</li>
-            <li>Under <strong>Other setup options</strong>, choose <strong>Copy terminal command</strong>. Run it from the checkout where you use both agents.</li>
-            <li>Match the agent codes shown in Terminal to the ones on the approval screen. Select one <strong>Shared profile</strong>, set Claude Code to <strong>Read and add</strong> and Codex to <strong>Read only</strong>, then choose <strong>Approve project</strong>.</li>
-            <li>Let setup finish and start fresh chats in this checkout. In Codex, open <code>/hooks</code> and trust the memrize.ai hook.</li>
-          </ol>
+          <h2 id="start-in-your-agent" tabindex="-1">Start in the agent that holds the memory</h2>
+          <!-- direct agent setup -->
+          <p>Paste this into Codex or Claude Code. {{accountStep}}</p>
+          <p id="handoff-setup-prompt">Help me hand off a decision from this chat to my other coding agent. Follow {{workspaceOrigin}}/guides/share-memory-claude-code-codex#start-in-your-agent. If setup is needed, use --begin and show me the approval link and matching code. After I approve, finish the connection. Use session-only setup if this chat cannot install native tools. Save the note I select and use prepare_handoff to give me the receiver’s prompt.</p>
+          <p>{{whereToConnect}} Match the code and confirm the profile and access. If the requested profile is new, you can create it during approval. Use the same account and profile on the receiver.</p>
+          <details>
+            <summary>Setup commands for an agent or terminal</summary>
+            <p>Use macOS or Linux with Python 3.9+ and curl. For a persistent connection, use the installed agent CLI. Begin sender setup on the computer that runs Codex.</p>
+            <pre tabindex="0" aria-label="Connect Codex as the sender"><code>(
+  setup_file=$(mktemp) || exit 1
+  trap 'rm -f "$setup_file"' EXIT
+  curl -fsS '{{workspaceOrigin}}/connect.py' -o "$setup_file" &amp;&amp;
+    python3 -I "$setup_file" codex --profile 'Work' --access write --begin
+)</code></pre>
+            <p>For a receiving Claude Code agent, begin read-only setup on its computer.</p>
+            <pre tabindex="0" aria-label="Connect Claude Code as the receiver"><code>(
+  setup_file=$(mktemp) || exit 1
+  trap 'rm -f "$setup_file"' EXIT
+  curl -fsS '{{workspaceOrigin}}/connect.py' -o "$setup_file" &amp;&amp;
+    python3 -I "$setup_file" claude --profile 'Work' --access read --begin
+)</code></pre>
+            <p>To send from Claude Code to Codex, swap the two agent names. Keep <code>write</code> on the sender and <code>read</code> on the receiver. Use your shared profile name on both machines.</p>
+            <p><code>--begin</code> returns the approval link and code immediately. Show them to the user. Once approved, run the continuation command printed by that same setup.</p>
+            <p>For a single handoff, or when the agent cannot install or load native tools, add <code>--session</code> before <code>--begin</code>. Setup prints the path of a private, temporary helper. Use that helper’s <code>finish</code> command after approval and <code>tools</code> to see what this connection can do. Use <code>call TOOL_NAME</code> with the tool’s JSON arguments on standard input. After the handoff, run <code>close</code>. Only the destination prompt needs to travel to the other machine.</p>
+          </details>
+          <p>A persistent connection is available in future chats. If the current chat still needs to load its native tools, reopen it with <code>codex resume</code> or <code>claude --resume</code>. The session-only helper can use the same MCP tools from the current chat. In a chat with neither MCP access nor a network-enabled shell, open the note in your workspace and use <strong>Copy for chat</strong>.</p>
+          <!-- end direct agent setup -->
         </section>
         <section class="guide-section">
-          <h2 id="handoff" tabindex="-1">Try a handoff</h2>
-          <p>Say the first line in Claude Code. Open the shared profile and check that the new memory appears. Then ask the second question in Codex.</p>
+          <h2 id="handoff" tabindex="-1">Send and receive one note</h2>
           <dl class="guide-example">
-            <dt>In Claude Code</dt>
-            <dd>“Remember this decision: We use pnpm for this project.”</dd>
-            <dt>In a fresh Codex chat</dt>
-            <dd>“How should I install dependencies here?”</dd>
+            <dt>In the source chat</dt>
+            <dd>“Save this decision in memrize.ai: We use pnpm for the Orchard project. Prepare a handoff for my other coding agent.”</dd>
+            <dt>In the destination chat</dt>
+            <dd>Paste the handoff prompt the source agent returned. Ask it to open the saved note and tell you which package manager Orchard uses.</dd>
           </dl>
-          <p>Codex should suggest <code>pnpm install</code>. The shared note carries the package-manager decision. To resume unfinished work too, save a short note with the current state and next step.</p>
+          <p>For an existing note, ask the source agent to find it with <code>search_memory</code> and run <code>prepare_handoff</code> on its ID. For a decision still in a chat or file, point out the passage or ask for a short summary of the current state and next step. Once you select the text, the source agent can save it with <code>remember</code> and prepare the handoff.</p>
         </section>
         <section class="guide-section">
-          <h2 id="verify" tabindex="-1">Verify the lookup</h2>
-          <p>A lockfile can also tell Codex which package manager to use. To confirm that it can read your saved decision, open that note in the memrize.ai profile, choose <strong>Test recall</strong>, and paste the generated prompt into Codex. Return to the test dialog. It names the connection that opened the note and the profile it came from.</p>
-          <p>If an older connection can answer the question but the test keeps waiting, run project setup again in the same checkout to update its helper and reuse its active grants. Also check that both connections list the same profile under <strong>Agent connections</strong>, that they are active, and that you opened Codex in the linked checkout. For another clone, worktree or computer, run project setup there and select the same reachable workspace and profile.</p>
+          <h2 id="verify" tabindex="-1">Verify that the other agent opened the note</h2>
+          <p>The handoff prompt identifies the workspace, profile and note ID. The receiving agent calls <code>get_memory</code> with that ID. For the Orchard example, it should read back “We use pnpm for the Orchard project.” If the lookup fails, check which account, workspace and profile the receiving connection uses. A handoff prompt carries a reference. Your separate approval grants access.</p>
+          <p>If you want a separate copy in a different memrize.ai workspace, connect the agent to both workspaces. Ask it to read the selected note using the source connection, save that text with <code>remember</code> using the destination connection, then read back the new ID there. Later edits apply to each copy independently.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="connect" tabindex="-1">Link a Git checkout for automatic recall</h2>
+          <p>For automatic recall as you work in a particular checkout, choose <strong>Coding project</strong> on the workspace’s first setup screen or under <strong>Agent connections → New connection</strong>. Run its setup command in the checkout. Match the codes, choose the shared profile and permissions for each agent, then choose <strong>Approve project</strong>. Start fresh chats there. In Codex, open <code>/hooks</code> and trust the memrize.ai hook. Other clones and worktrees have their own setup.</p>
+          <p>To check a project connection, open a saved note in the workspace, choose <strong>Test recall</strong>, and paste the generated prompt into the agent. The dialog reports which connection and profile opened the note. Rerun project setup in the same checkout to update an older helper.</p>
         </section>
         <section class="guide-section">
           <h2 id="verified-handoff" tabindex="-1">A verified handoff in two fresh chats</h2>

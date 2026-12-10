@@ -9,6 +9,19 @@ export function recallTestPrompt(id, profileName) {
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 const pairing = new RegExp('^#pair=(codex|claude)\\.(' + uuid + ')\\.(' + uuid + ')\\.([a-f0-9]{64})\\.([0-9]{10})$');
 
+export function agentRequest(fragment) {
+  if (!fragment.startsWith('#agent=') || fragment.length > 2200) return null;
+  try {
+    const { client, id, hash, deadline, profile, account, access, session } = JSON.parse(decodeURIComponent(fragment.slice(7)));
+    if (!['codex', 'claude'].includes(client) || !new RegExp('^' + uuid + '$').test(id) ||
+        !/^[a-f0-9]{64}$/u.test(hash) || !Number.isSafeInteger(deadline) || !['read', 'write', 'edit'].includes(access) ||
+        (session !== undefined && typeof session !== 'boolean') ||
+        (profile !== undefined && (typeof profile !== 'string' || !profile.trim() || profile.length > 40)) ||
+        (account !== undefined && (typeof account !== 'string' || account.length > 254 || !/^[^\s@]+@[^\s@]+$/u.test(account)))) return null;
+    return { client, id, hash, deadline, profile, account, access, session };
+  } catch { return null; }
+}
+
 export function pairingRequest(fragment) {
   const match = pairing.exec(fragment);
   if (!match) return null;
