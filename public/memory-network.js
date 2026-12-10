@@ -1,5 +1,5 @@
 // Decorative sample data. The public page never loads a visitor's memories.
-export function drawMemoryNetwork(canvas) {
+export function drawMemoryNetwork(canvas, motionButton) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -13,7 +13,7 @@ export function drawMemoryNetwork(canvas) {
       angle: (i + random() * .55) * Math.PI / 4, radius: .45 + random() * .55, phase: random(),
     })),
   }));
-  let width, height, frame, last = 0, time = 0;
+  let width, height, frame, last = 0, time = 0, paused = false;
   function dot(x, y, radius, alpha, ring = false) {
     ctx.globalAlpha = alpha;
     ctx.beginPath();
@@ -55,17 +55,23 @@ export function drawMemoryNetwork(canvas) {
   }
   function refresh() {
     cancelAnimationFrame(frame);
+    if (motionButton) motionButton.hidden = motion.matches || contrast.matches;
     if (document.hidden || contrast.matches) return;
     ({ width, height } = canvas.getBoundingClientRect());
     if (!width || !height) return;
-    const scale = Math.min(devicePixelRatio || 1, 2);
+    const scale = Math.min(devicePixelRatio || 1, 2, Math.sqrt(4_000_000 / (width * height)));
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     paint();
     last = performance.now();
-    if (!motion.matches) frame = requestAnimationFrame(tick);
+    if (!motion.matches && !paused) frame = requestAnimationFrame(tick);
   }
+  motionButton?.addEventListener('click', () => {
+    paused = !paused;
+    motionButton.textContent = paused ? 'Play background animation' : 'Pause background animation';
+    refresh();
+  });
   new ResizeObserver(refresh).observe(canvas);
   for (const preference of [motion, contrast, theme]) preference.addEventListener('change', refresh);
   document.addEventListener('visibilitychange', refresh);

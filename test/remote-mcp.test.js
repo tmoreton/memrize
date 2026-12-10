@@ -165,19 +165,23 @@ test('a new agent can claim only its authenticated profile approval with the ori
       user: req => ({ 'fixture=owner': user, 'fixture=other': other })[req.headers.cookie] ?? null },
   }));
   const id = workNote, proof = 'v'.repeat(43), hash = createHash('sha256').update(proof).digest('hex');
-  const approval = { id, hash, deadline: Date.now() + 900_000, client: 'claude', profileId: work,
+  const approval = { id, hash, deadline: Date.now() + 900_000, client: 'agent', profileId: work,
     permission: 'read', account: user.email, requestedProfile: 'work', session: true };
   const approve = (body = approval, browser = 'fixture=owner', requestOrigin = origin) =>
     request('/api/agent-setup/approve', { method: 'POST', requestOrigin, browser, body });
   const poll = body => request('/api/agent-setup/status', { method: 'POST', body });
   assert.deepEqual((await poll({ id, proof })).data, {});
   assert.equal((await approve(approval, 'anonymous')).status, 401);
+  assert.equal((await approve({ ...approval, session: false })).status, 400);
+  assert.equal((await approve({ ...approval, session: undefined })).status, 400);
   assert.equal((await approve(approval, 'fixture=other')).status, 403);
   assert.equal((await approve(approval, 'fixture=owner', 'https://elsewhere.example')).status, 403);
   assert.equal((await approve({ ...approval, requestedProfile: 'Personal' })).status, 403);
   assert.equal((await approve({ ...approval, deadline: Date.now() - 1 })).status, 410);
   assert.equal((await approve()).status, 204);
   const issued = await new DynamoStore(client, 'fixture', user.id).remoteConnection(id);
+  assert.equal(issued.client, 'agent');
+  assert.equal(issued.label, 'AI assistant session · Work');
   assert.equal(issued.expiresAt - issued.createdAt, 3_600_000);
   assert.equal((await approve()).status, 409);
   assert.equal((await poll({ id, proof: 'x'.repeat(43) })).status, 202);

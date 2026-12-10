@@ -1,6 +1,6 @@
 # Connect your agents
 
-Two agents connected to the same memrize.ai account and profile can read the same saved note across computers. Start from a coding chat for a direct MCP connection. The dashboard also offers **Agent connections → New connection**.
+Two agents connected to the same memrize.ai account and profile can read the same saved note across computers. For a new cloud workspace, copy the setup prompt from the [homepage](https://memrize.ai/) into your current chat. The [agent instructions](https://memrize.ai/agents.md) cover coding agents, temporary shell sessions, ChatGPT site tools, remote MCP clients and text-only chats. The dashboard also offers **Agent connections → New connection**.
 
 ## Start a handoff from Codex or Claude Code
 

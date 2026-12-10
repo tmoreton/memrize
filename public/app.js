@@ -1,6 +1,6 @@
 import { skillRows, skillFromText, skillFromFolder, encodeSkillText, decodeSkillFile } from './skill-bundle.js';
 import { sameCaption, splitSources, titleFromBody } from './memory-text.js';
-import { agentRequest, chatgptPrompt, projectSetup, projectRequest, hostedSetup, pairingRequest, privateFilePrompt, promptControl, recallTestPrompt, serverName } from './setup.js';
+import { agentClientNames, agentRequest, chatgptPrompt, projectSetup, projectRequest, hostedSetup, pairingRequest, privateFilePrompt, promptControl, recallTestPrompt, serverName } from './setup.js';
 
 const $ = selector => document.querySelector(selector);
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
@@ -740,7 +740,7 @@ async function refreshConnections() {
           } catch (err) { notice(err.message, true); }
           finally { trigger.disabled = false; }
         }, 'secondary', { 'aria-pressed': String(!!connection.autoSave), 'aria-label': 'Auto-save useful memories for ' + connection.label })] : []),
-        ...(active && app.remote && !connection.project ? [button('Set up', () => reopenSetup(connection))] : []),
+        ...(active && app.remote && !connection.project && connection.client !== 'agent' ? [button('Set up', () => reopenSetup(connection))] : []),
         ...(active ? [button('Test memory', () => startMemoryTest(connection))] : []),
         button('Revoke', () => revokeConnection(connection, profileName), 'secondary delete-button', { 'aria-label': `Revoke ${connection.label}` })));
     }) : shares.length ? [] : [empty('No agent connections yet', 'Create a connection to give an agent access to one profile.')]));
@@ -867,7 +867,7 @@ async function checkPairing() {
 }
 
 function approveAgent({ client, id, hash, deadline, profile, account, access, session }, fragment) {
-  const name = client === 'codex' ? 'Codex' : 'Claude Code';
+  const name = client === 'agent' ? 'your AI assistant' : agentClientNames[client];
   if (deadline <= Date.now()) return notice('The setup link expired. Run setup again in your agent.', true);
   const email = $('#account-email').textContent;
   async function switchAccount() {

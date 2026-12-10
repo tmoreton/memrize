@@ -18,7 +18,7 @@ function python(file, args, input = '') {
   return once(child, 'close').then(([code]) => ({ code, out, error }));
 }
 
-test('a temporary MCP helper resumes in the same chat, enforces scope and removes its private files', async t => {
+async function verifySession(t, client) {
   const store = new Store(':memory:');
   const server = createApp(store);
   server.listen(0, '127.0.0.1');
@@ -33,7 +33,7 @@ test('a temporary MCP helper resumes in the same chat, enforces scope and remove
   const note = store.createMemory(work.id, { title: 'First handoff', body: 'Use the blue tent.', kind: 'Note' }, 'user', account, now);
   const bootstrap = join(dir, 'download.py');
   await writeFile(bootstrap, await (await fetch(origin + '/connect.py')).text());
-  const start = await python(bootstrap, ['codex', '--session', '--begin', '--account', account, '--profile', 'Work', '--access', 'read']);
+  const start = await python(bootstrap, [client, '--session', '--begin', '--account', account, '--profile', 'Work', '--access', 'read']);
   assert.equal(start.code, 0, start.error);
   const helper = /^python3 -I (\/tmp\/memrize-session-[\w-]+\/connect\.py) finish$/mu.exec(start.out)?.[1];
   assert.ok(helper);
@@ -43,6 +43,7 @@ test('a temporary MCP helper resumes in the same chat, enforces scope and remove
   const fragment = start.out.match(/#agent=(\S+)/u)[1];
   const req = JSON.parse(decodeURIComponent(fragment));
   assert.equal(req.session, true);
+  assert.equal(req.client, client);
   const pending = JSON.parse(await readFile(join(dirname(helper), 'state.json'), 'utf8'));
   assert.equal(start.out.includes(pending.proof), false);
   assert.equal((await python(helper, ['finish'])).code, 1);
@@ -68,4 +69,7 @@ test('a temporary MCP helper resumes in the same chat, enforces scope and remove
   assert.notEqual((await python(helper, ['call', 'get_memory'], JSON.stringify({ id: note.id }))).code, 0);
   assert.equal((await python(helper, ['close'])).code, 0);
   await assert.rejects(stat(dirname(helper)), { code: 'ENOENT' });
-});
+}
+
+test('a temporary Codex helper resumes in the same chat and enforces scope', t => verifySession(t, 'codex'));
+test('a generic shell completes temporary MCP setup without a native client', t => verifySession(t, 'agent'));

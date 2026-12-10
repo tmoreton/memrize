@@ -1,5 +1,6 @@
 import { skillName, skillVersion, publishableSkill } from './skills.js';
 import { agentScript } from './agent-scripts.js';
+import { agentClientNames, validSessionMode } from '../public/setup.js';
 import { servePublicPage } from './public-pages.js';
 import { importStashNote, stashNoteInput } from './stash-import.js';
 import { EmailLinkError } from './email-links.js';
@@ -64,14 +65,14 @@ const projectApproval = z.strictObject({
 });
 const agentRequestFields = {
   id, hash: z.string().regex(/^[a-f0-9]{64}$/u), deadline: z.number().int().safe(),
-  client: z.enum(['claude', 'codex']), account: email.optional(), session: z.boolean().optional(),
+  client: z.enum(Object.keys(agentClientNames)), account: email.optional(), session: z.boolean().optional(),
 };
 const emailStart = z.strictObject({ email, agent: z.strictObject({
   ...agentRequestFields, profile: profileInput.shape.name.optional(), access: grantInput.shape.permission,
-}).optional() });
+}).refine(validSessionMode, 'A generic assistant needs a temporary session.').optional() });
 const agentApproval = z.strictObject({
   ...agentRequestFields, profileId: id, permission: grantInput.shape.permission, requestedProfile: profileInput.shape.name.optional(),
-});
+}).refine(validSessionMode, 'A generic assistant needs a temporary session.');
 const empty = z.object({});
 const listOptions = z.object({
   q: query.optional(),
@@ -519,7 +520,7 @@ export function createApp(defaultStore, { hosted } = {}) {
         const profile = await store.profile(user.id, input.profileId);
         assert(profile && (!input.account || input.account === user.email.toLowerCase()) &&
           (!input.requestedProfile || input.requestedProfile.toLowerCase() === profile.name.toLowerCase()), 403, 'Choose the requested account and profile.');
-        const label = (input.client === 'codex' ? 'Codex' : 'Claude Code') + (input.session ? ' session · ' : ' · ') + profile.name;
+        const label = agentClientNames[input.client] + (input.session ? ' session · ' : ' · ') + profile.name;
         const expiresAt = now + (input.session ? 60 * 60_000 : GRANT_MS);
         const grant = { ...input, label, autoSave: false, authentication: 'token' };
         if (hosted) {

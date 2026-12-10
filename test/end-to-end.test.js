@@ -79,6 +79,9 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   const workspace = await request(base, '/');
   assert.equal(workspace.status, 200);
   assert.match(workspace.data, /src="\/app\.js"/u);
+  const marketing = await request(base, '/welcome');
+  assert.match(marketing.data, /id="cloud-setup-prompt"/u);
+  assert.ok(marketing.data.includes('https://memrize.ai/agents.md') && marketing.data.includes('href="https://memrize.ai/signup"'));
   const guideIndex = await fetch(base + '/guides');
   assert.equal(guideIndex.status, 200);
   const handoffGuide = await request(base, '/guides/share-memory-claude-code-codex');

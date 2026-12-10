@@ -207,7 +207,11 @@ test('public search pages are discoverable on the official host and keep session
     assert.doesNotMatch(screen.body, /"@type":"WebSite"/u);
   }
   assert.match((await get('/welcome')).body, /rel="canonical"[^>]*href="https:\/\/memrize\.ai\/"/u);
-  assert.match((await get('/welcome')).body, /id="local"/u);
+  const cloudPrompt = home.body.match(/<textarea id="cloud-setup-prompt"[^>]*>([^<]+)<\/textarea>/u)?.[1];
+  assert.ok(cloudPrompt?.includes(official + '/agents.md') && cloudPrompt.includes(official + '/signup'));
+  assert.ok(cloudPrompt.includes('agent --session --access write --begin'));
+  assert.match(home.body, /href="https:\/\/github\.com\/tmoreton\/memrize#readme"/u);
+  assert.ok(!home.body.includes('local-install') && !home.body.includes('{{cloudPrompt}}'));
   for (const method of ['GET', 'HEAD']) {
     const redirect = await get('/', { method, cookies: [session] });
     assert.equal(redirect.statusCode, 303);
@@ -231,6 +235,10 @@ test('self-hosted workspaces can read guides without advertising their installat
   assert.match(robots.body, /^Disallow:\s*\/\s*$/imu);
   assert.equal((await handler(event('/sitemap.xml'))).statusCode, 404);
   assert.doesNotMatch((await handler(event('/'))).body, /application\/ld\+json/u);
+  const privateHandler = createGatewayHandler({ apiId, apiDomain, hosted: { ...auth, publicSignup: false, user: () => null } });
+  const privateHome = (await privateHandler(event('/'))).body;
+  assert.ok(privateHome.includes(origin + '/agents.md') && privateHome.includes('href="' + origin + '/app"'));
+  assert.ok(!privateHome.includes('agent --session --access write --begin') && !privateHome.includes('https://memrize.ai/signup'));
   const instructions = await handler(event('/agents.md'));
   assert.match(instructions.headers['x-robots-tag'], /noindex/iu);
   assert.ok(instructions.body.includes(origin + '/app') && !instructions.body.includes('/connect.py'));

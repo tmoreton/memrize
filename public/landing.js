@@ -1,12 +1,12 @@
-import { localInstallPrompt, promptControl } from './setup.js';
+import { promptControl } from './setup.js';
 import { drawMemoryNetwork } from './memory-network.js';
 
-const download = document.getElementById('local-download');
-document.getElementById('local-prompt').append(promptControl(localInstallPrompt(download.href), {
-  label: 'Copy setup prompt',
-}));
-document.getElementById('local-instructions').hidden = false;
-document.querySelector('.manual').open = false;
+const fallback = document.getElementById('cloud-prompt-fallback');
+const controls = promptControl(document.getElementById('cloud-setup-prompt').value.trim());
+const actions = fallback.parentElement;
+fallback.replaceWith(controls.querySelector('button'));
+controls.querySelector('textarea').id = 'cloud-setup-prompt';
+actions.after(controls);
 
 const examples = document.getElementById('recall-examples');
 const panels = [...examples.querySelectorAll('.scenario')];
@@ -54,4 +54,4 @@ tablist.append(...tabs);
 examples.prepend(tablist);
 selectExample(0);
 
-drawMemoryNetwork(document.getElementById('memory-network'));
+drawMemoryNetwork(document.getElementById('memory-network'), document.getElementById('network-motion'));

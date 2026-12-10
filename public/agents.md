@@ -1,27 +1,42 @@
 # memrize.ai instructions for agents
 
-Use memrize.ai when a user wants to find a saved fact, reuse a project brief or hand one decision to another agent. A connection belongs to one workspace account and profile. Ask which note or passage the user wants to share.
+memrize.ai stores selected notes, preferences and project decisions in profiles. When the user asks to set up cloud memory for saving and recall, request **Read and add**. For a lookup or receiving a handoff, request **Read only**. The user chooses the final permission. A read-only lookup is sufficient to verify either connection.
 
-## Connect Codex or Claude Code
+## Choose the connection this chat supports
+
+- **Existing memrize.ai tools:** If the connection belongs to the intended workspace, account and profile, run a lookup to verify it. Check whether the tools include `remember` when the user wants to save new notes through MCP. Start a new approval if the user needs additional access or the account or profile is ambiguous.
+- **Codex, Claude Code or another agent with a shell:** Follow the shell setup section below for this workspace. The cloud installer supports a one-hour session in a network-enabled macOS or Linux shell that cannot change native settings.
+- **ChatGPT desktop with site tools:** Open [ChatGPT setup]({{workspaceOrigin}}/chatgpt) in the app’s built-in browser. The user signs in, chooses a profile and selects **Read and propose changes** to save notes after review, or **Read only** for lookups. They select **Share in this tab**. Call `memrize_profile` to verify the profile and access. Keep the tab open for live lookups.
+- **A client with configurable remote MCP:** In the [workspace]({{workspaceOrigin}}/app), choose **Agent connections → New connection → Other MCP client / Stash** when available. Choose the profile and permission. In **Manual setup**, the user can enter the displayed Streamable HTTP URL and Authorization header directly into their client’s private connector settings. Once tools load, verify with `search_memory`.
+- **A chat that can operate a browser:** Open the [workspace]({{workspaceOrigin}}/app) for the user and let them complete sign-in. Help them choose a profile, save a note they select and open it again to verify. With their permission, use **Copy for chat** to bring that note into the conversation.
+- **A text-only chat, including a Grok or ChatGPT conversation without these tools:** Give the user a clickable [workspace link]({{workspaceOrigin}}/app). On the public cloud they can sign in or create their workspace there. If this is their first visit, choose **Skip for now** on the connection screen and **New memory** in a profile. Save one note, reopen it, choose **Copy for chat**, then paste it here. Respond from the pasted note and describe it as a snapshot. This works without a live connection.
+
+## Start an approval from a shell
 
 <!-- direct setup -->
-Use an existing MCP connection when its account, profile and permission match the request. To connect a coding agent, run the following on the computer that hosts it. This example requests read access to the Work profile in Codex.
+For a persistent Codex or Claude Code connection, run setup on the computer hosting that agent using curl, Python 3.9+ and the installed agent CLI. This Codex example lets the user choose their profile in the browser.
 
 ```sh
 (
   setup_file=$(mktemp) || exit 1
   trap 'rm -f "$setup_file"' EXIT
   curl -fsS '{{workspaceOrigin}}/connect.py' -o "$setup_file" &&
-    python3 -I "$setup_file" codex --profile 'Work' --access read --begin
+    python3 -I "$setup_file" codex --access write --begin
 )
 ```
 
-For Claude Code, use `claude` in place of `codex`. Use `--access write` for a user-approved save and `--account` with the intended email address on a shared computer. The installer supports macOS and Linux with curl and Python 3.9 or later.
+For Claude Code, use `claude` in place of `codex`. When the user specifies a profile or account, add `--profile` with their chosen profile name or `--account` with their email address. For a lookup, change `--access write` to `--access read`.
 
-Show the approval link and matching code to the user. They confirm the account, profile and permission in their browser. Run the continuation command from that request and use the exact MCP server named in the result. Keep credentials in the installer’s private files.
+For a one-hour session, use the same download command with `agent --session --access write --begin` after `"$setup_file"`. This works in other network-enabled shells without a Codex or Claude Code installation. A restricted Codex or Claude Code chat can also add `--session` before `--begin` to finish inside the current chat.
 
-If the chat has a network-enabled shell but cannot install or reload native tools, add `--session` before `--begin`. After approval, use the printed helper to `finish`, list `tools`, and `call` a tool with its JSON arguments on standard input. The temporary grant lasts one hour. Run `close` when finished.
+Show the user the installer’s approval link and matching code. On the public cloud, they can create a workspace or sign in during approval. The user verifies their email in the browser and confirms the code, account, profile and permission. Keep sign-in codes and connection credentials out of the conversation.
+
+After approval, run the continuation command from that exact request. For a native connection, use the MCP server named in the result. If this chat only loads new tools on startup, report the installer’s verified profile and explain how to use the connection in a fresh chat. For a session, run the printed helper’s `finish` command and list `tools`. Use its `call TOOL_NAME` command with a JSON object on standard input. Run `close` when the session is finished.
 <!-- end direct setup -->
+
+## Verify setup
+
+On an MCP connection, call `search_memory` with `{"query":"memrize setup verification","limit":1}`. Report the profile returned by the tool, even when the list of matching notes is empty. Report read-only access if that was the user's choice. In a ChatGPT site-tools tab, `memrize_profile` reports the profile and access directly. If the chat used **Copy for chat**, verify by answering a question about the pasted note.
 
 ## Find a note or hand it to another agent
 
@@ -31,13 +46,10 @@ If the chat has a network-enabled shell but cannot install or reload native tool
 
 For a copy in another workspace, read the selected note from the source, save its title, kind and text through the destination’s approved write connection, then read back the new ID there. For a cross-computer handoff, both agents need access to the same hosted workspace or to their respective source and destination workspaces. A loopback URL works on the computer running that workspace.
 
-## Share with ChatGPT
-
-In a ChatGPT desktop session with site tools, open [ChatGPT setup]({{workspaceOrigin}}/chatgpt) and have the user share the intended profile in that tab. In a text-only chat, the user can open one note, choose **Copy for chat** and paste the snapshot. Read the [ChatGPT integration guide]({{workspaceOrigin}}/integrations/chatgpt) for the differences.
-
 ## Public guides
 
 - [Set up a handoff in a coding agent]({{workspaceOrigin}}/guides/share-memory-claude-code-codex#start-in-your-agent)
 - [Choose an integration]({{workspaceOrigin}}/integrations)
+- [Use ChatGPT site tools or copy a saved note]({{workspaceOrigin}}/integrations/chatgpt)
 - [Find a guide by task]({{workspaceOrigin}}/guides)
 - [Read the plain-text documentation index]({{workspaceOrigin}}/llms.txt)

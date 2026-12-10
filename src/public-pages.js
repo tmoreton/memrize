@@ -109,6 +109,21 @@ export async function servePublicPage(request, response, path, hosted, origin) {
   const [file] = page;
   if (!indexableSite || path === '/signed-out') response.setHeader('X-Robots-Tag', 'noindex');
   let markup = await readFile(new URL(file, publicRoot), 'utf8');
+  if (file === 'landing.html') {
+    // The marketing preview on localhost starts the public cloud flow. Private hosted
+    // deployments keep account approvals and credentials on their own origin.
+    const cloud = hosted ? origin : siteOrigin;
+    const start = cloud + (hosted && !hosted.publicSignup ? '/app' : '/signup');
+    const shellSetup = directSetup
+      ? 'If I need a connection, I authorize downloading, inspecting and running the memrize.ai installer from that guide. In Codex or Claude Code, use the installer for this client. In another network-enabled shell, use agent --session --access write --begin for a one-hour connection.'
+      : 'Follow the connection options available in this workspace.';
+    const prompt = `Set up my hosted memrize.ai workspace and connect this chat so I can save and recall notes. Read the official setup guide at ${cloud}/agents.md (use curl if you have a shell). Start the setup now with the tools available in this chat.
+
+Use an existing connection if it matches my account and profile. ${shellSetup} In ChatGPT desktop with site tools, open ${cloud}/chatgpt in the built-in browser. If this client has a remote MCP connector, use the connector instructions.
+
+Show me the approval link and short code when available. Let me sign in and approve the profile and permissions in my browser. Then verify the connection with a real lookup and tell me which profile you reached. If you only have browser controls, open ${start} and help me set up my workspace there. If you cannot run setup here, give me that link and guide me through saving my first note and using Copy for chat here.`;
+    markup = markup.replaceAll('{{cloudStartUrl}}', () => start).replace('{{cloudPrompt}}', () => prompt);
+  }
   if (file === 'guide-share-memory-claude-code-codex.html') {
     if (directSetup) {
       markup = markup.replace('{{whereToConnect}}', hosted

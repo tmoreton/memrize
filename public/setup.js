@@ -9,11 +9,14 @@ export function recallTestPrompt(id, profileName) {
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 const pairing = new RegExp('^#pair=(codex|claude)\\.(' + uuid + ')\\.(' + uuid + ')\\.([a-f0-9]{64})\\.([0-9]{10})$');
 
+export const agentClientNames = { codex: 'Codex', claude: 'Claude Code', agent: 'AI assistant' };
+export const validSessionMode = ({ client, session }) => client !== 'agent' || session === true;
+
 export function agentRequest(fragment) {
   if (!fragment.startsWith('#agent=') || fragment.length > 2200) return null;
   try {
     const { client, id, hash, deadline, profile, account, access, session } = JSON.parse(decodeURIComponent(fragment.slice(7)));
-    if (!['codex', 'claude'].includes(client) || !new RegExp('^' + uuid + '$').test(id) ||
+    if (typeof client !== 'string' || !Object.hasOwn(agentClientNames, client) || !validSessionMode({ client, session }) || !new RegExp('^' + uuid + '$').test(id) ||
         !/^[a-f0-9]{64}$/u.test(hash) || !Number.isSafeInteger(deadline) || !['read', 'write', 'edit'].includes(access) ||
         (session !== undefined && typeof session !== 'boolean') ||
         (profile !== undefined && (typeof profile !== 'string' || !profile.trim() || profile.length > 40)) ||
@@ -34,10 +37,6 @@ export function hostedSetup(client, id, owner, origin) {
   const agent = client === 'codex' ? 'Codex' : 'Claude Code';
   const prompt = `Connect ${agent} to memrize.ai on this computer. Run this command in a local terminal:\n\n${command}\n\nShow me the approval code and let me approve it in memrize.ai. Wait for “Verified search_memory”. If this chat cannot write my user settings, give me just the same command to paste into Terminal.`;
   return { command, prompt };
-}
-
-export function localInstallPrompt(downloadUrl) {
-  return `Set up memrize.ai locally on this computer. If I already have a memrize.ai installation, use its directory and preserve its database and adjacent Stash folder. Otherwise download ${downloadUrl} and extract it into a new folder.\n\nUse Apple silicon macOS or glibc Linux on x64 or ARM64, with Node.js 22.13 or later. From the memeriz folder, run npm ci. For a new installation, ask which email I want for my local account, then run npm run invite -- with that email as the single argument. Keep the one-time invitation private and open it in my browser once the server is ready. I’ll choose my password there.\n\nStart the server with npm start if it isn’t already running, keep it running locally, and verify http://127.0.0.1:4317/health (use the configured port if different). Open the workspace in my browser. Tell me where it was installed and how to restart it.`;
 }
 
 export function privateFilePrompt(client, name, filename) {

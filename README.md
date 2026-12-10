@@ -1,26 +1,37 @@
 # memrize.ai
 
-Keep preferences, project decisions, and notes in a workspace you can share across AI agents. A decision saved in Claude Code can be recalled in Codex when both are connected to the same profile.
+memrize.ai is an open-source memory workspace for project decisions, preferences and notes. A decision saved in Claude Code can be recalled in Codex when both are connected to the same profile.
 
-**[Create a free workspace](https://memrize.ai/signup)** · **[Run locally](#run-locally)** · **[Connect an agent](#connect-an-agent)**
+**[Copy the cloud setup prompt](https://memrize.ai/)** · **[Create a free cloud workspace](https://memrize.ai/signup)** · **[Run locally](#run-locally)**
 
 Follow the [Claude Code and Codex walkthrough](https://memrize.ai/guides/share-memory-claude-code-codex#verified-handoff) to see a verified handoff, or try [one project brief in ChatGPT and your coding agents](https://memrize.ai/guides/share-project-brief-chatgpt-claude-code-codex). The [guides](https://memrize.ai/guides) also cover client profiles, local setup, and when to use repository instructions or shared memory.
 
 ## Run locally
 
-Install Node.js 22.13 or later on Apple silicon macOS or x64/ARM64 Linux with glibc. The npm install includes the upstream Strands Stash binary for these platforms. From a terminal, clone the repository and install its dependencies.
+Install Node.js 22.13 or later with npm on Apple silicon macOS or x64/ARM64 Linux with glibc. The npm install includes the upstream Strands Stash binary for these platforms. To have a coding agent set up a private workspace on this computer, paste this into a chat with local terminal access.
+
+> Run the open-source memrize.ai workspace locally on this computer using https://github.com/tmoreton/memrize#run-locally. Check the prerequisites, ask which email address I want for my local account, install the project, start the server and show me how to open the one-time invitation from my terminal. I’ll choose my password in the browser.
+
+For manual setup, clone the repository with Git and open its folder.
 
 ```sh
 git clone https://github.com/tmoreton/memrize.git
 cd memrize
+```
+
+Alternatively, [download the source ZIP](https://memrize.ai/download/memeriz.zip), unzip it, and open the extracted `memeriz` folder in Terminal. From either source folder, install dependencies, create the first invitation with your email address, and start the server.
+
+```sh
 npm ci
 npm run invite -- you@example.com
 npm start
 ```
 
-Use your own email address in the invite command. Open the one-time URL printed in your terminal and choose a local password. Later, sign in at [127.0.0.1:4317](http://127.0.0.1:4317).
+Open the one-time URL printed in your terminal and choose a local password. The first invitation is printed locally. Keep the `npm start` process running while you use the workspace. Later, restart it from the same folder and sign in at [127.0.0.1:4317](http://127.0.0.1:4317).
 
-The local server listens on the loopback interface and stores memory bodies as native Strands Stash notes under `.data/memory.sqlite.stash/`. SQLite keeps accounts, profile membership, edit versions and the index linking each memory to its note. Skills live in the adjacent `.skills/` folder. Back up the SQLite file and both sibling folders together with the server stopped. On upgrade the server verifies each legacy note in Stash before clearing that row’s old body. To change the port or database location, set the same `PORT` or `MEMORY_DB` for both the invite and start commands. You can also [download the source ZIP](https://memrize.ai/download/memeriz.zip) or [copy a local setup prompt](https://memrize.ai/welcome#local).
+To try a first note, choose a profile, select **New memory**, and save a short project decision. If the first screen offers agent setup, **Skip for now** opens the notes list. To connect a local coding agent, open **Agent connections → New connection**, choose an agent and profile, and follow its setup instructions on the same computer. For a text-only chat, open a saved note and choose **Copy for chat**.
+
+The local server listens on the loopback interface. SQLite keeps accounts, profile membership, edit versions and the index linking each memory to its note. To back up the workspace, stop the server with Ctrl+C and copy `.data/memory.sqlite` together with its sibling `memory.sqlite.stash/` and `memory.sqlite.skills/` directories when present. On upgrade the server verifies each legacy note in Stash before clearing that row’s old body. To change the port or database location, set the same `PORT` or `MEMORY_DB` for both the invite and start commands.
 
 ## Connect an agent
 
@@ -36,6 +47,7 @@ For project hooks or other clients, sign in and choose **Agent connections → N
 | --- | --- |
 | Codex or Claude Code | Start a handoff from chat, or choose **Coding project** for automatic recall in a particular Git checkout. |
 | ChatGPT desktop with site tools | Open the setup prompt in the built-in browser, choose a profile, and select **Share in this tab**. |
+| Other agents with a network-enabled macOS or Linux shell | The cloud prompt can start a one-hour MCP session inside the current chat. Approve the profile and permissions in your browser. |
 | Strands Stash or another remote MCP client | Choose **Other MCP client / Stash** and configure its Streamable HTTP endpoint and bearer token. |
 | Text-only chat | Open a memory, choose **Copy for chat**, and paste that note into the conversation. |
 

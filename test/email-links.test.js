@@ -121,7 +121,8 @@ test('passwordless entry points require a same-origin POST to exchange a link fo
   assert.equal(redeemed, 1);
   const start = a => gateway(event('/api/auth/email/start', 'POST', origin, { email: 'Test@example.test', agent: a }));
   assert.equal((await start(agent)).statusCode, 202);
-  for (const invalid of [{ ...agent, account: 'different@example.test' }, { ...agent, returnTo: 'https://invalid.example' }, 'https://invalid.example']) {
+  assert.equal((await start({ ...agent, client: 'agent', session: true })).statusCode, 202);
+  for (const invalid of [{ ...agent, client: 'agent' }, { ...agent, client: 'agent', session: false }, { ...agent, account: 'different@example.test' }, { ...agent, returnTo: 'https://invalid.example' }, 'https://invalid.example']) {
     assert.equal((await start(invalid)).statusCode, 400);
   }
   for (const deadline of [Date.now() - 1, Date.now() + 24 * 60 * 60_000]) {

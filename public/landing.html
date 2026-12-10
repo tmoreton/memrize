@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="Save project decisions and briefs in a shared memory workspace. See how Codex, Claude Code and ChatGPT can use a note you choose to share.">
+  <meta name="description" content="Connect your AI assistant to a memrize.ai cloud workspace. Copy a setup prompt to start sharing project decisions, preferences and briefs across chats.">
   <title>Shared memory for Codex, Claude Code and ChatGPT · memrize.ai</title>
   <link rel="canonical" href="{{canonical}}">
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
@@ -15,6 +15,7 @@
 </head>
 <body class="landing">
   <a class="skip-to-main" href="#main">Skip to content</a>
+  <canvas id="memory-network" aria-hidden="true"></canvas>
   <header class="site-header">
     <div class="landing-wrap masthead">
       <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
@@ -30,15 +31,16 @@
     <section class="landing-wrap hero" aria-labelledby="headline">
       <div class="hero-copy">
         <h1 id="headline">Share memory <em>between AI agents.</em></h1>
-        <p>Save a decision, a preference or a project brief once. Let Codex, Claude Code or ChatGPT pick it up in a new conversation through a profile you choose.</p>
+        <p>Keep project decisions, preferences and briefs in your memrize.ai cloud workspace. Paste the setup prompt into your AI assistant to get started.</p>
         <div class="hero-actions">
-          <a class="button primary" href="/guides/share-memory-claude-code-codex#start-in-your-agent">Start in your agent <span aria-hidden="true">→</span></a>
-          <a class="button secondary" href="/agents.md">Read agent instructions</a>
+          <details class="cloud-prompt" id="cloud-prompt-fallback">
+            <summary class="button primary">View and copy setup prompt</summary>
+            <textarea id="cloud-setup-prompt" readonly spellcheck="false" aria-label="Cloud setup prompt">{{cloudPrompt}}</textarea>
+          </details>
+          <a class="button secondary" href="{{cloudStartUrl}}">Open cloud workspace</a>
         </div>
-        <a id="local-link" class="local-link" href="#local">Run locally <span aria-hidden="true">↓</span></a>
       </div>
       <figure class="note-scene" aria-label="Example project memory shared between Claude Code and Codex">
-        <canvas id="memory-network" aria-hidden="true"></canvas>
         <div class="note-sheet">
           <div class="note-meta"><span class="note-kind">Saved decision</span><span>Work profile</span></div>
           <h2>Use pnpm for Orchard</h2>
@@ -46,24 +48,6 @@
           <div class="note-route"><span>Claude Code</span><span class="route-line" aria-hidden="true"></span><span class="sr-only">to</span><span>Codex</span></div>
         </div>
       </figure>
-    </section>
-
-    <section id="local" class="landing-wrap local-panel" tabindex="-1" aria-labelledby="local-title">
-      <div class="local-heading">
-        <h2 id="local-title">Local setup</h2>
-        <a href="#local-link" class="close-local" aria-label="Close local setup">Close</a>
-      </div>
-      <p id="local-instructions" hidden>Paste the setup prompt into Codex or Claude Code. Your memories stay on this computer.</p>
-      <div id="local-prompt"></div>
-      <details class="manual" open>
-        <summary>Install manually</summary>
-        <p><a id="local-download" href="{{downloadUrl}}" download>Download the ZIP</a> and unzip it. On Apple silicon macOS or x64/ARM64 glibc Linux with Node.js 22.13 or later, run these commands using your email address.</p>
-        <pre><code>cd memeriz
-npm ci
-npm run invite -- you@example.com
-npm start</code></pre>
-        <p>Open the invitation link printed in Terminal. <a href="/guides/run-ai-memory-locally#recall">Test your local workspace</a></p>
-      </details>
     </section>
 
     <section class="example-band" aria-labelledby="examples-title">
@@ -133,8 +117,8 @@ npm start</code></pre>
           <p>In a browser that supports site tools, approve a profile and keep its sharing tab open for a live lookup. In a text-only chat, open a note and use <strong>Copy for chat</strong> to paste a snapshot. <a href="/guides/share-project-brief-chatgpt-claude-code-codex">See both ChatGPT workflows</a></p>
         </details>
         <details>
-          <summary>Can I keep all my memories on my computer?</summary>
-          <p>Yes. Run the local workspace and connect agents that run on the same machine. For agents on different computers, use a hosted workspace they can both reach. <a href="/guides/run-ai-memory-locally">Read the local setup guide</a></p>
+          <summary>What happens after I paste the setup prompt?</summary>
+          <p>Your assistant follows the setup steps its tools support. You sign in and choose what it can access. If the chat cannot connect directly, it can walk you through sharing a single note.</p>
         </details>
       </section>
       <section class="starting-points" aria-labelledby="guides-title">
@@ -146,6 +130,10 @@ npm start</code></pre>
           <li><a href="/guides">Browse all guides</a></li>
         </ul>
       </section>
+    </div>
+    <div class="landing-wrap project-links">
+      <p>memrize.ai is open source. <a id="local" href="https://github.com/tmoreton/memrize#readme">Read the project README on GitHub</a>.</p>
+      <button id="network-motion" type="button" hidden>Pause background animation</button>
     </div>
   </main>
   {{publicFooter}}

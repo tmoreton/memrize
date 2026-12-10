@@ -1,4 +1,4 @@
-"""Connect a local Codex or Claude Code installation to a memrize.ai workspace."""
+"""Connect an AI assistant to a memrize.ai workspace using native setup or a temporary shell session."""
 import argparse
 import contextlib
 import fcntl
@@ -439,7 +439,7 @@ if __name__ == "__main__":
             sys.exit(str(error))
         sys.exit(0)
     parser = argparse.ArgumentParser(description="Connect this agent to one memrize.ai profile.")
-    parser.add_argument("agent", choices=["codex", "claude"])
+    parser.add_argument("agent", choices=["codex", "claude", "agent"], help="Native client, or agent for a temporary shell session")
     parser.add_argument("connection", nargs="?", help="Existing dashboard connection reference")
     parser.add_argument("--profile", help="Shared profile name")
     parser.add_argument("--account", help="Expected workspace email address")
@@ -448,6 +448,8 @@ if __name__ == "__main__":
     parser.add_argument("--resume", metavar="REQUEST_ID", help="Finish the specific native approval printed by --begin")
     parser.add_argument("--session", action="store_true", help="Use a one-hour private helper without changing native settings")
     args = parser.parse_args()
+    if args.agent == "agent" and not args.session:
+        parser.error("Use agent --session --begin to connect this shell for one hour.")
     try:
         if hasattr(signal, "SIGALRM"):
             def timed_out(signum, frame):
