@@ -12,9 +12,10 @@
 <body class="account-page">
   <header><a class="wordmark" href="/app"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a></header>
   <main><section class="account-panel" aria-labelledby="heading">
-    <h1 id="heading">Connect ChatGPT</h1>
+    <h1 id="heading" tabindex="-1">Connect ChatGPT</h1>
     <p id="intro">Use your memories in the ChatGPT desktop app’s built-in browser.</p>
-    <p role="status" id="status">Opening setup…</p>
+    <p role="status" id="status"></p>
+    <noscript><p>Turn on JavaScript to connect a profile. <a href="/guides/share-project-brief-chatgpt-claude-code-codex">Read the ChatGPT sharing guide</a></p></noscript>
     <div id="signin" hidden><a class="button primary" id="login" href="/app">Sign in to memrize.ai</a></div>
     <form id="share" class="setup-instructions" hidden>
       <label class="dialog-field">Profile<select id="profile" required></select></label>
@@ -35,10 +36,17 @@
         <button class="button secondary" id="discard" type="button">Discard</button>
       </form>
     </div>
-    <div id="alternative" class="setup-instructions" hidden>
-      <div id="copy-prompt"></div>
-      <p>In a text-only chat, open a note in your workspace, choose <strong>Copy for chat</strong>, and paste the note.</p>
-      <a href="/app">Open workspace</a>
+    <div id="alternative" class="chatgpt-alternatives" hidden>
+      <section>
+        <h2>Copy one note into a chat</h2>
+        <p>Open a saved note, choose <strong>Copy for chat</strong>, then paste it into your conversation.</p>
+        <a class="button primary" href="/app">Open workspace</a>
+      </section>
+      <section>
+        <h2>Share a profile on desktop</h2>
+        <p>Paste the setup prompt into ChatGPT Work on desktop. Its built-in browser lets you choose a profile. If needed, enable Site tools in Browser settings.</p>
+        <div id="copy-prompt"></div>
+      </section>
     </div>
     <p role="alert" id="form-error" hidden></p>
   </section></main>

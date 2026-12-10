@@ -16,57 +16,61 @@
     <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
     <nav aria-label="Main"><a href="/guides">Guides</a><a href="/app">Sign in</a></nav>
   </header>
-  <main id="main" class="guide-layout">
-    <article>
+  <main id="main" tabindex="-1">
+    <article class="guide-layout">
       <header class="guide-intro">
         <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
         <h1>Can I run a memory workspace locally for my AI agents?</h1>
         <p>Yes. You can run memrize.ai on Apple silicon macOS or x64/ARM64 Linux with glibc. The workspace listens on your computer’s loopback interface and stores your notes on disk. When a connected agent recalls a note, it receives that note’s contents for use in the conversation.</p>
       </header>
-      <section id="install" class="guide-section">
-        <h2>Start the workspace</h2>
-        <p>Install Node.js 22.13 or later with npm. <a href="{{downloadUrl}}" download>Download the source ZIP</a>, then open Terminal in the folder containing the download. Replace <code>you@example.com</code> with the email address you want to use for your local account.</p>
-        <pre tabindex="0" aria-label="Local setup commands"><code>unzip memeriz.zip
+      <nav class="guide-contents" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#install">Start the workspace</a></li>
+            <li><a href="#recall">Test memory after a restart</a></li>
+            <li><a href="#backup">Back up the workspace</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="guide-body">
+        <section class="guide-section">
+          <h2 id="install" tabindex="-1">Start the workspace</h2>
+          <p>Install Node.js 22.13 or later with npm. <a href="{{downloadUrl}}" download>Download the source ZIP</a>, then open Terminal in the folder containing the download. Replace <code>you@example.com</code> with the email address you want to use for your local account.</p>
+          <pre tabindex="0" aria-label="Local setup commands"><code>unzip memeriz.zip
 cd memeriz
 npm ci
 npm run invite -- you@example.com
 npm start</code></pre>
-        <p>Open the one-time invitation URL printed in Terminal and choose a local password. Keep the server running while you use the workspace. For later visits, open <code>http://127.0.0.1:4317</code> on this computer.</p>
-      </section>
-      <section id="recall" class="guide-section">
-        <h2>Test memory after a restart</h2>
-        <ol>
-          <li>If your first workspace screen says <strong>Connect your agent</strong>, choose <strong>Skip for now</strong>. In a profile, choose <strong>New memory</strong>, enter “The Orchard project check-in is at 3 pm on Wednesday,” and choose <strong>Save memory</strong>.</li>
-          <li>In the terminal running the server, press <kbd>Ctrl</kbd> + <kbd>C</kbd>, then run <code>npm start</code> again from the same directory. Reopen the local workspace and find the note in the same profile.</li>
-          <li>To test an agent, install Git, the Codex or Claude Code CLI, curl, and Python 3.9 or later. In a second terminal, run <code>git init orchard-demo</code> in a folder for your projects and enter the new checkout with <code>cd orchard-demo</code>. In the workspace, open <strong>Agent connections → New connection → Coding project</strong>. Run its setup command from the demo checkout. Match the codes, select the profile holding the note, choose <strong>Read only</strong> for the agent, and approve the project.</li>
-          <li>Start a fresh chat in that checkout. In Codex, review and trust the memrize.ai hook in <code>/hooks</code>. Ask “When is the Orchard project check-in?” The expected answer is Wednesday at 3 pm. To verify the agent opened that exact note, use its <strong>Test recall</strong> prompt and check the result in the workspace.</li>
-        </ol>
-      </section>
-      <section id="backup" class="guide-section">
-        <h2>Back up the workspace</h2>
-        <p>Stop the local server. Back up the SQLite file together with its note directory and the skill directory if present. These are the default paths inside the source directory.</p>
-        <ul>
-          <li><code>.data/memory.sqlite</code> stores accounts, permissions and the index of memories.</li>
-          <li><code>.data/memory.sqlite.stash/</code> stores the note text.</li>
-          <li><code>.data/memory.sqlite.skills/</code> appears when you save a skill and stores its files.</li>
-        </ul>
-        <p>Restart the server with <code>npm start</code> when the copy finishes. To test a restore in a separate folder, keep the SQLite file and its sibling directories together. From the source directory, start a second workspace using the restored database and a different port.</p>
-        <pre tabindex="0" aria-label="Test a restored workspace"><code>MEMORY_DB="/path/to/restored/memory.sqlite" PORT=4318 npm start</code></pre>
-        <p>Replace the example path with the path to your copy. Open <code>http://127.0.0.1:4318</code>, sign in, and check an existing note. Save a new test note in the restored workspace and confirm that the original workspace still shows only its own notes.</p>
-      </section>
-      <div class="guide-next">
-        <a class="button primary" href="/welcome#local">Open local setup</a>
-        <p>Related guide <a href="/guides/share-memory-claude-code-codex">How do I share project decisions between Claude Code and Codex?</a></p>
+          <p>Open the one-time invitation URL printed in Terminal and choose a local password. Keep the server running while you use the workspace. For later visits, open <code>http://127.0.0.1:4317</code> on this computer.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="recall" tabindex="-1">Test memory after a restart</h2>
+          <ol>
+            <li>If your first workspace screen says <strong>Connect your agent</strong>, choose <strong>Skip for now</strong>. In a profile, choose <strong>New memory</strong>, enter “The Orchard project check-in is at 3 pm on Wednesday,” and choose <strong>Save memory</strong>.</li>
+            <li>In the terminal running the server, press <kbd>Ctrl</kbd> + <kbd>C</kbd>, then run <code>npm start</code> again from the same directory. Reopen the local workspace and find the note in the same profile.</li>
+            <li>To test an agent, install Git, the Codex or Claude Code CLI, curl, and Python 3.9 or later. In a second terminal, run <code>git init orchard-demo</code> in a folder for your projects and enter the new checkout with <code>cd orchard-demo</code>. In the workspace, open <strong>Agent connections → New connection → Coding project</strong>. Run its setup command from the demo checkout. Match the codes, select the profile holding the note, choose <strong>Read only</strong> for the agent, and approve the project.</li>
+            <li>Start a fresh chat in that checkout. In Codex, review and trust the memrize.ai hook in <code>/hooks</code>. Ask “When is the Orchard project check-in?” The expected answer is Wednesday at 3 pm. To verify the agent opened that exact note, use its <strong>Test recall</strong> prompt and check the result in the workspace.</li>
+          </ol>
+        </section>
+        <section class="guide-section">
+          <h2 id="backup" tabindex="-1">Back up the workspace</h2>
+          <p>Stop the local server. Back up the SQLite file together with its note directory and the skill directory if present. These are the default paths inside the source directory.</p>
+          <ul>
+            <li><code>.data/memory.sqlite</code> stores accounts, permissions and the index of memories.</li>
+            <li><code>.data/memory.sqlite.stash/</code> stores the note text.</li>
+            <li><code>.data/memory.sqlite.skills/</code> appears when you save a skill and stores its files.</li>
+          </ul>
+          <p>Restart the server with <code>npm start</code> when the copy finishes. To test a restore in a separate folder, keep the SQLite file and its sibling directories together. From the source directory, start a second workspace using the restored database and a different port.</p>
+          <pre tabindex="0" aria-label="Test a restored workspace"><code>MEMORY_DB="/path/to/restored/memory.sqlite" PORT=4318 npm start</code></pre>
+          <p>Replace the example path with the path to your copy. Open <code>http://127.0.0.1:4318</code>, sign in, and check an existing note. Save a new test note in the restored workspace and confirm that the original workspace still shows only its own notes.</p>
+        </section>
+        <div class="guide-next">
+          <a class="button primary" href="/welcome#local">Open local setup</a>
+          <p>Related guide <a href="/guides/share-memory-claude-code-codex">How do I share project decisions between Claude Code and Codex?</a></p>
+        </div>
       </div>
     </article>
-    <nav class="guide-contents" aria-label="On this page">
-      <p>On this page</p>
-      <ul>
-        <li><a href="#install">Start the workspace</a></li>
-        <li><a href="#recall">Test memory after a restart</a></li>
-        <li><a href="#backup">Back up the workspace</a></li>
-      </ul>
-    </nav>
   </main>
 </body>
 </html>

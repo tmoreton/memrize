@@ -140,6 +140,7 @@ function renderNavigation() {
 function showPage() {
   const memories = app.page === 'memories';
   const setup = app.page === 'setup';
+  $('#file-menu').open = false;
   $('#setup-page').hidden = !setup;
   $('#page-action').hidden = setup;
   $('#page-title').textContent = setup ? 'Connect your agent' : memories ? currentProfile()?.name ?? 'Profiles' : 'Agent connections';
@@ -162,8 +163,10 @@ async function renderProfileAccess() {
     const { connections } = await api(`/profiles/${profile.id}/agent-access`);
     if (app.page !== 'memories' || app.profileId !== profile.id) return;
     const labels = [...new Set(connections.map(c => c.id === 'chatgpt' ? 'ChatGPT · last shared ' + dateLong.format(c.sharedAt) : c.label))];
-    const connect = button('Connect an agent', app.desktop && !app.remote ? manageDesktopAccess : newConnection, 'text-button');
+    const connect = element('button', { type: 'button', class: 'text-button', click: app.desktop && !app.remote ? manageDesktopAccess : newConnection }, 'Connect an agent');
+    const restoreFocus = heading.contains(document.activeElement);
     heading.replaceChildren(element('span', {}, labels.length ? 'Agent access · ' + labels.join(', ') : 'No agents connected'), connect);
+    if (restoreFocus) connect.focus({ preventScroll: true });
   } catch {
     if (app.page === 'memories' && app.profileId === profile.id) heading.textContent = 'Agent access could not be loaded.';
   }
@@ -188,6 +191,7 @@ function changeProfile(profileId) {
   $('#kind-filter').value = '';
   notice('');
   showPage();
+  $('#page-title').focus();
   renderList(true);
   void refreshList();
 }
@@ -219,14 +223,16 @@ function editStamp(memory) {
   return [who ? (memory.version === 1 ? 'Saved by ' : 'Updated by ') + who : 'Updated', when].join(' · ');
 }
 
-function renderList(loading = false) {
+function renderList(loading = false, complete = true) {
   const list = $('#memory-list');
+  const focusedRow = document.activeElement.closest('.memory-row')?.id;
   const query = $('#search').value.trim();
   const filtered = query || $('#kind-filter').value;
   const skills = skillRows(app.skillPins, query);
   const rows = [...skills, ...app.items];
   if (!query && skills.length) rows.sort((a, b) => b.updatedAt - a.updatedAt);
   const visible = rows.slice(0, app.visibleCount);
+  $('#memories-page').classList.toggle('empty-profile', complete && !loading && !filtered && !rows.length);
   const more = rows.length > visible.length || app.nextOffset !== null;
   const unit = app.skills ? (visible.length === 1 ? 'item' : 'items') : (visible.length === 1 ? 'memory' : 'memories');
   $('#list-label').textContent = loading ? 'Loading…' : `${visible.length}${more ? '+' : ''} ${unit}`;
@@ -241,13 +247,14 @@ function renderList(loading = false) {
       $('#search').focus();
     }));
     list.replaceChildren(blank);
+    if (focusedRow) $('#page-action').focus();
     return;
   }
   list.replaceChildren(...visible.map(row => {
     const top = element('div', { class: 'row-top' }, element('span', { class: 'row-title' }, row.title), badge(row.kind));
     const skill = row.kind === 'Skill';
     const item = element('button', {
-      type: 'button', class: 'memory-row', 'aria-haspopup': 'dialog',
+      type: 'button', id: skill ? 'skill-' + row.title : 'memory-' + row.id, class: 'memory-row', 'aria-haspopup': 'dialog',
       click: () => skill ? void loadSkill(row.versions, row.selected) : void loadMemory(row.id),
     }, top);
     if (!skill && !sameCaption(row.title, row.preview)) item.append(element('span', { class: 'row-preview' }, row.preview));
@@ -257,14 +264,17 @@ function renderList(loading = false) {
     item.append(element('time', { class: 'row-date', datetime: new Date(row.updatedAt).toISOString(), title: dateLong.format(row.updatedAt) }, stamp));
     return item;
   }));
+  if (focusedRow) (document.getElementById(focusedRow) ?? $('#search')).focus({ preventScroll: true });
 }
 
 function showMemory(memory) {
   dialog({
     title: sameCaption(memory.title, memory.body) ? 'Memory' : memory.title, description: `${currentProfile().name} · ${memory.kind}`,
-    controls: [element('div', { class: 'memory-details' },
-      memoryBody(memory.body),
-      memoryProvenance(memory))],
+    controls: [memoryBody(memory.body),
+      element('details', { class: 'memory-metadata' }, element('summary', {}, 'Details and actions'),
+        memoryProvenance(memory),
+        element('div', { class: 'memory-admin' }, button('History', () => showHistory(memory.id)),
+          button('Delete', () => deleteMemory(memory), 'secondary delete-button')))],
     extra: [button('Copy for chat', async event => {
       const note = sameCaption(memory.title, memory.body) ? memory.body : memory.title + '\n\n' + memory.body;
       const trigger = event.currentTarget;
@@ -274,7 +284,7 @@ function showMemory(memory) {
       } catch {
         dialog({ title: 'Copy this memory', controls: [copyField('Memory to share in chat', note, true, 'Copy memory')] });
       }
-    }),
+    }, 'primary'),
       ...(memory.autoReceipt && memory.version === 1 ? [button('Undo auto-save', async event => {
         const trigger = event.currentTarget;
         trigger.disabled = true;
@@ -286,9 +296,8 @@ function showMemory(memory) {
         } catch (err) { notice(err.message, true); }
         finally { trigger.disabled = false; }
       })] : []),
-      button('Edit', () => memoryEditor(memory)), button('History', () => showHistory(memory.id)),
-      ...(!app.hosted || app.remote || app.desktop ? [button('Test recall', () => testRecall(memory))] : []),
-      button('Delete', () => deleteMemory(memory), 'secondary delete-button')],
+      button('Edit', () => memoryEditor(memory)),
+      ...(!app.hosted || app.remote || app.desktop ? [button('Test recall', () => testRecall(memory))] : [])],
   });
 }
 
@@ -485,7 +494,7 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
   }
   if (pins.status === 'fulfilled') app.skillPins = pins.value.skills;
   else if (!sameList) app.skillPins = [];
-  renderList();
+  renderList(false, memories.status === 'fulfilled' && pins.status === 'fulfilled');
   if (memories.status === 'rejected' || pins.status === 'rejected') {
     const errors = [memories.status === 'rejected' && 'Memories: ' + memories.reason.message,
       pins.status === 'rejected' && 'Skills: ' + pins.reason.message];
@@ -566,7 +575,10 @@ function dialog({ title, description = '', controls = [], extra = [], action = '
   confirm.disabled = false;
   confirm.hidden = !submit;
   $('#dialog-cancel').textContent = submit ? 'Cancel' : 'Done';
-  if (!modal.open) modal.showModal();
+  if (!modal.open) {
+    modal.dataset.returnRow = document.activeElement.closest('.memory-row')?.id ?? '';
+    modal.showModal();
+  }
   const firstField = $('#dialog-content .prompt-control button') ?? $('#dialog-content input:not([readonly]), #dialog-content textarea, #dialog-content select');
   modal.scrollTop = 0;
   (firstField ?? $('#dialog-title')).focus();
@@ -642,6 +654,7 @@ function newProfile() {
     action: 'Create profile', submit: async data => {
       const { profile } = await api('/profiles', 'POST', data);
       app.profiles.push(profile);
+      $('#dialog').close();
       changeProfile(profile.id);
     },
   });
@@ -1048,14 +1061,14 @@ document.addEventListener('keydown', event => {
 });
 let importDestination;
 $('#import').addEventListener('click', () => {
-  $('#import-menu').open = false;
+  $('#file-menu').open = false;
   importDestination = currentProfile();
   $('#import-file').value = '';
   $('#import-file').click();
 });
 
 $('#import-stash').addEventListener('click', () => {
-  $('#import-menu').open = false;
+  $('#file-menu').open = false;
   const profile = currentProfile();
   const folder = element('input', { type: 'file', webkitdirectory: '', multiple: '', required: '' });
   const mount = input('mount', '', { maxlength: '120', placeholder: 'e.g. work-laptop' });
@@ -1147,7 +1160,7 @@ $('#import-file').addEventListener('change', async event => {
 });
 async function exportProfile(format) {
   const profile = currentProfile();
-  $('#export-menu').open = false;
+  $('#file-menu').open = false;
   if (app.exporting) return;
   app.exporting = true;
   try {
@@ -1236,10 +1249,14 @@ function showSkillInstall(profile, { name, version }) {
 $('#export-json').addEventListener('click', () => exportProfile('json'));
 $('#export-markdown').addEventListener('click', () => exportProfile('markdown'));
 document.addEventListener('click', event => {
-  if (!event.target.closest('#export-menu')) $('#export-menu').open = false;
+  if (!event.target.closest('#file-menu')) $('#file-menu').open = false;
 });
-$('#export-menu').addEventListener('keydown', event => {
-  if (event.key === 'Escape') { $('#export-menu').open = false; $('#export-menu summary').focus(); }
+$('#file-menu').addEventListener('keydown', event => {
+  if (event.key === 'Escape' && $('#file-menu').open) {
+    event.stopPropagation();
+    $('#file-menu').open = false;
+    $('#file-menu summary').focus();
+  }
 });
 $('#new-profile').addEventListener('click', newProfile);
 $('#invite-nav').addEventListener('click', inviteUser);
@@ -1253,6 +1270,7 @@ function openConnections() {
   setMenu(false);
   notice('');
   showPage();
+  $('#page-title').focus();
   $('#connection-list').replaceChildren();
   void refreshConnections();
 }
@@ -1284,6 +1302,9 @@ $('#dialog').addEventListener('close', () => {
   activeDialog = null;
   $('#dialog-content').replaceChildren();
   $('#dialog-extra').replaceChildren();
+  if (document.activeElement === document.body && !$('#workspace').hidden) {
+    (document.getElementById($('#dialog').dataset.returnRow) ?? $('#page-title')).focus({ preventScroll: true });
+  }
 });
 $('#dialog-form').addEventListener('submit', async event => {
   event.preventDefault();

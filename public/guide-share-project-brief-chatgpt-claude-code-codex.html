@@ -16,55 +16,59 @@
     <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
     <nav aria-label="Main"><a href="/guides">Guides</a><a href="/app">Sign in</a></nav>
   </header>
-  <main id="main" class="guide-layout">
-    <article>
+  <main id="main" tabindex="-1">
+    <article class="guide-layout">
       <header class="guide-intro">
         <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
         <h1>How do I reuse a project brief in ChatGPT, Claude Code and Codex?</h1>
         <p>Save the brief as a note in a memrize.ai profile. Connect Claude Code and Codex to that profile. In ChatGPT, share the profile through a supported desktop browser tab, or use <strong>Copy for chat</strong> to bring just that note into a conversation.</p>
       </header>
-      <section id="brief" class="guide-section">
-        <h2>Save one brief</h2>
-        <p>Suppose you’re writing the welcome guide for a community theater. Open your workspace. If you see <strong>Connect your agent</strong>, choose <strong>Skip for now</strong>. Open a profile, choose <strong>New memory</strong>, paste the brief below, and choose <strong>Save memory</strong>. Note the profile name for the connection steps. <a href="/app">Open workspace</a></p>
-        <dl class="guide-example">
-          <dt>Example brief</dt>
-          <dd>Orchard welcome guide: write for first-time volunteer ushers. Use a calm, practical tone.</dd>
-          <dt>Ask in each connected agent</dt>
-          <dd>Use memrize.ai to find the Orchard welcome guide brief. Who is it for, and what tone should I use?</dd>
-        </dl>
-      </section>
-      <section id="coding" class="guide-section">
-        <h2>Recall it in Claude Code and Codex</h2>
-        <p>Connect both agents to the Git checkout where you’ll write the guide. In <strong>Agent connections → New connection</strong>, choose <strong>Coding project</strong>, run the setup command in the checkout, and approve both agents for the profile holding the brief. <strong>Read only</strong> is enough for each agent. <a href="/guides/share-memory-claude-code-codex#connect">Coding project setup steps</a></p>
-        <p>Start a fresh chat in each agent. In Codex, review the memrize.ai hook in <code>/hooks</code>. Ask the example question and look for “first-time volunteer ushers” and a calm, practical tone. To confirm which connection opened the note, use its <strong>Test recall</strong> prompt in the agent and check the result in the workspace.</p>
-      </section>
-      <section id="desktop" class="guide-section">
-        <h2>Look up the current brief in ChatGPT desktop</h2>
-        <ol>
-          <li>Open the setup page in the ChatGPT desktop app’s built-in browser. If you opened setup in another browser, choose <strong>Copy ChatGPT prompt</strong> there and paste it into ChatGPT Work on desktop. <a href="/chatgpt">Open ChatGPT setup</a></li>
-          <li>Sign in to memrize.ai inside the built-in browser. Under <strong>Profile</strong>, select the profile holding the brief. Set <strong>Access</strong> to <strong>Read only</strong> and choose <strong>Share in this tab</strong>.</li>
-          <li>Keep the setup tab open and ask the example question. Check the audience and tone against the saved note. After editing the brief in your workspace, you can ask ChatGPT to look it up again for the current wording.</li>
-        </ol>
-        <p>Tab sharing ends when you choose <strong>Stop sharing</strong>, reload the page, or close the tab. Site tools depend on the account and model you use. If the profile selector is unavailable, use the copy method below. <a href="https://help.openai.com/en/articles/20001423-using-site-tools-in-the-chatgpt-desktop-app">OpenAI’s guide to desktop site tools</a></p>
-      </section>
-      <section id="copy" class="guide-section">
-        <h2>Paste one note in a text-only chat</h2>
-        <p>Open the saved note in your workspace, choose <strong>Copy for chat</strong>, and paste it into the conversation. Ask “Using this brief, who is the welcome guide for, and what tone should I use?” ChatGPT can answer from the pasted text. The conversation receives a snapshot of this one note. After you edit the original, copy it again to share the update. <a href="/app">Open workspace</a></p>
-      </section>
-      <div class="guide-next">
-        <a class="button primary" href="/chatgpt">Open ChatGPT setup</a>
-        <p>Related guide <a href="/guides/agents-md-claude-md-handoff-shared-memory">When should I use an instruction file, a handoff note or shared memory?</a></p>
+      <nav class="guide-contents" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#brief">Save one brief</a></li>
+            <li><a href="#coding">Claude Code and Codex</a></li>
+            <li><a href="#desktop">ChatGPT desktop</a></li>
+            <li><a href="#copy">Text-only chats</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="guide-body">
+        <section class="guide-section">
+          <h2 id="brief" tabindex="-1">Save one brief</h2>
+          <p>Suppose you’re writing the welcome guide for a community theater. Open your workspace. If you see <strong>Connect your agent</strong>, choose <strong>Skip for now</strong>. Open a profile, choose <strong>New memory</strong>, paste the brief below, and choose <strong>Save memory</strong>. Note the profile name for the connection steps. <a href="/app">Open workspace</a></p>
+          <dl class="guide-example">
+            <dt>Example brief</dt>
+            <dd>Orchard welcome guide: write for first-time volunteer ushers. Use a calm, practical tone.</dd>
+            <dt>Ask in each connected agent</dt>
+            <dd>Use memrize.ai to find the Orchard welcome guide brief. Who is it for, and what tone should I use?</dd>
+          </dl>
+        </section>
+        <section class="guide-section">
+          <h2 id="coding" tabindex="-1">Recall it in Claude Code and Codex</h2>
+          <p>Connect both agents to the Git checkout where you’ll write the guide. In <strong>Agent connections → New connection</strong>, choose <strong>Coding project</strong>, run the setup command in the checkout, and approve both agents for the profile holding the brief. <strong>Read only</strong> is enough for each agent. <a href="/guides/share-memory-claude-code-codex#connect">Coding project setup steps</a></p>
+          <p>Start a fresh chat in each agent. In Codex, review the memrize.ai hook in <code>/hooks</code>. Ask the example question and look for “first-time volunteer ushers” and a calm, practical tone. To confirm which connection opened the note, use its <strong>Test recall</strong> prompt in the agent and check the result in the workspace.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="desktop" tabindex="-1">Look up the current brief in ChatGPT desktop</h2>
+          <ol>
+            <li>Open the setup page in the ChatGPT desktop app’s built-in browser. If you opened setup in another browser, choose <strong>Copy ChatGPT prompt</strong> there and paste it into ChatGPT Work on desktop. <a href="/chatgpt">Open ChatGPT setup</a></li>
+            <li>Sign in to memrize.ai inside the built-in browser. Under <strong>Profile</strong>, select the profile holding the brief. Set <strong>Access</strong> to <strong>Read only</strong> and choose <strong>Share in this tab</strong>.</li>
+            <li>Keep the setup tab open and ask the example question. Check the audience and tone against the saved note. After editing the brief in your workspace, you can ask ChatGPT to look it up again for the current wording.</li>
+          </ol>
+          <p>Tab sharing ends when you choose <strong>Stop sharing</strong>, reload the page, or close the tab. Site tools depend on the account and model you use. If the profile selector is unavailable, use the copy method below. <a href="https://help.openai.com/en/articles/20001423-using-site-tools-in-the-chatgpt-desktop-app">OpenAI’s guide to desktop site tools</a></p>
+        </section>
+        <section class="guide-section">
+          <h2 id="copy" tabindex="-1">Paste one note in a text-only chat</h2>
+          <p>Open the saved note in your workspace, choose <strong>Copy for chat</strong>, and paste it into the conversation. Ask “Using this brief, who is the welcome guide for, and what tone should I use?” ChatGPT can answer from the pasted text. The conversation receives a snapshot of this one note. After you edit the original, copy it again to share the update. <a href="/app">Open workspace</a></p>
+        </section>
+        <div class="guide-next">
+          <a class="button primary" href="/chatgpt">Open ChatGPT setup</a>
+          <p>Related guide <a href="/guides/agents-md-claude-md-handoff-shared-memory">When should I use an instruction file, a handoff note or shared memory?</a></p>
+        </div>
       </div>
     </article>
-    <nav class="guide-contents" aria-label="On this page">
-      <p>On this page</p>
-      <ul>
-        <li><a href="#brief">Save one brief</a></li>
-        <li><a href="#coding">Claude Code and Codex</a></li>
-        <li><a href="#desktop">ChatGPT desktop</a></li>
-        <li><a href="#copy">Text-only chats</a></li>
-      </ul>
-    </nav>
   </main>
 </body>
 </html>

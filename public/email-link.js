@@ -3,6 +3,8 @@ import { projectRequest, pairingRequest } from './setup.js';
 const el = id => document.getElementById(id);
 const pendingKey = 'memrize-email-request';
 const signedInKey = 'memrize-email-completed';
+const codeLifetime = 15 * 60_000;
+const resendDelay = 60_000;
 const fromLink = location.pathname === '/email-link';
 const raw = location.hash;
 if (projectRequest(raw) || pairingRequest(raw)) sessionStorage.setItem('memeriz-pair', raw);
@@ -20,11 +22,21 @@ try {
 let address = (linkCode && validRecipient ? recipient : pending?.email) || '';
 let screen = linkCode ? (address ? 'redeeming' : 'legacy') : pending ? 'code' : 'request';
 let busy = false;
+let resendAt = pending ? pending.expires - codeLifetime + resendDelay : 0;
+let resendTimer;
 el('email').value = address;
 
 function showMessage(id, text = '') {
   el(id).textContent = text;
   el(id).hidden = !text;
+}
+function updateResend() {
+  clearTimeout(resendTimer);
+  if (screen !== 'code') return;
+  const seconds = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
+  el('resend').disabled = busy || seconds > 0;
+  el('resend').textContent = seconds ? 'Resend code in ' + seconds + 's' : 'Resend code';
+  if (seconds) resendTimer = setTimeout(updateResend, 1000);
 }
 function render(focus = false) {
   const manual = screen === 'code';
@@ -34,13 +46,15 @@ function render(focus = false) {
   const request = screen === 'request';
   const legacy = screen === 'legacy';
   const [heading, intro = ''] = {
-    request: ['Continue with email', 'We’ll email you a one-time sign-in code.'],
-    code: ['Enter your code', 'We sent a code to ' + address + '. It’s good for 15 minutes.'],
+    request: [location.pathname === '/signup' ? 'Create your free workspace' : 'Sign in to your workspace',
+      'We’ll email you a one-time code and a sign-in link.'],
+    code: ['Enter your code', 'Check ' + address + ' for your code or sign-in link. Both expire in 15 minutes.'],
     redeeming: ['Signing you in…'],
     failed: ['Couldn’t sign in', 'You can request a new code for ' + address + '.'],
     'other-account': ['Couldn’t sign in'],
     legacy: ['Continue with email', 'Enter the address where you received this older link.'],
   }[screen];
+  document.title = heading + ' · memrize.ai';
   el('heading').textContent = heading;
   el('intro').textContent = intro;
   el('intro').hidden = !intro;
@@ -53,7 +67,8 @@ function render(focus = false) {
   el('change').hidden = request || redeeming || otherAccount;
   el('current-account').hidden = !otherAccount;
   el('account-form').hidden = redeeming;
-  if (focus) (manual ? el('code') : failed ? el('submit') : el('email')).focus();
+  updateResend();
+  if (focus) (manual ? el('code') : request || legacy ? el('email') : el('heading')).focus();
 }
 async function api(path, body) {
   const response = await fetch('/api/auth/email/' + path, { method: 'POST', credentials: 'same-origin', redirect: 'error',
@@ -63,17 +78,18 @@ async function api(path, body) {
     throw Object.assign(new Error(error.error || 'Something went wrong. Please try again.'), { status: response.status });
   }
 }
-async function run(action) {
+async function run(action, progress = '') {
   if (busy) return;
   busy = true;
   el('submit').disabled = el('resend').disabled = el('change').disabled = true;
   showMessage('form-error');
-  showMessage('status');
+  showMessage('status', progress);
   try { await action(); }
-  catch (error) { showMessage('form-error', error.message); }
+  catch (error) { showMessage('status'); showMessage('form-error', error.message); }
   finally {
     busy = false;
-    el('submit').disabled = el('resend').disabled = el('change').disabled = false;
+    el('submit').disabled = el('change').disabled = false;
+    updateResend();
   }
 }
 async function requestLink(resend = false) {
@@ -81,11 +97,13 @@ async function requestLink(resend = false) {
   await api('start', { email });
   address = email;
   linkCode = '';
-  try { localStorage.setItem(pendingKey, JSON.stringify({ email, expires: Date.now() + 900_000 })); } catch {}
+  const sentAt = Date.now();
+  resendAt = sentAt + resendDelay;
+  try { localStorage.setItem(pendingKey, JSON.stringify({ email, expires: sentAt + codeLifetime })); } catch {}
   el('code').value = '';
   screen = 'code';
   render(true);
-  if (resend) showMessage('status', 'Use the code in your most recent email.');
+  showMessage('status', resend ? 'Use the code in your most recent email.' : '');
 }
 async function finish() {
   const email = (screen === 'legacy' ? el('email').value : address).trim().toLowerCase();
@@ -105,11 +123,12 @@ el('account-form').addEventListener('submit', event => {
     if (screen === 'failed') return requestLink(true);
     if (!['code', 'legacy'].includes(screen)) return;
     await finish();
-  });
+  }, screen === 'request' || screen === 'failed' ? 'Sending your email…' : 'Checking your code…');
 });
-el('resend').addEventListener('click', () => void run(() => requestLink(true)));
+el('resend').addEventListener('click', () => void run(() => requestLink(true), 'Sending your email…'));
 el('change').addEventListener('click', () => {
   address = linkCode = el('email').value = el('code').value = '';
+  resendAt = 0;
   try { localStorage.removeItem(pendingKey); } catch {}
   showMessage('form-error'); showMessage('status');
   screen = 'request'; render(true);
@@ -125,7 +144,7 @@ if (screen === 'redeeming') {
     try { await finish(); }
     catch (error) {
       screen = error.status === 409 ? 'other-account' : 'failed';
-      render();
+      render(true);
       throw error;
     }
   });

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 // Run the browser entry point with an isolated document and storage.
-async function openLink(t, response, prerendering = false, pendingEmail) {
+async function openLink(t, response, prerendering = false, pendingEmail, path) {
   const nodes = new Map();
   const getElementById = id => {
     if (!nodes.has(id)) nodes.set(id, Object.assign(new EventTarget(), { value: '', focus() { document.activeElement = this; } }));
@@ -13,7 +13,7 @@ async function openLink(t, response, prerendering = false, pendingEmail) {
   const globals = {
     document, window: new EventTarget(), history: { replaceState() {} },
     localStorage: { getItem: () => pendingEmail ? JSON.stringify({ email: pendingEmail, expires: Date.now() + 60000 }) : null, setItem() {}, removeItem() {} },
-    location: { pathname: pendingEmail ? '/login' : '/email-link', hash: pendingEmail ? '' : '#code=87654321&email=test%2Bqa%40example.test', replace: path => redirects.push(path) },
+    location: { pathname: path || (pendingEmail ? '/login' : '/email-link'), hash: pendingEmail || path ? '' : '#code=87654321&email=test%2Bqa%40example.test', replace: path => redirects.push(path) },
   };
   for (const [name, value] of Object.entries(globals)) {
     const prior = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -65,4 +65,21 @@ test('a pending sign-in opens a focused code field and accepts a code with leadi
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(requests, [{ path: '/api/auth/email/finish', body: { email, code: '01234567' } }]);
   assert.deepEqual(redirects, ['/app']);
+});
+
+test('signup keeps its purpose visible and waits a minute before offering another email', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_800_000_000_000 });
+  const { nodes, requests, document } = await openLink(t, new Response(null, { status: 204 }), false, null, '/signup');
+  assert.equal(nodes.get('heading').textContent, 'Create your free workspace');
+  nodes.get('email').value = 'signup@example.test';
+  nodes.get('account-form').dispatchEvent(new Event('submit'));
+  assert.equal(nodes.get('status').textContent, 'Sending your email…');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(document.activeElement, nodes.get('code'));
+  assert.equal(nodes.get('status').hidden, true);
+  assert.equal(nodes.get('resend').disabled, true);
+  t.mock.timers.tick(60_000);
+  assert.equal(nodes.get('resend').disabled, false);
+  assert.equal(nodes.get('resend').textContent, 'Resend code');
+  assert.deepEqual(requests.map(r => r.path), ['/api/auth/email/start']);
 });

@@ -30,6 +30,8 @@
   padding: 16px clamp(20px, 5vw, 68px);
 }
 .site-header { justify-content: space-between; }
+.skip-to-main { position: absolute; left: 20px; top: -8rem; padding: 8px 16px; background: var(--surface); }
+.skip-to-main:focus { top: 12px; z-index: 1; }
 .site-header nav { display: flex; align-items: center; gap: clamp(14px, 3vw, 28px); }
 .site-header nav a, .local-link, .close-local, .landing footer a {
   display: inline-flex;
@@ -71,8 +73,8 @@
 .local-link { gap: 6px; }
 .example, .local-panel { border: 1px solid var(--edge); border-radius: 16px; }
 .example { display: grid; grid-template-columns: 1fr 1fr; margin: 0; background: var(--page); }
-.example figcaption { grid-column: 1 / -1; padding-inline: clamp(20px, 3vw, 32px); border-top: 1px solid var(--edge); }
-.example figcaption a { display: inline-block; padding-block: 14px; line-height: 1.4; font-weight: 550; text-decoration: underline; text-underline-offset: 3px; }
+.example figcaption { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 20px; padding: 4px clamp(20px, 3vw, 32px); border-top: 1px solid var(--edge); }
+.example figcaption a { display: inline-block; max-width: 100%; padding-block: 11px; line-height: 1.45; font-weight: 550; text-decoration: underline; text-underline-offset: 3px; }
 .exchange { min-width: 0; padding: clamp(20px, 3vw, 32px); }
 .exchange + .exchange { border-left: 1px solid var(--edge); }
 .exchange h2 { margin: 0 0 12px; color: var(--muted); font-size: 13px; font-weight: 550; }
@@ -101,6 +103,8 @@
 @media (max-width: 560px) {
   .site-header, .landing footer { padding-block: 10px; }
   .hero { padding-block: 42px 32px; }
+  .hero h1 { font-size: clamp(37px, 10.5vw, 48px); text-wrap: balance; }
+  .hero h1 br { display: none; }
   .hero > p { margin-block: 18px 20px; }
   .example { grid-template-columns: 1fr; }
   .exchange + .exchange { border-left: 0; border-top: 1px solid var(--edge); }

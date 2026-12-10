@@ -82,9 +82,8 @@ h1 { font-family: var(--serif); font-weight: 500; letter-spacing: -.045em; line-
 .mobile-bar { display: none; }
 .main-panel { min-width: 0; }
 .page-content { max-width: 900px; margin-inline: auto; padding: clamp(34px, 8vw, 100px) clamp(18px, 5vw, 58px) 40px; }
-.page-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 27px; }
-.page-heading .button { margin-top: 4px; }
-.page-heading p { color: var(--muted); margin-top: 10px; line-height: 1.5; }
+.workspace .page-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; margin-bottom: 24px; }
+.workspace .page-heading p { grid-column: 1 / -1; color: var(--muted); line-height: 1.5; }
 #notice { padding: 9px 12px; border-radius: 9px; margin-bottom: 12px; background: var(--hover); color: var(--positive); overflow-wrap: anywhere; }
 #notice[data-error] { color: var(--danger); }
 .toolbar { display: flex; gap: 8px; }
@@ -105,6 +104,10 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .export-options { position: absolute; right: 0; top: calc(100% + 4px); z-index: 2; padding: 4px; background: var(--surface); border: 1px solid var(--edge); border-radius: 9px; box-shadow: 0 4px 16px rgb(0 0 0 / 12%); }
 .export-options button { display: block; width: 100%; padding: 9px 12px; border: 0; border-radius: 6px; text-align: left; white-space: nowrap; color: var(--ink); background: transparent; }
 .export-options button:hover, .export-options button:focus-visible { background: var(--hover); }
+#file-menu .file-group-label { display: block; color: var(--muted); padding: 7px 12px 1px; font-size: 12px; }
+#file-menu [role=group] + [role=group] { border-top: 1px solid var(--edge); margin-top: 4px; }
+#memories-page.empty-profile .toolbar, #memories-page.empty-profile .list-label { display: none; }
+#memories-page.empty-profile .list-meta { justify-content: flex-end; }
 .memory-list, .connection-list { border-top: 1px solid var(--edge); }
 .memory-row, .connection-row { border: 0; border-bottom: 1px solid var(--edge); background: transparent; padding: 20px 7px; width: 100%; color: var(--ink); text-align: left; display: grid; gap: 6px; }
 .memory-row:hover { background: var(--hover); }
@@ -115,6 +118,11 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .badge { justify-self: start; display: inline-block; border: 1px solid var(--edge); border-radius: 5px; padding: 2px 6px; font-size: 11px; color: var(--muted); }
 .memory-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .memory-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+#dialog .memory-metadata summary { width: fit-content; cursor: pointer; color: var(--muted); padding-block: 6px; }
+#dialog .memory-metadata .meta { margin-block: 6px; }
+#dialog .memory-admin { display: flex; gap: 8px; }
+#dialog:has(.memory-metadata) :is(.dialog-extra, .dialog-actions) { display: contents; }
+#dialog:has(.memory-metadata) #dialog-cancel { margin-inline-start: auto; }
 .memory-sources h3 { font-size: 14px; margin: 0 0 10px; }
 .memory-sources ul { margin: 0; padding: 0; list-style: none; }
 .memory-sources li { display: grid; gap: 3px; padding-block: 10px; border-top: 1px solid var(--edge); }
@@ -174,9 +182,6 @@ dialog::backdrop { background: var(--overlay); }
   .sidebar-content { padding-block: 8px; }
   .account { margin-top: 5px; }
 }
-@media (max-width: 365px) {
-  .page-heading { flex-wrap: wrap; }
-}
 .prompt-control { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .prompt-control details { flex: 1 1 90px; min-width: 0; color: var(--muted); }
 .prompt-control details[open], .prompt-control [role=status] { flex-basis: 100%; }
@@ -219,8 +224,17 @@ dialog::backdrop { background: var(--overlay); }
 .pairing-code { display: block; font: 600 30px/1.4 ui-monospace, monospace; letter-spacing: .1em; }
 .copy-field textarea[readonly] { min-height: 76px; }
 
-#page-description .text-button { margin-inline-start: 6px; }
-.file-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#page-description .text-button { margin-inline-start: 6px; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 540px) {
+  .workspace .mobile-bar .button, #dialog .dialog-header .icon-button { min-width: 44px; min-height: 44px; }
+  #file-menu summary { display: list-item; padding-block: 12px; }
+  #file-menu .export-options button { min-height: 44px; }
+  #kind-filter { padding-inline: 7px; }
+  #kind-filter:has(option[value=""]:checked) { width: 103px; }
+  #memories-page .search-field { gap: 8px; padding-left: 10px; }
+  #search { padding-right: 5px; }
+  #dialog .memory-metadata summary { padding-block: 12px; }
+}
 .version-entry { border-top: 1px solid var(--edge); padding-top: 10px; }
 .version-entry summary { cursor: pointer; font-weight: 600; }
 .version-entry summary .meta { display: block; font-size: 12px; font-weight: 400; margin: 3px 0 0 15px; }

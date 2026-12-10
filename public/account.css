@@ -31,3 +31,11 @@
 .email-signin #intro { overflow-wrap: anywhere; }
 .email-signin #code { font: 600 26px/1.3 ui-monospace, monospace; letter-spacing: .14em; font-variant-numeric: tabular-nums; }
 .email-signin #form-error { border: 0; padding: 0; }
+
+.chatgpt-alternatives { margin-top: 28px; }
+.chatgpt-alternatives section + section { border-top: 1px solid var(--edge); margin-top: 24px; padding-top: 24px; }
+.chatgpt-alternatives h2 { font-size: 18px; }
+.chatgpt-alternatives section > p { margin: 8px 0 14px; color: var(--muted); line-height: 1.5; }
+.chatgpt-alternatives .button { min-height: 44px; text-decoration: none; }
+.chatgpt-alternatives .prompt-control .button { background: var(--surface); border-color: var(--edge); color: var(--ink); }
+.chatgpt-alternatives .prompt-control summary { padding-block: 14px; }

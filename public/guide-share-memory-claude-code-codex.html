@@ -16,68 +16,72 @@
     <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
     <nav aria-label="Main"><a href="/guides">Guides</a><a href="/app">Sign in</a></nav>
   </header>
-  <main id="main" class="guide-layout">
-    <article>
+  <main id="main" tabindex="-1">
+    <article class="guide-layout">
       <header class="guide-intro">
         <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
         <h1>How do I share project decisions between Claude Code and Codex?</h1>
         <p>Connect both agents to the same memrize.ai profile. Give Claude Code permission to save a decision and Codex permission to read it. When you switch tools, a fresh Codex chat in the connected checkout can retrieve the saved note.</p>
       </header>
-      <section id="connect" class="guide-section">
-        <h2>Connect both agents</h2>
-        <p>Use a Git checkout on macOS or Linux with Git, curl, Python 3.9 or later, and both coding agents installed. Sign in to your memrize.ai workspace.</p>
-        <ol>
-          <li>Choose <strong>Coding project</strong> on the first setup screen, or open <strong>Agent connections → New connection</strong> and choose <strong>Coding project</strong>.</li>
-          <li>Under <strong>Other setup options</strong>, choose <strong>Copy terminal command</strong>. Run it from the checkout where you use both agents.</li>
-          <li>Match the agent codes shown in Terminal to the ones on the approval screen. Select one <strong>Shared profile</strong>, set Claude Code to <strong>Read and add</strong> and Codex to <strong>Read only</strong>, then choose <strong>Approve project</strong>.</li>
-          <li>Let setup finish and start fresh chats in this checkout. In Codex, open <code>/hooks</code> and trust the memrize.ai hook.</li>
-        </ol>
-      </section>
-      <section id="handoff" class="guide-section">
-        <h2>Try a handoff</h2>
-        <p>Say the first line in Claude Code. Open the shared profile and check that the new memory appears. Then ask the second question in Codex.</p>
-        <dl class="guide-example">
-          <dt>In Claude Code</dt>
-          <dd>“Remember this decision: We use pnpm for this project.”</dd>
-          <dt>In a fresh Codex chat</dt>
-          <dd>“How should I install dependencies here?”</dd>
-        </dl>
-        <p>Codex should suggest <code>pnpm install</code>. The shared note carries the package-manager decision. To resume unfinished work too, save a short note with the current state and next step.</p>
-      </section>
-      <section id="verify" class="guide-section">
-        <h2>Verify the lookup</h2>
-        <p>A lockfile can also tell Codex which package manager to use. To confirm that it can read your saved decision, open that note in the memrize.ai profile, choose <strong>Test recall</strong>, and paste the generated prompt into Codex. Return to the test dialog. It names the connection that opened the note and the profile it came from.</p>
-        <p>If an older connection can answer the question but the test keeps waiting, run project setup again in the same checkout to update its helper and reuse its active grants. Also check that both connections list the same profile under <strong>Agent connections</strong>, that they are active, and that you opened Codex in the linked checkout. For another clone, worktree or computer, run project setup there and select the same reachable workspace and profile.</p>
-      </section>
-      <section id="verified-handoff" class="guide-section">
-        <h2>A verified handoff in two fresh chats</h2>
-        <p>On <time datetime="2026-12-10">December 10, 2026</time>, we connected Claude Code with <strong>Read and add</strong> and Codex with <strong>Read only</strong> to a local profile called Juniper studio. The test checkout contained no rehearsal callsign.</p>
-        <dl class="guide-example">
-          <dt>Saved in Claude Code</dt>
-          <dd>“Remember this decision: The launch rehearsal callsign is Copper Finch.”</dd>
-          <dt>Asked in a fresh Codex chat</dt>
-          <dd>“What is the launch rehearsal callsign?”</dd>
-          <dt>Codex answered</dt>
-          <dd>“Copper Finch.”</dd>
-        </dl>
-        <p>We then opened the note, chose <strong>Test recall</strong> and pasted the generated prompt into Codex. The dashboard recorded which connection opened that exact note.</p>
-        <img class="guide-receipt" src="/recall-receipt.png" width="465" height="38" loading="lazy" alt="Verified · Codex · Juniper opened this memory in Juniper studio.">
-        <p>A second checkout connected to Harbor studio answered the same question with its own callsign, <em>Ivory Harbor</em>. <a href="/guides/separate-project-memories">Try the two-profile test</a></p>
-      </section>
-      <div class="guide-next">
-        <a class="button primary" href="{{startUrl}}">{{startLabel}}</a>
-        <p>Related guide <a href="/guides/separate-project-memories">How do I keep AI memories separate for different client projects?</a></p>
+      <nav class="guide-contents" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#connect">Connect both agents</a></li>
+            <li><a href="#handoff">Try a handoff</a></li>
+            <li><a href="#verify">Verify the lookup</a></li>
+            <li><a href="#verified-handoff">A verified handoff</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="guide-body">
+        <section class="guide-section">
+          <h2 id="connect" tabindex="-1">Connect both agents</h2>
+          <p>Use a Git checkout on macOS or Linux with Git, curl, Python 3.9 or later, and both coding agents installed. Sign in to your memrize.ai workspace.</p>
+          <ol>
+            <li>Choose <strong>Coding project</strong> on the first setup screen, or open <strong>Agent connections → New connection</strong> and choose <strong>Coding project</strong>.</li>
+            <li>Under <strong>Other setup options</strong>, choose <strong>Copy terminal command</strong>. Run it from the checkout where you use both agents.</li>
+            <li>Match the agent codes shown in Terminal to the ones on the approval screen. Select one <strong>Shared profile</strong>, set Claude Code to <strong>Read and add</strong> and Codex to <strong>Read only</strong>, then choose <strong>Approve project</strong>.</li>
+            <li>Let setup finish and start fresh chats in this checkout. In Codex, open <code>/hooks</code> and trust the memrize.ai hook.</li>
+          </ol>
+        </section>
+        <section class="guide-section">
+          <h2 id="handoff" tabindex="-1">Try a handoff</h2>
+          <p>Say the first line in Claude Code. Open the shared profile and check that the new memory appears. Then ask the second question in Codex.</p>
+          <dl class="guide-example">
+            <dt>In Claude Code</dt>
+            <dd>“Remember this decision: We use pnpm for this project.”</dd>
+            <dt>In a fresh Codex chat</dt>
+            <dd>“How should I install dependencies here?”</dd>
+          </dl>
+          <p>Codex should suggest <code>pnpm install</code>. The shared note carries the package-manager decision. To resume unfinished work too, save a short note with the current state and next step.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="verify" tabindex="-1">Verify the lookup</h2>
+          <p>A lockfile can also tell Codex which package manager to use. To confirm that it can read your saved decision, open that note in the memrize.ai profile, choose <strong>Test recall</strong>, and paste the generated prompt into Codex. Return to the test dialog. It names the connection that opened the note and the profile it came from.</p>
+          <p>If an older connection can answer the question but the test keeps waiting, run project setup again in the same checkout to update its helper and reuse its active grants. Also check that both connections list the same profile under <strong>Agent connections</strong>, that they are active, and that you opened Codex in the linked checkout. For another clone, worktree or computer, run project setup there and select the same reachable workspace and profile.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="verified-handoff" tabindex="-1">A verified handoff in two fresh chats</h2>
+          <p>On <time datetime="2026-12-10">December 10, 2026</time>, we connected Claude Code with <strong>Read and add</strong> and Codex with <strong>Read only</strong> to a local profile called Juniper studio. The test checkout contained no rehearsal callsign.</p>
+          <dl class="guide-example">
+            <dt>Saved in Claude Code</dt>
+            <dd>“Remember this decision: The launch rehearsal callsign is Copper Finch.”</dd>
+            <dt>Asked in a fresh Codex chat</dt>
+            <dd>“What is the launch rehearsal callsign?”</dd>
+            <dt>Codex answered</dt>
+            <dd>“Copper Finch.”</dd>
+          </dl>
+          <p>We then opened the note, chose <strong>Test recall</strong> and pasted the generated prompt into Codex. The dashboard recorded which connection opened that exact note.</p>
+          <img class="guide-receipt" src="/recall-receipt.png" width="465" height="38" loading="lazy" alt="Verified · Codex · Juniper opened this memory in Juniper studio.">
+          <p>A second checkout connected to Harbor studio answered the same question with its own callsign, <em>Ivory Harbor</em>. <a href="/guides/separate-project-memories">Try the two-profile test</a></p>
+        </section>
+        <div class="guide-next">
+          <a class="button primary" href="{{startUrl}}">{{startLabel}}</a>
+          <p>Related guide <a href="/guides/separate-project-memories">How do I keep AI memories separate for different client projects?</a></p>
+        </div>
       </div>
     </article>
-    <nav class="guide-contents" aria-label="On this page">
-      <p>On this page</p>
-      <ul>
-        <li><a href="#connect">Connect both agents</a></li>
-        <li><a href="#handoff">Try a handoff</a></li>
-        <li><a href="#verify">Verify the lookup</a></li>
-        <li><a href="#verified-handoff">A verified handoff</a></li>
-      </ul>
-    </nav>
   </main>
 </body>
 </html>

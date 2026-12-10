@@ -16,53 +16,57 @@
     <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
     <nav aria-label="Main"><a href="/guides">Guides</a><a href="/app">Sign in</a></nav>
   </header>
-  <main id="main" class="guide-layout">
-    <article>
+  <main id="main" tabindex="-1">
+    <article class="guide-layout">
       <header class="guide-intro">
         <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
         <h1>When should I use AGENTS.md, CLAUDE.md, a handoff note or shared memory?</h1>
         <p>Keep the repository’s standing instructions in a checked-in instruction file. Put unfinished work in a handoff note that the next session can open. Use a shared memory profile for a preference or decision you want approved agents to retrieve across projects.</p>
       </header>
-      <section id="choose" class="guide-section">
-        <h2>Where should this information live?</h2>
-        <table class="guide-comparison">
-          <thead><tr><th scope="col">Place</th><th scope="col">When to use it</th></tr></thead>
-          <tbody>
-            <tr><th scope="row"><code>AGENTS.md</code></th><td>Give agents that load this file a repo-wide test rule. For example, run <code>npm test</code> before changing the renderer.</td></tr>
-            <tr><th scope="row"><code>CLAUDE.md</code></th><td>Give Claude Code a specific workflow. For example, open the design notes before editing the renderer.</td></tr>
-            <tr><th scope="row">Handoff note</th><td>Tell the next session where to resume. The renderer patch passes unit tests, and the printed layout still needs checking.</td></tr>
-            <tr><th scope="row">Shared profile</th><td>Give approved agents the same decision across two repos. Use a calm, practical tone in both the Orchard website and its welcome guide.</td></tr>
-          </tbody>
-        </table>
-      </section>
-      <section id="files" class="guide-section">
-        <h2>Use the repository for standing rules</h2>
-        <p>Codex reads applicable instruction files on startup, including project guidance along the path from the repository root to its working directory. Put a team-wide test command in the root <code>AGENTS.md</code>. Check it by opening a fresh Codex session in the repo and asking which test command its instructions specify. <a href="https://developers.openai.com/codex/guides/agents-md/">OpenAI’s guide to AGENTS.md</a></p>
-        <p>If both coding agents should follow the same rule, one file can be enough. Claude Code v2.1.277 and later supports reading <code>AGENTS.md</code> directly in eligible sessions. By default, applicable project <code>CLAUDE.md</code> or <code>CLAUDE.local.md</code> files take precedence. To share rules with an older Claude Code client, put <code>@AGENTS.md</code> on its own line in a <code>CLAUDE.md</code> beside the shared file. Start a fresh session and ask which test command the project specifies. <a href="https://code.claude.com/docs/en/memory#agents-md">Claude Code’s instruction file rules</a></p>
-      </section>
-      <section id="handoff" class="guide-section">
-        <h2>Use a handoff note to resume a task</h2>
-        <p>Before switching agents, record the last completed step, the file or branch you changed, and the next check. For example, put the renderer patch status in <code>HANDOFF.md</code> beside the work, then tell the next agent to open that file. Ask it for the next unchecked step before it starts editing. Update the handoff as the work progresses.</p>
-      </section>
-      <section id="profile" class="guide-section">
-        <h2>Use a profile when a decision crosses checkouts</h2>
-        <p>Suppose the Orchard website and welcome guide live in separate repositories. In your Orchard profile, choose <strong>New memory</strong>, enter the tone decision from the table, and choose <strong>Save memory</strong>. Run <strong>Coding project</strong> setup in each checkout, select the same profile, and give each agent <strong>Read only</strong> access.</p>
-        <p>Open fresh chats in the two checkouts and ask “What tone did Orchard choose for its website and welcome guide? Look up the saved decision in memrize.ai.” Each should retrieve the calm, practical tone. Use <strong>Test recall</strong> on the saved note to verify which connection opened it. If a client needs different rules, connect that client’s checkout to a separate profile. <a href="/guides/separate-project-memories">How to keep client projects separate</a></p>
-      </section>
-      <div class="guide-next">
-        <a class="button primary" href="/guides/share-memory-claude-code-codex">Try a cross-agent handoff</a>
-        <p>Related guide <a href="/guides/share-project-brief-chatgpt-claude-code-codex">How do I reuse a project brief in ChatGPT and my coding agents?</a></p>
+      <nav class="guide-contents" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#choose">Choose where to save it</a></li>
+            <li><a href="#files">Repository rules</a></li>
+            <li><a href="#handoff">Task handoffs</a></li>
+            <li><a href="#profile">Cross-project decisions</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="guide-body">
+        <section class="guide-section">
+          <h2 id="choose" tabindex="-1">Where should this information live?</h2>
+          <table class="guide-comparison">
+            <thead><tr><th scope="col">Place</th><th scope="col">When to use it</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><code>AGENTS.md</code></th><td>Give agents that load this file a repo-wide test rule. For example, run <code>npm test</code> before changing the renderer.</td></tr>
+              <tr><th scope="row"><code>CLAUDE.md</code></th><td>Give Claude Code a specific workflow. For example, open the design notes before editing the renderer.</td></tr>
+              <tr><th scope="row">Handoff note</th><td>Tell the next session where to resume. The renderer patch passes unit tests, and the printed layout still needs checking.</td></tr>
+              <tr><th scope="row">Shared profile</th><td>Give approved agents the same decision across two repos. Use a calm, practical tone in both the Orchard website and its welcome guide.</td></tr>
+            </tbody>
+          </table>
+        </section>
+        <section class="guide-section">
+          <h2 id="files" tabindex="-1">Use the repository for standing rules</h2>
+          <p>Codex reads applicable instruction files on startup, including project guidance along the path from the repository root to its working directory. Put a team-wide test command in the root <code>AGENTS.md</code>. Check it by opening a fresh Codex session in the repo and asking which test command its instructions specify. <a href="https://developers.openai.com/codex/guides/agents-md/">OpenAI’s guide to AGENTS.md</a></p>
+          <p>If both coding agents should follow the same rule, one file can be enough. Claude Code v2.1.277 and later supports reading <code>AGENTS.md</code> directly in eligible sessions. By default, applicable project <code>CLAUDE.md</code> or <code>CLAUDE.local.md</code> files take precedence. To share rules with an older Claude Code client, put <code>@AGENTS.md</code> on its own line in a <code>CLAUDE.md</code> beside the shared file. Start a fresh session and ask which test command the project specifies. <a href="https://code.claude.com/docs/en/memory#agents-md">Claude Code’s instruction file rules</a></p>
+        </section>
+        <section class="guide-section">
+          <h2 id="handoff" tabindex="-1">Use a handoff note to resume a task</h2>
+          <p>Before switching agents, record the last completed step, the file or branch you changed, and the next check. For example, put the renderer patch status in <code>HANDOFF.md</code> beside the work, then tell the next agent to open that file. Ask it for the next unchecked step before it starts editing. Update the handoff as the work progresses.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="profile" tabindex="-1">Use a profile when a decision crosses checkouts</h2>
+          <p>Suppose the Orchard website and welcome guide live in separate repositories. In your Orchard profile, choose <strong>New memory</strong>, enter the tone decision from the table, and choose <strong>Save memory</strong>. Run <strong>Coding project</strong> setup in each checkout, select the same profile, and give each agent <strong>Read only</strong> access.</p>
+          <p>Open fresh chats in the two checkouts and ask “What tone did Orchard choose for its website and welcome guide? Look up the saved decision in memrize.ai.” Each should retrieve the calm, practical tone. Use <strong>Test recall</strong> on the saved note to verify which connection opened it. If a client needs different rules, connect that client’s checkout to a separate profile. <a href="/guides/separate-project-memories">How to keep client projects separate</a></p>
+        </section>
+        <div class="guide-next">
+          <a class="button primary" href="/guides/share-memory-claude-code-codex">Try a cross-agent handoff</a>
+          <p>Related guide <a href="/guides/share-project-brief-chatgpt-claude-code-codex">How do I reuse a project brief in ChatGPT and my coding agents?</a></p>
+        </div>
       </div>
     </article>
-    <nav class="guide-contents" aria-label="On this page">
-      <p>On this page</p>
-      <ul>
-        <li><a href="#choose">Choose where to save it</a></li>
-        <li><a href="#files">Repository rules</a></li>
-        <li><a href="#handoff">Task handoffs</a></li>
-        <li><a href="#profile">Cross-project decisions</a></li>
-      </ul>
-    </nav>
   </main>
 </body>
 </html>

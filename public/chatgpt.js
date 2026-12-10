@@ -84,6 +84,7 @@ el('share').addEventListener('submit', async event => {
     el('heading').textContent = 'ChatGPT connected';
     el('intro').textContent = [profile.name, autoSave ? 'Auto-save on' : allowDrafts ? 'Review changes' : 'Read only', 'Shared in this tab'].join(' · ');
     el('status').textContent = 'Keep this tab open.';
+    el('heading').focus();
     error();
   } catch (err) { if (sharing === controller) { reset(); error(err.message); } }
 });
@@ -136,13 +137,15 @@ el('draft').addEventListener('submit', async event => {
 });
 
 async function initialize() {
-  el('copy-prompt').append(promptControl(chatgptPrompt(location.origin), { label: 'Copy ChatGPT prompt' }));
   if (typeof context?.registerTool !== 'function') {
-    el('status').textContent = 'Paste this prompt into ChatGPT Work on desktop. It opens this page in the built-in browser. If needed, enable Site tools in Browser settings.';
+    el('heading').textContent = 'Use memories in ChatGPT';
+    el('intro').hidden = true;
+    el('copy-prompt').append(promptControl(chatgptPrompt(location.origin), { label: 'Copy ChatGPT prompt' }));
     el('alternative').hidden = false;
     return;
   }
   try {
+    el('status').textContent = 'Opening setup…';
     ({ profiles } = await api('/profiles'));
     el('profile').replaceChildren(...profiles.map(p => new Option(p.name, p.id)));
     reset();
