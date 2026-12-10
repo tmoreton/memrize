@@ -5,7 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <meta name="description" content="Share preferences and project decisions across your connected AI agents. Create a free workspace or run memrize.ai locally.">
-  <title>memrize.ai · Shared memory for your agents</title>
+  <title>memrize.ai · Shared memory for AI agents</title>
+  <link rel="canonical" href="{{canonical}}">
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
+  {{websiteMetadata}}
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/landing.css">
   <script type="module" src="/landing.js"></script>
@@ -13,8 +16,11 @@
 <body class="landing">
   <canvas id="memory-network" aria-hidden="true"></canvas>
   <header class="site-header">
-    <a class="wordmark" href="/welcome"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
-    <a class="sign-in" href="/app">Sign in</a>
+    <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
+    <nav aria-label="Main navigation">
+      <a href="/guides">Guides</a>
+      <a href="/app">Sign in</a>
+    </nav>
   </header>
   <main>
     <section class="hero" aria-labelledby="headline">
@@ -53,6 +59,7 @@ npm start</code></pre>
         <h2>Recalled in Codex</h2>
         <p>Install dependencies with <code>pnpm install</code>.</p>
       </div>
+      <figcaption><a href="/guides/share-memory-claude-code-codex">How to share a project decision between Claude Code and Codex <span aria-hidden="true">→</span></a></figcaption>
     </figure>
   </main>
   <footer>

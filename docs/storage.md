@@ -4,7 +4,7 @@
 
 Each profile has a private Strands Stash mount. Saving or editing a memory invokes the upstream `stash note save` command. Each revision has a distinct topic. Memrize reads the resulting Markdown back before committing its reference. SQLite handles the account, connection permissions, titles and version checks. It also links the latest revision and up to ten earlier revisions. Previously saved history can contain inline snapshots from older releases.
 
-The server starts Stash on demand. It requires a Unix socket on the local machine. Set `MEMRIZE_STASH_BIN` to an absolute Stash binary path to override the bundled version. Keep the SQLite file and its adjacent `.stash` and `.skills` directories together. Before upgrading an existing workspace, stop the server and back up these files. Interrupted upgrades resume on the next start. Use the dashboard’s JSON export to transfer memories between installations.
+The server starts Stash on demand. It requires a Unix socket on the local machine. Set `MEMRIZE_STASH_BIN` to an absolute Stash binary path to override the bundled version. Stop the server before backing up the SQLite file, its adjacent `.stash` directory and the `.skills` directory if present. To restore, place them together and start the server with `MEMORY_DB` pointing to the restored SQLite file. Each profile’s note files are under `.stash/profiles`. When a copied workspace contains mount registrations for a previous location, the server rebuilds its Stash runtime in a private local temporary directory. Verify the restore by opening an existing note and saving a new one. Interrupted upgrades resume on the next start. Use the dashboard’s JSON export to transfer memories between installations.
 
 ## Hosted workspace
 

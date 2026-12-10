@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Use separate memrize.ai profiles for client projects. Link each Git checkout, save two sample release rules, and verify which rule each coding agent reads.">
+  <title>Keep AI memories separate for different client projects · memrize.ai</title>
+  <link rel="canonical" href="{{canonical}}">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/guides.css">
+</head>
+<body class="guides-page">
+  <a class="skip-to-guide" href="#main">Skip to content</a>
+  <header class="guides-header">
+    <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
+    <nav aria-label="Main"><a href="/guides">Guides</a><a href="/app">Sign in</a></nav>
+  </header>
+  <main id="main" class="guide-layout">
+    <article>
+      <header class="guide-intro">
+        <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
+        <h1>How do I keep AI memories separate for different client projects?</h1>
+        <p>Create a memrize.ai profile for each client and connect each Git checkout to its client’s profile. The project connection searches memories in the profile you approved. You can test the separation by saving different answers to the same question in two profiles.</p>
+      </header>
+      <section id="profiles" class="guide-section">
+        <h2>Create two profiles</h2>
+        <p>Sign in to your workspace. If you see <strong>Connect your agent</strong>, choose <strong>Skip for now</strong>. Beside <strong>Profiles</strong>, choose the <strong>+</strong> button labeled <strong>New profile</strong>, enter a name, and choose <strong>Create profile</strong>. Repeat for your second client. For this example, use two fictional projects, <em>Fern Studio</em> and <em>Harbor Press</em>, each with its own Git checkout.</p>
+        <p>Open each profile, choose <strong>New memory</strong>, enter its release rule, and choose <strong>Save memory</strong>.</p>
+        <dl class="guide-example">
+          <dt>Fern Studio</dt>
+          <dd>“Our release window is Tuesday at 10 am.”</dd>
+          <dt>Harbor Press</dt>
+          <dd>“Our release window is Thursday at 2 pm.”</dd>
+        </dl>
+      </section>
+      <section id="checkouts" class="guide-section">
+        <h2>Link the checkouts</h2>
+        <ol>
+          <li>With a current Codex or Claude Code CLI, Git, curl, and Python 3.9 or later on macOS or Linux, choose <strong>Agent connections → New connection → Coding project</strong>.</li>
+          <li>Under <strong>Other setup options</strong>, choose <strong>Copy terminal command</strong> and run it in the Fern Studio checkout. Match the codes in Terminal and the approval screen.</li>
+          <li>Set <strong>Shared profile</strong> to <strong>Fern Studio</strong>, select <strong>Read only</strong> for the agent you want to test, and choose <strong>Approve project</strong>. Repeat from the Harbor Press checkout, choosing <strong>Harbor Press</strong>.</li>
+        </ol>
+        <p>Each checkout has its own project connection. Other clones and worktrees need their own setup. If you have also configured a device-wide connection, check which profile it can access under <strong>Agent connections</strong>.</p>
+      </section>
+      <section id="check" class="guide-section">
+        <h2>Check each answer</h2>
+        <p>Start a fresh agent chat in each checkout. For Codex, trust the memrize.ai hook in <code>/hooks</code>. Ask the same question in both chats: “Using this project’s memrize.ai connection, when is our release window?” Fern Studio should return Tuesday at 10 am. Harbor Press should return Thursday at 2 pm.</p>
+        <p>To see which connection opened a specific note, open it in its profile and choose <strong>Test recall</strong>. Paste the prompt into the matching project chat, then return to the dialog to see the connection and profile. If a checkout uses the wrong profile, run project setup there again with the intended profile. Review the old connection in <strong>Agent connections</strong> and choose <strong>Revoke</strong> to end its future access.</p>
+      </section>
+      <div class="guide-next">
+        <a class="button primary" href="/app">Open workspace</a>
+        <p>Related guide <a href="/guides/share-memory-claude-code-codex">How do I share project decisions between Claude Code and Codex?</a></p>
+      </div>
+    </article>
+    <nav class="guide-contents" aria-label="On this page">
+      <p>On this page</p>
+      <ul>
+        <li><a href="#profiles">Create two profiles</a></li>
+        <li><a href="#checkouts">Link the checkouts</a></li>
+        <li><a href="#check">Check each answer</a></li>
+      </ul>
+    </nav>
+  </main>
+</body>
+</html>

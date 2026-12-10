@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { Store } from '../src/store.js';
@@ -9,10 +9,10 @@ import { recallNotes, recallQuestions } from '../scripts/recall-examples.mjs';
 
 test('native Stash migrates legacy notes, preserves arbitrary Markdown, history, profile isolation and revocation', async t => {
   const dir = mkdtempSync('/tmp/memrize-notes-');
-  let notes;
+  let notes, restoredNotes;
   t.after(() => {
-    try { if (notes) notes.run(['daemon', 'stop']); } finally {
-      if (notes) rmSync(notes.env.STASH_CONTROL_ROOT, { recursive: true, force: true });
+    try { for (const item of [notes, restoredNotes]) if (item) item.run(['daemon', 'stop']); } finally {
+      for (const item of [notes, restoredNotes]) if (item) rmSync(item.env.STASH_CONTROL_ROOT, { recursive: true, force: true });
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -49,7 +49,24 @@ test('native Stash migrates legacy notes, preserves arbitrary Markdown, history,
     store.revokeGrant(user.id, agentId, now);
     assert.equal(store.createAgentMemory('agent', input), null);
     store.close();
+    // Copy a stopped workspace while its on-demand Stash daemon is still live.
+    const restoredDir = join(dir, 'restored copy');
+    mkdirSync(restoredDir);
+    const restoredDb = join(restoredDir, 'old.sqlite');
+    cpSync(path, restoredDb);
+    cpSync(notes.root, join(restoredDir, 'stash'), { recursive: true });
     store = new Store(path, new StashNotes(join(dir, 'stash')));
+    restoredNotes = new StashNotes(join(restoredDir, 'stash'));
+    const restored = new Store(restoredDb, restoredNotes);
+    try {
+      assert.equal(restored.memory(work.id, original.id).body, 'Use bun.');
+      assert.equal(restored.history(work.id, original.id)[1].body, input.body);
+      const originalFiles = () => readdirSync(join(notes.mount(work.id), 'local', 'memories')).sort();
+      const before = originalFiles();
+      const added = restored.createMemory(work.id, { ...input, body: 'A decision saved after restore.' }, 'user', 'QA', now);
+      assert.equal(restored.memory(work.id, added.id).body, 'A decision saved after restore.');
+      assert.deepEqual(originalFiles(), before);
+    } finally { restored.close(); }
     assert.equal(store.memory(work.id, original.id).body, 'Use bun.');
     store.createMemory(work.id, input, 'user', 'QA', now);
     assert.equal(store.deleteMemory(work.id, original.id), true);

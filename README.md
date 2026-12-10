@@ -4,6 +4,8 @@ Keep preferences, project decisions, and notes in a workspace you can share acro
 
 **[Create a free workspace](https://memrize.ai/signup)** · **[Run locally](#run-locally)** · **[Connect an agent](#connect-an-agent)**
 
+Follow the [Claude Code and Codex walkthrough](https://memrize.ai/guides/share-memory-claude-code-codex#verified-handoff) to see a verified handoff, or try [one project brief in ChatGPT and your coding agents](https://memrize.ai/guides/share-project-brief-chatgpt-claude-code-codex). The [guides](https://memrize.ai/guides) also cover client profiles, local setup, and when to use repository instructions or shared memory.
+
 ## Run locally
 
 Install Node.js 22.13 or later on Apple silicon macOS or x64/ARM64 Linux with glibc. The npm install includes the upstream Strands Stash binary for these platforms. From a terminal, clone the repository and install its dependencies.

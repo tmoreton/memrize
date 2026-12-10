@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createGatewayHandler } from '../src/gateway.js';
 import { hostedAuthentication } from '../src/hosted-auth.js';
@@ -100,6 +101,113 @@ test('HTTP API forwards authenticated cookies and decodes JSON bodies', async ()
     ...create, headers: { ...create.headers, origin: 'https://other.example.test' },
   }));
   assert.equal(otherOrigin.statusCode, 403);
+});
+
+test('public search pages are discoverable on the official host and keep session routes separate', async () => {
+  const official = 'https://memrize.ai';
+  const serve = createGatewayHandler({ apiId, apiDomain: 'memrize.ai', hosted: {
+    ...auth, origin: official, publicSignup: true, emailLinks: {},
+    user: request => request.headers.cookie?.split('; ').includes(session) ? user : null,
+  } });
+  function get(path, options) {
+    const request = event(path, options);
+    request.requestContext.domainName = 'memrize.ai';
+    return serve(request);
+  }
+
+  const guides = [
+    '/guides/share-memory-claude-code-codex',
+    '/guides/separate-project-memories',
+    '/guides/run-ai-memory-locally',
+    '/guides/share-project-brief-chatgpt-claude-code-codex',
+    '/guides/agents-md-claude-md-handoff-shared-memory',
+  ];
+  const pages = ['/', '/guides', ...guides];
+  const titles = new Set();
+  const descriptions = new Set();
+  for (const path of pages) {
+    const page = await get(path + '?utm_source=example');
+    assert.equal(page.statusCode, 200, path);
+    assert.match(page.headers['content-type'], /^text\/html\b/u);
+    assert.doesNotMatch(page.headers['x-robots-tag'] ?? '', /noindex/iu);
+    assert.doesNotMatch(page.body, /\{\{|<meta\b[^>]*\bnoindex\b/iu);
+    assert.deepEqual([...page.body.matchAll(/<link\b[^>]*rel="canonical"[^>]*href="([^"]+)"/gu)].map(m => m[1]), [official + path]);
+    const title = page.body.match(/<title>([^<]+)<\/title>/u)?.[1];
+    const description = page.body.match(/<meta\b[^>]*name="description"[^>]*content="([^"]+)"/u)?.[1];
+    assert.ok(title && description, path);
+    titles.add(title);
+    descriptions.add(description);
+    assert.match(page.body, /href="\/guides"/u);
+    if (path === '/guides') {
+      for (const guide of guides) assert.ok(page.body.includes('href="' + guide + '"'), guide);
+    } else if (guides.includes(path)) {
+      assert.match(page.body, /<h1\b[^>]*>[^?]+\?\s*<\/h1>/u);
+      assert.ok(guides.some(guide => guide !== path && page.body.includes('href="' + guide + '"')), path);
+    }
+    const head = await get(path, { method: 'HEAD' });
+    assert.equal(head.statusCode, 200, path);
+    assert.equal(head.headers['content-type'], page.headers['content-type']);
+    assert.equal(head.body ?? '', '', path);
+  }
+  assert.equal(titles.size, pages.length);
+  assert.equal(descriptions.size, pages.length);
+
+  const home = await get('/');
+  const siteData = home.body.match(/<script type="application\/ld\+json">([^<]+)<\/script>/u);
+  assert.ok(siteData, 'Site name must be visible in the homepage HTML');
+  assert.deepEqual(JSON.parse(siteData[1]), { '@context': 'https://schema.org', '@type': 'WebSite', name: 'memrize.ai', url: official + '/' });
+  assert.match(home.body, /<link rel="icon" href="\/favicon.ico"/u);
+  const icon = await get('/favicon.ico');
+  assert.equal(icon.statusCode, 200);
+  assert.equal(icon.headers['content-type'], 'image/vnd.microsoft.icon');
+  assert.equal(icon.isBase64Encoded, true);
+  assert.deepEqual(Buffer.from(icon.body, 'base64'), await readFile(new URL('../public/favicon.ico', import.meta.url)));
+  const sitemap = await get('/sitemap.xml');
+  assert.equal(sitemap.statusCode, 200);
+  assert.match(sitemap.headers['content-type'], /\bxml\b/u);
+  const locations = [...sitemap.body.matchAll(/<loc>([^<]+)<\/loc>/gu)].map(match => match[1]).sort();
+  assert.deepEqual(locations, pages.map(path => official + path).sort());
+  const robots = await get('/robots.txt');
+  assert.equal(robots.statusCode, 200);
+  assert.match(robots.headers['content-type'], /^text\/plain\b/u);
+  const defaultPolicy = robots.body.split(/(?=^User-agent:)/imu)
+    .find(group => /^User-agent:\s*\*\s*$/imu.test(group));
+  assert.ok(defaultPolicy);
+  assert.doesNotMatch(defaultPolicy, /^Disallow:\s*\/\s*$/imu);
+  assert.match(robots.body, /^Sitemap:\s*https:\/\/memrize\.ai\/sitemap\.xml\s*$/imu);
+  for (const [path, resource] of [['/robots.txt', robots], ['/sitemap.xml', sitemap], ['/favicon.ico', icon]]) {
+    const head = await get(path, { method: 'HEAD' });
+    assert.equal(head.statusCode, 200);
+    assert.equal(head.headers['content-type'], resource.headers['content-type']);
+    assert.equal(head.body ?? '', '');
+  }
+  for (const path of ['/signed-out', '/connect', '/chatgpt', '/login', '/signup', '/email-link']) {
+    const screen = await get(path);
+    assert.equal(screen.statusCode, 200, path);
+    assert.match(screen.headers['x-robots-tag'], /\bnoindex\b/iu, path);
+    assert.doesNotMatch(screen.body, /"@type":"WebSite"/u);
+  }
+  assert.match((await get('/welcome')).body, /rel="canonical"[^>]*href="https:\/\/memrize\.ai\/"/u);
+  assert.match((await get('/welcome')).body, /id="local"/u);
+  for (const method of ['GET', 'HEAD']) {
+    const redirect = await get('/', { method, cookies: [session] });
+    assert.equal(redirect.statusCode, 303);
+    assert.equal(redirect.headers.location, '/app');
+    assert.match(redirect.headers['cache-control'], /no-store/u);
+    assert.equal((await get('/guides/missing', { method })).statusCode, 404);
+  }
+  assert.equal((await get('/api/profiles')).statusCode, 401);
+});
+
+test('self-hosted workspaces can read guides without advertising their installation to crawlers', async () => {
+  const guide = await handler(event('/guides'));
+  assert.equal(guide.statusCode, 200);
+  assert.match(guide.headers['x-robots-tag'], /\bnoindex\b/iu);
+  const robots = await handler(event('/robots.txt'));
+  assert.equal(robots.statusCode, 200);
+  assert.match(robots.body, /^Disallow:\s*\/\s*$/imu);
+  assert.equal((await handler(event('/sitemap.xml'))).statusCode, 404);
+  assert.doesNotMatch((await handler(event('/'))).body, /application\/ld\+json/u);
 });
 
 test('browser session handoff requires same-origin JSON and a valid ID token', async () => {

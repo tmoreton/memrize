@@ -30,13 +30,14 @@
   padding: 16px clamp(20px, 5vw, 68px);
 }
 .site-header { justify-content: space-between; }
-.sign-in, .local-link, .close-local, .landing footer a {
+.site-header nav { display: flex; align-items: center; gap: clamp(14px, 3vw, 28px); }
+.site-header nav a, .local-link, .close-local, .landing footer a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
   font-weight: 550;
 }
-.landing :is(.sign-in, .local-link, .close-local, footer a):hover {
+.landing :is(.site-header nav a, .local-link, .close-local, footer a):hover {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
@@ -70,6 +71,8 @@
 .local-link { gap: 6px; }
 .example, .local-panel { border: 1px solid var(--edge); border-radius: 16px; }
 .example { display: grid; grid-template-columns: 1fr 1fr; margin: 0; background: var(--page); }
+.example figcaption { grid-column: 1 / -1; padding-inline: clamp(20px, 3vw, 32px); border-top: 1px solid var(--edge); }
+.example figcaption a { display: inline-block; padding-block: 14px; line-height: 1.4; font-weight: 550; text-decoration: underline; text-underline-offset: 3px; }
 .exchange { min-width: 0; padding: clamp(20px, 3vw, 32px); }
 .exchange + .exchange { border-left: 1px solid var(--edge); }
 .exchange h2 { margin: 0 0 12px; color: var(--muted); font-size: 13px; font-weight: 550; }

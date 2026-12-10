@@ -3,7 +3,7 @@
 // the file that a concurrent reader or a rolled-back transaction still needs.
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 
@@ -12,14 +12,40 @@ const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const heading = '## Key facts\n';
 const end = '\n<!-- end of memory -->\n';
 
+function needsFreshMountState(root) {
+  const state = join(root, 'state');
+  let registry;
+  try {
+    registry = JSON.parse(readFileSync(join(state, 'daemon.state'), 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return existsSync(join(state, 'mounts'));
+    if (error instanceof SyntaxError) return true;
+    throw error;
+  }
+  if (registry?.version !== 1 || !registry.mounts) return true;
+  return Object.entries(registry.mounts).some(([name, mount]) =>
+    !uuid.test(name) || mount?.mount_point !== join(root, 'profiles', name));
+}
+
 export class StashNotes {
   constructor(root, binary = process.env.MEMRIZE_STASH_BIN) {
     this.root = resolve(root);
     const platform = process.platform === 'linux' ? 'linux-' + process.arch + '-gnu' : process.platform + '-' + process.arch;
     this.binary = binary || require.resolve('@strands-agents/stash-' + platform + '/bin/stash');
     const key = createHash('sha256').update(this.root).digest('hex').slice(0, 20);
-    this.env = { ...process.env, DO_NOT_TRACK: '1', NO_COLOR: '1', STASH_DATA_ROOT: join(this.root, 'state'),
-      STASH_CONTROL_ROOT: '/tmp/memrize-' + process.getuid() + '-' + key };
+    // A copied daemon registry contains absolute paths. Starting it can reopen
+    // the original mounts. The notes themselves live under this.root/profiles.
+    const fresh = needsFreshMountState(this.root);
+    const control = '/tmp/memrize-' + process.getuid() + '-' + key + (fresh ? '-restored' : '');
+    if (fresh) {
+      mkdirSync(control, { recursive: true, mode: 0o700 });
+      const directory = lstatSync(control);
+      if (!directory.isDirectory() || directory.uid !== process.getuid() || (directory.mode & 0o077)) {
+        throw new Error('The restored Stash runtime needs a private directory owned by the current user.');
+      }
+    }
+    this.env = { ...process.env, DO_NOT_TRACK: '1', NO_COLOR: '1', STASH_CONTROL_ROOT: control,
+      STASH_DATA_ROOT: fresh ? join(control, 'state') : join(this.root, 'state') };
     for (const name of ['STRANDS_SESSION_ID', 'CODEX_THREAD_ID', 'KIRO_SESSION_ID', 'CLAUDE_CODE_SESSION_ID']) delete this.env[name];
     this.started = new Set();
   }

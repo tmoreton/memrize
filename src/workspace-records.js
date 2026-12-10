@@ -34,7 +34,7 @@ export function stableId(parts) {
 }
 
 // Keep tokenization and ordering identical for dashboard searches and agent recall.
-const filler = new Set('a an the i my me our we you your please tell what whats which who when where how is are was were do does did can could would should to for with of in on at about use using remember have has this that'.split(' '));
+const filler = new Set('a an the and i my me our we you your please tell what whats which who when where how is are was were do does did can could would should to for with of in on at about use using remember have has this that'.split(' '));
 
 function words(text) {
   return text.normalize('NFD').toLowerCase().replace(/\p{M}/gu, '')
@@ -85,8 +85,14 @@ export function candidateTerms(terms) {
 }
 
 export function searchTerms(query) {
-  const subject = packageQuestion.test(query);
-  const question = query.replace(/\b(who|what|which) needs? to\b/giu, '$1');
+  // The prompt hook sends word tokens, so the service name may arrive as "memrize ai".
+  const question = query.replace(/^\s*(?:please\s+)?use memrize[.\s]+ai to (?:look up|find|search for|answer this question)\b[\s:,.]*/iu, '')
+    .replace(/^\s*using (?:this |my |our )?(?:project[’']s )?memrize[.\s]+ai (?:connection|profile|workspace)\b[\s:,.]*/iu, '')
+    .replace(/[\s?.!]+(?:please )?(?:look up|find|retrieve) (?:the |my |our )?(?:saved |stored )?(?:decision|note|brief|memory|answer) (?:in|from) memrize[.\s]+ai[\s.!?]*$/iu, '')
+    .replace(/^\s*according to (?:the |my |our )?saved\s+/iu, '')
+    .replace(/\b(who|what) is it for\b/giu, '$1')
+    .replace(/\b(who|what|which) needs? to\b/giu, '$1');
+  const subject = packageQuestion.test(question);
   const tokens = phraseTerms(words(subject ? question.replace(packageQuestion, '') : question));
   const meaningful = tokens.filter(term => !filler.has(term));
   const terms = (meaningful.length || subject ? meaningful : tokens).map(singular);

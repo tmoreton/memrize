@@ -1,30 +1,80 @@
 import assert from 'node:assert/strict';
 const origin = new URL(process.argv[2]).origin;
-async function check(path, status) {
-  const response = await fetch(origin + path, { redirect: 'manual', signal: AbortSignal.timeout(15000) });
-  assert.equal(response.status, status, path);
+async function check(path, status, method = 'GET') {
+  const response = await fetch(origin + path, { method, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+  assert.equal(response.status, status, method + ' ' + path);
   return response;
 }
-assert.match(await (await check('/', 200)).text(), /Create free workspace/u);
+const home = await (await check('/', 200)).text();
+assert.match(home, /Create free workspace/u);
+assert.match(home, /href="\/guides"/u);
+assert.match(home, /<link rel="icon" href="\/favicon.ico"/u);
+const icon = await check('/favicon.ico', 200);
+assert.equal(icon.headers.get('content-type'), 'image/vnd.microsoft.icon');
+const ico = Buffer.from(await icon.arrayBuffer());
+assert.equal(ico.readUInt32LE(0), 0x00010000);
+assert.ok(ico.readUInt16LE(4) > 0);
+await check('/favicon.ico', 200, 'HEAD');
+await check('/', 200, 'HEAD');
+const index = await (await check('/guides', 200)).text();
+const guides = [
+  '/guides/share-memory-claude-code-codex',
+  '/guides/separate-project-memories',
+  '/guides/run-ai-memory-locally',
+  '/guides/share-project-brief-chatgpt-claude-code-codex',
+  '/guides/agents-md-claude-md-handoff-shared-memory',
+];
+for (const path of guides) {
+  assert.ok(index.includes('href="' + path + '"'), path);
+  const guide = await check(path, 200);
+  const html = await guide.text();
+  assert.match(guide.headers.get('content-type'), /^text\/html\b/u);
+  assert.match(html, /<h1\b[^>]*>[^?]+\?\s*<\/h1>/u);
+  assert.ok(!html.includes('{{'), path);
+  await check(path, 200, 'HEAD');
+}
+await check('/guides/missing', 404);
+const robots = await check('/robots.txt', 200);
+assert.match(robots.headers.get('content-type'), /^text\/plain\b/u);
+if (origin === 'https://memrize.ai') {
+  const siteData = home.match(/<script type="application\/ld\+json">([^<]+)<\/script>/u);
+  assert.ok(siteData, 'Expected site-name metadata on the public homepage');
+  const website = JSON.parse(siteData[1]);
+  assert.equal(website['@type'], 'WebSite');
+  assert.equal(website.name, 'memrize.ai');
+  assert.equal(website.url, origin + '/');
+  assert.match(await robots.text(), /^Sitemap:\s*https:\/\/memrize\.ai\/sitemap\.xml\s*$/imu);
+  const sitemap = await check('/sitemap.xml', 200);
+  assert.match(sitemap.headers.get('content-type'), /\bxml\b/u);
+  const locations = [...(await sitemap.text()).matchAll(/<loc>([^<]+)<\/loc>/gu)].map(match => match[1]).sort();
+  assert.deepEqual(locations, ['/', '/guides', ...guides].map(path => origin + path).sort());
+} else {
+  assert.doesNotMatch(home, /application\/ld\+json/u);
+  assert.match(await robots.text(), /^Disallow:\s*\/\s*$/imu);
+  await check('/sitemap.xml', 404);
+}
 assert.equal((await (await check('/health', 200)).json()).status, 'ok');
 assert.ok((await (await check('/connect.py', 200)).text()).includes('ORIGIN = ' + JSON.stringify(origin)));
 assert.ok((await (await check('/skill.py', 200)).text()).includes('ORIGIN = ' + JSON.stringify(origin)));
 const projectInstaller = await (await check('/project.py', 200)).text();
 assert.ok(projectInstaller.includes('ORIGIN = ' + JSON.stringify(origin)) && projectInstaller.includes('UserPromptSubmit'));
 assert.match(await (await check('/chatgpt', 200)).text(), /Share in this tab/u);
-for (const path of ['/chatgpt.js', '/site-tools.js', '/memory-text.js', '/skill-bundle.js', '/app.js', '/styles.css', '/landing.css', '/landing.js', '/setup.js', '/account.css', '/account.js', '/account-client.js', '/email-link.js']) await check(path, 200);
+for (const path of ['/chatgpt.js', '/site-tools.js', '/memory-text.js', '/skill-bundle.js', '/app.js', '/styles.css', '/landing.css', '/guides.css', '/landing.js', '/setup.js', '/account.css', '/account.js', '/account-client.js', '/email-link.js']) await check(path, 200);
 for (const path of ['/login', '/signup', '/verify-email', '/forgot-password', '/reset-password']) {
   const page = await check(path, 200);
   assert.match(await page.text(), /id="account-form"/u);
+  assert.match(page.headers.get('x-robots-tag'), /\bnoindex\b/iu);
 }
 assert.equal((await check('/app', 303)).headers.get('location'), '/login');
 for (const path of ['/api/profiles', '/api/agent/profile', '/mcp']) await check(path, 401);
 const metadata = await (await check('/.well-known/oauth-protected-resource/mcp', 200)).json();
 assert.equal(metadata.resource, origin + '/mcp');
 const source = Buffer.from(await (await check('/download/memeriz.zip', 200)).arrayBuffer());
-const logo = await check('/email-wordmark.png', 200);
-assert.equal(logo.headers.get('content-type'), 'image/png');
-assert.equal(Buffer.from(await logo.arrayBuffer()).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+for (const path of ['/email-wordmark.png', '/recall-receipt.png']) {
+  const image = await check(path, 200);
+  assert.equal(image.headers.get('content-type'), 'image/png', path);
+  assert.equal(Buffer.from(await image.arrayBuffer()).subarray(0, 8).toString('hex'), '89504e470d0a1a0a', path);
+}
 await check('/memory-network.js', 200);
 assert.equal(source.readUInt32LE(0), 0x04034b50);
-console.log('Public landing page, account screens, private routes, discovery, assets and ZIP passed.');
+console.log('Landing page, guides, crawler discovery, account screens, private routes, assets and ZIP passed.');

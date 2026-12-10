@@ -2,6 +2,10 @@ export function serverName(id) {
   return 'memory-' + id.replaceAll('-', '').slice(0, 16);
 }
 
+export function recallTestPrompt(id, profileName) {
+  return `Use memrize.ai get_memory with ID ${id} in the ${profileName} profile. Tell me what the saved memory says.`;
+}
+
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 const pairing = new RegExp('^#pair=(codex|claude)\\.(' + uuid + ')\\.(' + uuid + ')\\.([a-f0-9]{64})\\.([0-9]{10})$');
 

@@ -1,6 +1,6 @@
 import { skillRows, skillFromText, skillFromFolder, encodeSkillText, decodeSkillFile } from './skill-bundle.js';
 import { sameCaption, splitSources, titleFromBody } from './memory-text.js';
-import { chatgptPrompt, projectSetup, projectRequest, hostedSetup, pairingRequest, privateFilePrompt, promptControl, serverName } from './setup.js';
+import { chatgptPrompt, projectSetup, projectRequest, hostedSetup, pairingRequest, privateFilePrompt, promptControl, recallTestPrompt, serverName } from './setup.js';
 
 const $ = selector => document.querySelector(selector);
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
@@ -355,7 +355,7 @@ async function testRecall(memory, connection = null, sample = false) {
     const agent = connection?.label ?? 'an agent connected to ' + profile.name;
     const baseline = new Map(recipients.map(c => [c.id, c]));
     const prompt = sample ? 'Use memrize.ai to answer this question. ' + memory.question
-      : `Use memrize.ai get_memory with ID ${memory.id} in the ${profile.name} profile. Tell me what the saved memory says.`;
+      : recallTestPrompt(memory.id, profile.name);
     const status = element('p', { role: 'status', class: 'muted' }, 'Waiting for ' + agent + '…');
     const checkButton = button('Check result', () => check(true));
     checkButton.hidden = true;

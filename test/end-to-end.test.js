@@ -76,7 +76,13 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   const now = Date.now();
   const ownerInvite = token();
   assert.ok(store.initialInvite('owner@example.test', digest(ownerInvite), now, now + INVITE_MS));
-  assert.equal((await request(base, '/')).status, 200);
+  const workspace = await request(base, '/');
+  assert.equal(workspace.status, 200);
+  assert.match(workspace.data, /src="\/app\.js"/u);
+  const guideIndex = await fetch(base + '/guides');
+  assert.equal(guideIndex.status, 200);
+  assert.match(guideIndex.headers.get('x-robots-tag'), /\bnoindex\b/iu);
+  assert.equal((await request(base, '/sitemap.xml')).status, 404);
   assert.equal((await api('/profiles')).status, 401);
   assert.equal((await request(base, '/mcp', { method: 'POST' })).status, 401);
   assert.equal((await api('/invitations/lookup', { method: 'POST', body: { token: ownerInvite }, origin: 'http://other.test' })).status, 403);

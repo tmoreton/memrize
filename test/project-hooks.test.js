@@ -9,7 +9,7 @@ import { createApp } from '../src/http.js';
 import { Store } from '../src/store.js';
 import { token, digest, INVITE_MS } from '../src/security.js';
 import { agentScript } from '../src/agent-scripts.js';
-import { projectRequest, projectSetup } from '../public/setup.js';
+import { projectRequest, projectSetup, recallTestPrompt } from '../public/setup.js';
 
 test('project approval installs both native hook configurations and scopes actual MCP reads and writes to the linked checkout', { timeout: 45000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'memrize-project-'));
@@ -146,6 +146,14 @@ test('project approval installs both native hook configurations and scopes actua
   assert.match(await hook('codex', 'Remember that we ship on Tuesday.'), /read only/u);
   const hits = store.listMemories(work.id, { query: 'pnpm', limit: 2, offset: 0 }).items;
   assert.equal(hits.length, 1);
+  const readerId = req.agents.find(a => a.client === 'codex').id;
+  assert.equal(await hook('codex', recallTestPrompt(hits[0].id, 'Other client')), '');
+  assert.match(await hook('codex', recallTestPrompt(hits[0].id, work.name)), /We use pnpm for this project/u);
+  const otherProfile = store.profiles(user.id).find(p => p.id !== work.id);
+  const privateNote = store.createMemory(otherProfile.id, { title: 'Weekend', body: 'A private plan.', kind: 'Note' }, 'user', user.email, Date.now());
+  assert.match(await hook('codex', recallTestPrompt(privateNote.id, work.name)), /could not open this memory/u);
+  const receipt = await (await fetch(origin + '/api/profiles/' + work.id + '/agent-access', { headers: { Cookie: cookie } })).json();
+  assert.equal(receipt.connections.find(c => c.id === readerId).lastLookupId, hits[0].id);
   assert.match(await hook('claude', 'Remember this decision: We use npm for this project.'), /related note/u);
   assert.match(await hook('claude', 'Update decision ' + hits[0].id + ': We use yarn for this project.'), /Updated/u);
   assert.match(await hook('codex', 'How should I install dependencies here?'), /yarn/u);

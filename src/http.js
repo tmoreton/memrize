@@ -1,5 +1,6 @@
 import { skillName, skillVersion, publishableSkill } from './skills.js';
 import { agentScript } from './agent-scripts.js';
+import { servePublicPage } from './public-pages.js';
 import { importStashNote, stashNoteInput } from './stash-import.js';
 import { EmailLinkError } from './email-links.js';
 import { createServer } from 'node:http';
@@ -27,7 +28,10 @@ const assets = new Map([
   ['/landing.js', ['landing.js', 'text/javascript; charset=utf-8']],
   ['/memory-network.js', ['memory-network.js', 'text/javascript; charset=utf-8']],
   ['/email-wordmark.png', ['email-wordmark.png', 'image/png']],
+  ['/recall-receipt.png', ['recall-receipt.png', 'image/png']],
+  ['/favicon.ico', ['favicon.ico', 'image/vnd.microsoft.icon']],
   ['/landing.css', ['landing.css', 'text/css; charset=utf-8']],
+  ['/guides.css', ['guides.css', 'text/css; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/account.css', ['account.css', 'text/css; charset=utf-8']],
   ['/email-link.js', ['email-link.js', 'text/javascript; charset=utf-8']],
@@ -160,15 +164,6 @@ function cookieFor(response, session) {
   response.setHeader('Set-Cookie', sessionCookie(session));
 }
 
-async function landing(response, hosted) {
-  const markup = await readFile(new URL('landing.html', root), 'utf8');
-  const signup = hosted?.publicSignup;
-  response.setHeader('Content-Type', 'text/html; charset=utf-8');
-  response.end(markup.replaceAll('{{startUrl}}', signup ? '/signup' : '/app')
-    .replaceAll('{{startLabel}}', signup ? 'Create free workspace' : 'Open workspace')
-    .replaceAll('{{downloadUrl}}', hosted ? '/download/memeriz.zip' : 'https://memrize.ai/download/memeriz.zip'));
-}
-
 async function serveDesktopApi(request, response, url, hosted) {
   const subject = await hosted.agentSubject(request);
   const operation = url.pathname === '/api/agent/profile' ? 'profile'
@@ -289,17 +284,14 @@ export function createApp(defaultStore, { hosted } = {}) {
       let store = defaultStore;
       let hostedUser;
       if (hosted) response.setHeader('Strict-Transport-Security', 'max-age=31536000');
+      if (await servePublicPage(request, response, path, hosted)) return;
+      if (accountHeadings.has(path) || ['/app', '/connect', '/chatgpt', '/email-link'].includes(path) || (!hosted && path === '/')) {
+        response.setHeader('X-Robots-Tag', 'noindex');
+      }
       if (method === 'GET') {
         if (path === '/skill.py' || (hosted?.remote && path === '/connect.py') || ((!hosted || hosted.remote) && path === '/project.py')) {
           response.setHeader('Content-Type', 'text/plain; charset=utf-8');
           return response.end(await agentScript(path.slice(1), origin));
-        }
-        if (path === '/welcome' || path === '/signed-out' || (hosted && path === '/')) {
-          if (path === '/' && await hosted.user(request, response)) {
-            response.writeHead(303, { Location: '/app' });
-            return response.end();
-          }
-          return await landing(response, hosted);
         }
         if (hosted && path === '/download/memeriz.zip') {
           const body = await readFile(new URL('memeriz.zip', root));
@@ -307,10 +299,12 @@ export function createApp(defaultStore, { hosted } = {}) {
           response.setHeader('Content-Disposition', 'attachment; filename="memeriz.zip"');
           return response.end(body);
         }
+      }
+      if (method === 'GET' || method === 'HEAD') {
         const asset = assets.get(!hosted && path === '/' ? '/app' : path);
         if (asset && (!hosted || path !== '/app')) {
           response.setHeader('Content-Type', asset[1]);
-          return response.end(await readFile(new URL(asset[0], root)));
+          return response.end(method === 'HEAD' ? undefined : await readFile(new URL(asset[0], root)));
         }
       }
       if (hosted) {

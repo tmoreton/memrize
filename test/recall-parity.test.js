@@ -36,6 +36,10 @@ test('local and hosted search rank the same literal and paraphrased memories fir
   const search = query => local.listMemories(work.id, { query, offset: 0, limit: 10 }).items.map(row => row.title);
   assert.deepEqual(search('cat'), ['Cat']);
   assert.deepEqual(search('lunar telescope'), []);
+  assert.deepEqual(search('Use memrize.ai to find a lunar telescope'), []);
+  assert.equal(search('Orchard welcome guide')[0], 'Orchard welcome guide');
+  assert.deepEqual(search('Which lunar telescope did we choose? Look up the saved decision in memrize.ai.'), []);
+  assert.deepEqual(search('Using this project’s memrize.ai connection, which lunar telescope did we choose?'), []);
   local.createMemory(work.id, { title: 'Another editor', body: 'I use dark mode.', kind: 'Fact' }, 'user', 'QA', now - 1000);
   assert.deepEqual(search('dark mode'), ['Another editor', 'Editor']);
 });
