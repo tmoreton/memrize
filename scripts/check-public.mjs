@@ -6,6 +6,12 @@ async function check(path, status, method = 'GET') {
   return response;
 }
 const home = await (await check('/', 200)).text();
+function headerLayout(markup) {
+  const header = markup.match(/<header class="site-header">[\s\S]*?<\/header>/u)?.[0];
+  assert.ok(header?.includes('href="/signup"') && header.includes('href="/app"'), 'Public navigation needs workspace access');
+  return header.replace(/ aria-current="(?:page|location)"/gu, '');
+}
+const expectedHeader = headerLayout(home);
 assert.match(home, /Create free workspace/u);
 assert.match(home, /href="\/guides"/u);
 assert.match(home, /href="\/integrations"/u);
@@ -32,9 +38,12 @@ const guides = [
 ];
 const integrations = ['/integrations/codex', '/integrations/claude-code', '/integrations/chatgpt'];
 const integrationIndex = await (await check('/integrations', 200)).text();
+assert.equal(headerLayout(integrationIndex), expectedHeader, '/integrations');
+assert.equal(headerLayout(index), expectedHeader, '/guides');
 for (const path of integrations) {
   assert.ok(integrationIndex.includes('href="' + path + '"'), path);
   const page = await (await check(path, 200)).text();
+  assert.equal(headerLayout(page), expectedHeader, path);
   assert.match(page, /<h1\b[^>]*>.+?<\/h1>/u);
   assert.match(page, /href="\/agents\.md"/u);
   assert.ok(!page.includes('{{'), path);
@@ -44,13 +53,17 @@ for (const path of guides) {
   assert.ok(index.includes('href="' + path + '"'), path);
   const guide = await check(path, 200);
   const html = await guide.text();
+  assert.equal(headerLayout(html), expectedHeader, path);
   assert.match(guide.headers.get('content-type'), /^text\/html\b/u);
   assert.match(html, /<h1\b[^>]*>[^?]+\?\s*<\/h1>/u);
   assert.ok(!html.includes('{{'), path);
   await check(path, 200, 'HEAD');
 }
-await check('/guides/missing', 404);
-await check('/integrations/missing', 404);
+for (const path of ['/guides/missing', '/integrations/missing']) {
+  const page = await check(path, 404);
+  assert.equal(headerLayout(await page.text()), expectedHeader, path);
+  assert.match(page.headers.get('x-robots-tag'), /\bnoindex\b/iu);
+}
 const instructions = await check('/agents.md', 200);
 assert.match(instructions.headers.get('content-type'), /^text\/markdown/u);
 const agentText = await instructions.text();
@@ -104,5 +117,6 @@ for (const path of ['/email-wordmark.png', '/recall-receipt.png']) {
   assert.equal(Buffer.from(await image.arrayBuffer()).subarray(0, 8).toString('hex'), '89504e470d0a1a0a', path);
 }
 await check('/memory-network.js', 200);
+assert.match((await check('/public-site.css', 200)).headers.get('content-type'), /^text\/css\b/u);
 assert.equal(source.readUInt32LE(0), 0x04034b50);
 console.log('Homepage, guides, integrations, agent instructions, search discovery, account screens, private routes, assets and ZIP passed.');

@@ -9,17 +9,14 @@
   <link rel="canonical" href="{{canonical}}">
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
   <link rel="stylesheet" href="/guides.css">
   <script type="module" src="/guide-handoff.js"></script>
 </head>
 <body class="guides-page">
-  <a class="skip-to-guide" href="#main">Skip to content</a>
-  <header class="guides-header">
-    <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
-    <nav aria-label="Main"><a href="/integrations">Integrations</a><a href="/guides">Guides</a><a href="/app">Sign in</a></nav>
-  </header>
+  {{publicHeader}}
   <main id="main" tabindex="-1">
-    <article class="guide-layout integration-article">
+    <article class="public-wrap guide-layout">
       <header class="guide-intro">
         <a class="back-to-guides" href="/integrations"><span aria-hidden="true">←</span> All integrations</a>
         <h1>How do I give Codex memory across sessions?</h1>

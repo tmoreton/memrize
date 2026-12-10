@@ -9,16 +9,13 @@
   <link rel="canonical" href="{{canonical}}">
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
   <link rel="stylesheet" href="/guides.css">
 </head>
 <body class="guides-page">
-  <a class="skip-to-guide" href="#main">Skip to content</a>
-  <header class="guides-header">
-    <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
-    <nav aria-label="Main"><a href="/integrations">Integrations</a><a href="/guides">Guides</a><a href="/app">Sign in</a></nav>
-  </header>
+  {{publicHeader}}
   <main id="main" tabindex="-1">
-    <article class="guide-layout">
+    <article class="public-wrap guide-layout">
       <header class="guide-intro">
         <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
         <h1>How do I reuse a project brief in ChatGPT, Claude Code and Codex?</h1>
@@ -64,10 +61,14 @@
           <h2 id="copy" tabindex="-1">Paste one note in a text-only chat</h2>
           <p>Open the saved note in your workspace, choose <strong>Copy for chat</strong>, and paste it into the conversation. Ask “Using this brief, who is the welcome guide for, and what tone should I use?” ChatGPT can answer from the pasted text. The conversation receives a snapshot of this one note. After you edit the original, copy it again to share the update. <a href="/app">Open workspace</a></p>
         </section>
-        <div class="guide-next">
-          <a class="button primary" href="/chatgpt">Open ChatGPT setup</a>
-          <p>Related guide <a href="/guides/agents-md-claude-md-handoff-shared-memory">When should I use an instruction file, a handoff note or shared memory?</a></p>
-        </div>
+        <a class="button primary article-action" href="/chatgpt">Open ChatGPT setup</a>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/guides/agents-md-claude-md-handoff-shared-memory">When should I use an instruction file, a handoff note or shared memory?</a></li>
+            <li><a href="/integrations/chatgpt">Connect a profile to ChatGPT desktop</a></li>
+          </ul>
+        </nav>
       </div>
     </article>
   </main>

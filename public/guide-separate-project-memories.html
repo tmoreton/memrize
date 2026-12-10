@@ -9,16 +9,13 @@
   <link rel="canonical" href="{{canonical}}">
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
   <link rel="stylesheet" href="/guides.css">
 </head>
 <body class="guides-page">
-  <a class="skip-to-guide" href="#main">Skip to content</a>
-  <header class="guides-header">
-    <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
-    <nav aria-label="Main"><a href="/integrations">Integrations</a><a href="/guides">Guides</a><a href="/app">Sign in</a></nav>
-  </header>
+  {{publicHeader}}
   <main id="main" tabindex="-1">
-    <article class="guide-layout">
+    <article class="public-wrap guide-layout">
       <header class="guide-intro">
         <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
         <h1>How do I keep AI memories separate for different client projects?</h1>
@@ -60,10 +57,14 @@
           <p>Start a fresh agent chat in each checkout. For Codex, trust the memrize.ai hook in <code>/hooks</code>. Ask the same question in both chats: “Using this project’s memrize.ai connection, when is our release window?” Fern Studio should return Tuesday at 10 am. Harbor Press should return Thursday at 2 pm.</p>
           <p>To see which connection opened a specific note, open it in its profile and choose <strong>Test recall</strong>. Paste the prompt into the matching project chat, then return to the dialog to see the connection and profile. If a checkout uses the wrong profile, run project setup there again with the intended profile. Review the old connection in <strong>Agent connections</strong> and choose <strong>Revoke</strong> to end its future access.</p>
         </section>
-        <div class="guide-next">
-          <a class="button primary" href="/app">Open workspace</a>
-          <p>Related guide <a href="/guides/share-memory-claude-code-codex">How do I share project decisions between Claude Code and Codex?</a></p>
-        </div>
+        <a class="button primary article-action" href="/app">Open workspace</a>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/guides/share-memory-claude-code-codex">How do I share project decisions between Claude Code and Codex?</a></li>
+            <li><a href="/guides/agents-md-claude-md-handoff-shared-memory">Choose between repository instructions and shared memory</a></li>
+          </ul>
+        </nav>
       </div>
     </article>
   </main>

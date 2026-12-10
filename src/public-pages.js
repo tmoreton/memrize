@@ -15,8 +15,26 @@ const pages = new Map([
   ['/guides/share-project-brief-chatgpt-claude-code-codex', ['guide-share-project-brief-chatgpt-claude-code-codex.html', 'Reuse a project brief across ChatGPT, Claude Code and Codex']],
   ['/guides/agents-md-claude-md-handoff-shared-memory', ['guide-agents-md-claude-md-handoff-shared-memory.html', 'Choose between AGENTS.md, CLAUDE.md, a handoff note and shared memory']],
 ]);
+function publicHeader(path) {
+  function sectionLink(url, label) {
+    const current = path === url ? ' aria-current="page"' : path.startsWith(url + '/') ? ' aria-current="location"' : '';
+    return `<a href="${url}"${current}>${label}</a>`;
+  }
+  return `<a class="skip-to-main" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="public-wrap masthead">
+      <a class="wordmark" href="{{homeUrl}}"${path === '/' ? ' aria-current="page"' : ''}><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
+      <nav aria-label="Main navigation">
+        ${sectionLink('/integrations', 'Integrations')}
+        ${sectionLink('/guides', 'Guides')}
+        <a href="/app">Sign in</a>
+      </nav>
+      <a class="button primary header-action" href="{{startUrl}}">{{startLabel}}</a>
+    </div>
+  </header>`;
+}
 const publicFooter = `<footer class="public-footer">
-  <div class="public-footer-inner">
+  <div class="public-wrap public-footer-inner">
     <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
     <nav aria-label="Explore memrize.ai"><h2>Explore</h2>
       <a href="/integrations">Integrations</a><a href="/guides">Guides</a><a href="/agents.md">Agent instructions</a></nav>
@@ -91,12 +109,7 @@ export async function servePublicPage(request, response, path, hosted, origin) {
   }
   const canonicalPath = path === '/welcome' || path === '/signed-out' ? '/' : path;
   const page = pages.get(canonicalPath);
-  if (!page) {
-    if (path.startsWith('/guides/') || path.startsWith('/integrations/')) {
-      return finish('text/html', '<!doctype html><html lang="en"><title>Page not found · memrize.ai</title><h1>Page not found</h1><a href="/guides">Browse guides</a> · <a href="/integrations">Explore integrations</a></html>', 404);
-    }
-    return false;
-  }
+  if (!page && !path.startsWith('/guides/') && !path.startsWith('/integrations/')) return false;
   // The local homepage opens the workspace. A hosted session opens its dashboard.
   if (path === '/') {
     if (!hosted) return false;
@@ -106,8 +119,8 @@ export async function servePublicPage(request, response, path, hosted, origin) {
       return true;
     }
   }
-  const [file] = page;
-  if (!indexableSite || path === '/signed-out') response.setHeader('X-Robots-Tag', 'noindex');
+  const file = page?.[0] ?? 'page-not-found.html';
+  if (!page || !indexableSite || path === '/signed-out') response.setHeader('X-Robots-Tag', 'noindex');
   let markup = await readFile(new URL(file, publicRoot), 'utf8');
   if (file === 'landing.html') {
     // The marketing preview on localhost starts the public cloud flow. Private hosted
@@ -140,7 +153,7 @@ If I’m using ChatGPT desktop with site tools, open ${cloud}/chatgpt. If you ca
     }
   }
   let breadcrumbs = '';
-  if (indexableSite && canonicalPath !== '/') {
+  if (page && indexableSite && canonicalPath !== '/') {
     const hub = '/' + canonicalPath.split('/')[1];
     const trail = hub === canonicalPath ? ['/', hub] : ['/', hub, canonicalPath];
     const data = { '@context': 'https://schema.org', '@type': 'BreadcrumbList',
@@ -148,6 +161,7 @@ If I’m using ChatGPT desktop with site tools, open ${cloud}/chatgpt. If you ca
     breadcrumbs = '<script type="application/ld+json">' + JSON.stringify(data) + '</script>';
   }
   return finish('text/html', markup.replace('</head>', '<link rel="help" type="text/markdown" href="/agents.md">' + breadcrumbs + '</head>')
+    .replace('{{publicHeader}}', publicHeader(page ? canonicalPath : ''))
     .replace('{{publicFooter}}', publicFooter)
     .replaceAll('{{workspaceOrigin}}', () => origin)
     .replaceAll('{{canonical}}', siteOrigin + canonicalPath)
@@ -156,5 +170,5 @@ If I’m using ChatGPT desktop with site tools, open ${cloud}/chatgpt. If you ca
     .replaceAll('{{homeUrl}}', hosted ? '/' : '/welcome')
     .replaceAll('{{startUrl}}', hosted?.publicSignup ? '/signup' : '/app')
     .replaceAll('{{startLabel}}', hosted?.publicSignup ? 'Create free workspace' : 'Open workspace')
-    .replaceAll('{{downloadUrl}}', hosted ? '/download/memeriz.zip' : siteOrigin + '/download/memeriz.zip'));
+    .replaceAll('{{downloadUrl}}', hosted ? '/download/memeriz.zip' : siteOrigin + '/download/memeriz.zip'), page ? 200 : 404);
 }

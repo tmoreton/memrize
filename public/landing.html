@@ -10,25 +10,15 @@
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
   {{websiteMetadata}}
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
   <link rel="stylesheet" href="/landing.css">
   <script type="module" src="/landing.js"></script>
 </head>
 <body class="landing">
-  <a class="skip-to-main" href="#main">Skip to content</a>
   <canvas id="memory-network" aria-hidden="true"></canvas>
-  <header class="site-header">
-    <div class="landing-wrap masthead">
-      <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
-      <nav aria-label="Main navigation">
-        <a href="/integrations">Integrations</a>
-        <a href="/guides">Guides</a>
-        <a href="/app">Sign in</a>
-      </nav>
-      <a class="button primary header-action" href="{{startUrl}}">{{startLabel}}</a>
-    </div>
-  </header>
+  {{publicHeader}}
   <main id="main" tabindex="-1">
-    <section class="landing-wrap hero" aria-labelledby="headline">
+    <section class="public-wrap hero" aria-labelledby="headline">
       <div class="hero-copy">
         <h1 id="headline">Share memory <em>between AI agents.</em></h1>
         <p>Keep project decisions, preferences and briefs in your memrize.ai cloud workspace. Paste the setup prompt into your AI assistant to get started.</p>
@@ -51,7 +41,7 @@
     </section>
 
     <section class="example-band" aria-labelledby="examples-title">
-      <div class="landing-wrap">
+      <div class="public-wrap">
         <h2 class="section-title" id="examples-title">What can the next agent recall?</h2>
         <p class="section-intro">Explore three examples of what a fresh chat can retrieve from a saved note.</p>
         <div class="workbench" id="recall-examples">
@@ -101,7 +91,7 @@
       </div>
     </section>
 
-    <div class="landing-wrap information">
+    <div class="public-wrap information">
       <section class="questions" aria-labelledby="questions-title">
         <h2 class="section-title" id="questions-title">Common questions</h2>
         <details open>
@@ -131,7 +121,7 @@
         </ul>
       </section>
     </div>
-    <div class="landing-wrap project-links">
+    <div class="public-wrap project-links">
       <p>memrize.ai is open source. <a id="local" href="https://github.com/tmoreton/memrize#readme">Read the project README on GitHub</a>.</p>
       <button id="network-motion" type="button" hidden>Pause background animation</button>
     </div>

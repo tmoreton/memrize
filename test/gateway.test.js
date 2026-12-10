@@ -127,6 +127,11 @@ test('public search pages are discoverable on the official host and keep session
   const pages = ['/', '/guides', ...guides, '/integrations', ...integrations];
   const titles = new Set();
   const descriptions = new Set();
+  const home = await get('/');
+  const header = html => html.match(/<header class="site-header">[\s\S]*?<\/header>/u)?.[0];
+  const homeHeader = header(home.body);
+  assert.ok(homeHeader?.includes('Create free workspace') && homeHeader.includes('href="/signup"'));
+  const layout = markup => markup?.replace(/ aria-current="(?:page|location)"/gu, '');
   for (const path of pages) {
     const page = await get(path + '?utm_source=example');
     assert.equal(page.statusCode, 200, path);
@@ -139,6 +144,22 @@ test('public search pages are discoverable on the official host and keep session
     assert.ok(title && description, path);
     titles.add(title);
     descriptions.add(description);
+    const pageHeader = header(page.body);
+    assert.equal(layout(pageHeader), layout(homeHeader), path);
+    if (path !== '/') {
+      const section = '/' + path.split('/')[1];
+      const active = pageHeader.match(/<a\b[^>]* aria-current="(page|location)"[^>]*>/gu) ?? [];
+      assert.equal(active.length, 1, path);
+      assert.ok(active[0].includes('href="' + section + '"'), path);
+      assert.ok(active[0].includes('aria-current="' + (section === path ? 'page' : 'location') + '"'), path);
+    }
+    assert.match(page.body, /href="\/public-site\.css"/u);
+    if (path === '/guides' || path === '/integrations') {
+      assert.match(page.body, /<ul class="directory-list"/u, path);
+    } else if (path !== '/') {
+      assert.match(page.body, /<article class="[^"]*\bguide-layout\b/u, path);
+      assert.match(page.body, /<nav class="related-reading"/u, path);
+    }
     assert.match(page.body, /href="\/guides"/u);
     assert.match(page.body, /<footer class="public-footer">/u);
     assert.match(page.body, /href="\/agents\.md"/u);
@@ -163,7 +184,6 @@ test('public search pages are discoverable on the official host and keep session
   assert.equal(titles.size, pages.length);
   assert.equal(descriptions.size, pages.length);
 
-  const home = await get('/');
   const siteData = home.body.match(/<script type="application\/ld\+json">([^<]+)<\/script>/u);
   assert.ok(siteData, 'Site name must be visible in the homepage HTML');
   assert.deepEqual(JSON.parse(siteData[1]), { '@context': 'https://schema.org', '@type': 'WebSite', name: 'memrize.ai', url: official + '/' });
@@ -212,6 +232,10 @@ test('public search pages are discoverable on the official host and keep session
     assert.doesNotMatch(screen.body, /"@type":"WebSite"/u);
   }
   assert.match((await get('/welcome')).body, /rel="canonical"[^>]*href="https:\/\/memrize\.ai\/"/u);
+  for (const path of ['/welcome', '/signed-out']) {
+    assert.equal(header((await get(path)).body), homeHeader, path);
+  }
+  assert.match((await get('/public-site.css')).headers['content-type'], /^text\/css\b/u);
   const cloudPrompt = home.body.match(/<textarea id="cloud-setup-prompt"[^>]*>([^<]+)<\/textarea>/u)?.[1];
   assert.ok(cloudPrompt?.includes(official + '/agents.md') && cloudPrompt.includes(official + '/signup'));
   assert.ok(cloudPrompt.includes('one-hour session') && cloudPrompt.includes('Copy for chat'));

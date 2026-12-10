@@ -9,16 +9,13 @@
   <link rel="canonical" href="{{canonical}}">
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
   <link rel="stylesheet" href="/guides.css">
 </head>
 <body class="guides-page">
-  <a class="skip-to-guide" href="#main">Skip to content</a>
-  <header class="guides-header">
-    <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
-    <nav aria-label="Main"><a href="/integrations">Integrations</a><a href="/guides">Guides</a><a href="/app">Sign in</a></nav>
-  </header>
+  {{publicHeader}}
   <main id="main" tabindex="-1">
-    <article class="guide-layout">
+    <article class="public-wrap guide-layout">
       <header class="guide-intro">
         <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
         <h1>When should I use AGENTS.md, CLAUDE.md, a handoff note or shared memory?</h1>
@@ -62,10 +59,14 @@
           <p>Suppose the Orchard website and welcome guide live in separate repositories. In your Orchard profile, choose <strong>New memory</strong>, enter the tone decision from the table, and choose <strong>Save memory</strong>. Run <strong>Coding project</strong> setup in each checkout, select the same profile, and give each agent <strong>Read only</strong> access.</p>
           <p>Open fresh chats in the two checkouts and ask “What tone did Orchard choose for its website and welcome guide? Look up the saved decision in memrize.ai.” Each should retrieve the calm, practical tone. Use <strong>Test recall</strong> on the saved note to verify which connection opened it. If a client needs different rules, connect that client’s checkout to a separate profile. <a href="/guides/separate-project-memories">How to keep client projects separate</a></p>
         </section>
-        <div class="guide-next">
-          <a class="button primary" href="/guides/share-memory-claude-code-codex">Try a cross-agent handoff</a>
-          <p>Related guide <a href="/guides/share-project-brief-chatgpt-claude-code-codex">How do I reuse a project brief in ChatGPT and my coding agents?</a></p>
-        </div>
+        <a class="button primary article-action" href="/guides/share-memory-claude-code-codex">Try a cross-agent handoff</a>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/guides/share-project-brief-chatgpt-claude-code-codex">How do I reuse a project brief in ChatGPT and my coding agents?</a></li>
+            <li><a href="/guides/separate-project-memories">Choose a memory profile for each client project</a></li>
+          </ul>
+        </nav>
       </div>
     </article>
   </main>

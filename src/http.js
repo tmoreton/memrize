@@ -32,6 +32,7 @@ const assets = new Map([
   ['/recall-receipt.png', ['recall-receipt.png', 'image/png']],
   ['/favicon.ico', ['favicon.ico', 'image/vnd.microsoft.icon']],
   ['/landing.css', ['landing.css', 'text/css; charset=utf-8']],
+  ['/public-site.css', ['public-site.css', 'text/css; charset=utf-8']],
   ['/guides.css', ['guides.css', 'text/css; charset=utf-8']],
   ['/handoff.js', ['handoff.js', 'text/javascript; charset=utf-8']],
   ['/guide-handoff.js', ['guide-handoff.js', 'text/javascript; charset=utf-8']],

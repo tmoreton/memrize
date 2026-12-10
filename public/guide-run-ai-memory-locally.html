@@ -9,16 +9,13 @@
   <link rel="canonical" href="{{canonical}}">
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
   <link rel="stylesheet" href="/guides.css">
 </head>
 <body class="guides-page">
-  <a class="skip-to-guide" href="#main">Skip to content</a>
-  <header class="guides-header">
-    <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
-    <nav aria-label="Main"><a href="/integrations">Integrations</a><a href="/guides">Guides</a><a href="/app">Sign in</a></nav>
-  </header>
+  {{publicHeader}}
   <main id="main" tabindex="-1">
-    <article class="guide-layout">
+    <article class="public-wrap guide-layout">
       <header class="guide-intro">
         <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
         <h1>Can I run a memory workspace locally for my AI agents?</h1>
@@ -66,10 +63,14 @@ npm start</code></pre>
           <pre tabindex="0" aria-label="Test a restored workspace"><code>MEMORY_DB="/path/to/restored/memory.sqlite" PORT=4318 npm start</code></pre>
           <p>Replace the example path with the path to your copy. Open <code>http://127.0.0.1:4318</code>, sign in, and check an existing note. Save a new test note in the restored workspace and confirm that the original workspace still shows only its own notes.</p>
         </section>
-        <div class="guide-next">
-          <a class="button primary" href="https://github.com/tmoreton/memrize#run-locally">Open the local setup README</a>
-          <p>Related guide <a href="/guides/share-memory-claude-code-codex">How do I share project decisions between Claude Code and Codex?</a></p>
-        </div>
+        <a class="button primary article-action" href="https://github.com/tmoreton/memrize#run-locally">Open the local setup README</a>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/guides/share-memory-claude-code-codex">How do I share project decisions between Claude Code and Codex?</a></li>
+            <li><a href="/guides/separate-project-memories">Separate two projects in the same workspace</a></li>
+          </ul>
+        </nav>
       </div>
     </article>
   </main>

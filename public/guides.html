@@ -9,53 +9,50 @@
   <link rel="canonical" href="{{canonical}}">
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
   <link rel="stylesheet" href="/guides.css">
 </head>
 <body class="guides-page">
-  <a class="skip-to-guide" href="#main">Skip to content</a>
-  <header class="guides-header">
-    <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
-    <nav aria-label="Main"><a href="/integrations">Integrations</a><a href="/guides" aria-current="page">Guides</a><a href="/app">Sign in</a></nav>
-  </header>
-  <main id="main" class="guides-index" tabindex="-1">
+  {{publicHeader}}
+  <main id="main" class="public-wrap directory-index" tabindex="-1">
     <header class="directory-intro">
       <h1>Shared AI memory guides</h1>
       <p>Pick a task to see what to save, which agents need access, and how to check the result in a fresh chat. To connect an app for the first time, <a href="/integrations">start with its integration guide</a>.</p>
     </header>
-    <ul class="guide-directory">
+    <ul class="directory-list" aria-label="Guides by task">
       <li>
         <a href="/guides/share-memory-claude-code-codex">
-          <h2>How do I transfer a memory between Codex and Claude Code?</h2>
+          <div><h2>Transfer a saved memory</h2><span class="directory-detail">Codex and Claude Code</span></div>
           <p>Save the selected decision and prepare a handoff. The receiving agent opens its note ID in the same account and profile.</p>
-          <span aria-hidden="true">→</span>
+          <span class="directory-arrow" aria-hidden="true">↗</span>
         </a>
       </li>
       <li>
         <a href="/guides/share-project-brief-chatgpt-claude-code-codex">
-          <h2>How do I reuse a project brief in ChatGPT, Claude Code and Codex?</h2>
+          <div><h2>Reuse a project brief</h2><span class="directory-detail">ChatGPT, Claude Code and Codex</span></div>
           <p>Keep the brief in a shared profile so each assistant can look up its audience and tone. Paste one saved note into text-only chats.</p>
-          <span aria-hidden="true">→</span>
+          <span class="directory-arrow" aria-hidden="true">↗</span>
         </a>
       </li>
       <li>
         <a href="/guides/agents-md-claude-md-handoff-shared-memory">
-          <h2>When should I use AGENTS.md, CLAUDE.md, a handoff note or shared memory?</h2>
+          <div><h2>Choose where to save context</h2><span class="directory-detail">AGENTS.md, CLAUDE.md and shared memory</span></div>
           <p>Use repository files for standing rules, a handoff note for unfinished work, and a shared profile for decisions that span repositories.</p>
-          <span aria-hidden="true">→</span>
+          <span class="directory-arrow" aria-hidden="true">↗</span>
         </a>
       </li>
       <li>
         <a href="/guides/separate-project-memories">
-          <h2>How do I keep AI memories separate for different client projects?</h2>
+          <div><h2>Separate client memories</h2><span class="directory-detail">Profiles and project connections</span></div>
           <p>Create a profile for each client and connect each checkout to its own profile. Ask both agents the same question to verify the separation.</p>
-          <span aria-hidden="true">→</span>
+          <span class="directory-arrow" aria-hidden="true">↗</span>
         </a>
       </li>
       <li>
         <a href="/guides/run-ai-memory-locally">
-          <h2>Can I run a memory workspace locally for my AI agents?</h2>
+          <div><h2>Run a local workspace</h2><span class="directory-detail">Local installation and backups</span></div>
           <p>Run the workspace on your own computer, retrieve a saved note after a restart, and back up both the database and the note files.</p>
-          <span aria-hidden="true">→</span>
+          <span class="directory-arrow" aria-hidden="true">↗</span>
         </a>
       </li>
     </ul>

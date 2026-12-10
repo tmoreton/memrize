@@ -9,17 +9,14 @@
   <link rel="canonical" href="{{canonical}}">
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
   <link rel="stylesheet" href="/guides.css">
   <script type="module" src="/guide-handoff.js"></script>
 </head>
 <body class="guides-page">
-  <a class="skip-to-guide" href="#main">Skip to content</a>
-  <header class="guides-header">
-    <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
-    <nav aria-label="Main"><a href="/integrations">Integrations</a><a href="/guides">Guides</a><a href="/app">Sign in</a></nav>
-  </header>
+  {{publicHeader}}
   <main id="main" tabindex="-1">
-    <article class="guide-layout">
+    <article class="public-wrap guide-layout">
       <header class="guide-intro">
         <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
         <h1>How do I transfer a memory between Codex and Claude Code?</h1>
@@ -103,10 +100,14 @@
           <img class="guide-receipt" src="/recall-receipt.png" width="465" height="38" loading="lazy" alt="Verified · Codex · Juniper opened this memory in Juniper studio.">
           <p>A second checkout connected to Harbor studio answered the same question with its own callsign, <em>Ivory Harbor</em>. <a href="/guides/separate-project-memories">Try the two-profile test</a></p>
         </section>
-        <div class="guide-next">
-          <a class="button primary" href="{{startUrl}}">{{startLabel}}</a>
-          <p>Related guide <a href="/guides/separate-project-memories">How do I keep AI memories separate for different client projects?</a></p>
-        </div>
+        <a class="button primary article-action" href="{{startUrl}}">{{startLabel}}</a>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/guides/separate-project-memories">How do I keep AI memories separate for different client projects?</a></li>
+            <li><a href="/guides/share-project-brief-chatgpt-claude-code-codex">Share a project brief with ChatGPT</a></li>
+          </ul>
+        </nav>
       </div>
     </article>
   </main>

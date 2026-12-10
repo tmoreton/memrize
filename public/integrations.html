@@ -9,30 +9,27 @@
   <link rel="canonical" href="{{canonical}}">
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
   <link rel="stylesheet" href="/guides.css">
 </head>
 <body class="guides-page">
-  <a class="skip-to-guide" href="#main">Skip to content</a>
-  <header class="guides-header">
-    <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
-    <nav aria-label="Main"><a href="/integrations" aria-current="page">Integrations</a><a href="/guides">Guides</a><a href="/app">Sign in</a></nav>
-  </header>
-  <main id="main" class="guides-index integrations-index" tabindex="-1">
+  {{publicHeader}}
+  <main id="main" class="public-wrap directory-index" tabindex="-1">
     <header class="directory-intro">
       <h1>AI memory integrations</h1>
       <p>A memrize.ai profile holds the decisions, briefs and preferences you choose to save. Pick your agent to see how it can find a note, what access it needs and how to check its answer.</p>
     </header>
-    <ul class="integration-directory" aria-label="Agent integrations">
+    <ul class="directory-list" aria-label="Agent integrations">
       <li><a href="/integrations/codex">
-        <div class="integration-name"><h2>Codex</h2><span class="integration-method">Model Context Protocol</span></div>
+        <div><h2>Codex</h2><span class="directory-detail">Model Context Protocol</span></div>
         <p>Look up a project decision in a fresh coding session. Choose a profile, ask for the saved note, and verify the answer in your checkout.</p><span class="directory-arrow" aria-hidden="true">↗</span>
       </a></li>
       <li><a href="/integrations/claude-code">
-        <div class="integration-name"><h2>Claude Code</h2><span class="integration-method">Model Context Protocol</span></div>
+        <div><h2>Claude Code</h2><span class="directory-detail">Model Context Protocol</span></div>
         <p>Capture a decision while you work in a repository and give your next coding session the exact note to open.</p><span class="directory-arrow" aria-hidden="true">↗</span>
       </a></li>
       <li><a href="/integrations/chatgpt">
-        <div class="integration-name"><h2>ChatGPT</h2><span class="integration-method">Desktop site tools or pasted note</span></div>
+        <div><h2>ChatGPT</h2><span class="directory-detail">Desktop site tools or pasted note</span></div>
         <p>Bring a brief into a conversation. Use a live profile in a supported desktop tab, or paste one saved note into any chat.</p><span class="directory-arrow" aria-hidden="true">↗</span>
       </a></li>
     </ul>

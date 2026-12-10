@@ -13,15 +13,6 @@
 }
 #memory-network { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: -1; opacity: .78; }
 .landing main { flex: 1; }
-.landing-wrap { width: min(calc(100% - clamp(36px, 9vw, 120px)), 72rem); margin-inline: auto; }
-.site-header { border-bottom: 1px solid var(--edge); background: color-mix(in srgb, var(--page) 62%, transparent); }
-.masthead { min-height: 72px; display: flex; align-items: center; gap: clamp(16px, 3vw, 42px); }
-.masthead .wordmark { margin-right: auto; }
-.masthead nav { display: flex; gap: clamp(14px, 2.5vw, 30px); }
-.masthead nav a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 550; }
-.masthead nav a:hover { text-decoration: underline; text-underline-offset: 4px; }
-.skip-to-main { position: absolute; left: 16px; top: -8rem; padding: 10px 16px; background: var(--surface); }
-.skip-to-main:focus { top: 8px; z-index: 2; }
 .hero { display: grid; grid-template-columns: 1.15fr 1fr; align-items: center; gap: clamp(30px, 4.5vw, 72px); padding-block: clamp(54px, 7vw, 102px); }
 .hero-copy { min-width: 0; }
 .hero h1 { font-size: clamp(48px, 5.6vw, 84px); line-height: 1.04; font-weight: 400; letter-spacing: -.055em; text-wrap: balance; }
@@ -100,19 +91,12 @@
   .information { grid-template-columns: 1fr; gap: 32px; }
 }
 @media (max-width: 580px) {
-  .masthead { flex-wrap: wrap; gap: 0 8px; padding-top: 10px; }
-  .masthead nav { order: 1; flex-basis: 100%; gap: 22px; }
-  .masthead .header-action { min-height: 36px; font-size: 13px; }
   .hero-actions .button { padding-inline: 16px; }
   .scenario-tabs { gap: 2px; padding: 5px; }
   .scenario-tabs button { flex: 1; padding-inline: 4px; font-size: 13px; }
   .conversation { grid-template-columns: 1fr; gap: 18px; }
   .conversation-turn { padding: 0; }
   .conversation-turn + .conversation-turn { border-left: 0; border-top: 1px solid var(--edge); padding: 16px 0 0; }
-}
-@media (max-width: 360px) {
-  .masthead .wordmark { gap: 6px; font-size: 18px; }
-  .masthead .header-action { padding-inline: 10px; }
 }
 @media print, (forced-colors: active) {
   #memory-network, #network-motion { display: none; }

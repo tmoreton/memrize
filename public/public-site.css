@@ -1,0 +1,29 @@
+:root { --public-gutter: clamp(18px, 4.5vw, 60px); }
+.public-wrap { width: min(calc(100% - 2 * var(--public-gutter)), 72rem); margin-inline: auto; }
+.public-footer-inner { padding-inline: 0; }
+
+.skip-to-main { position: absolute; left: 16px; top: -8rem; padding: 10px 16px; background: var(--surface); }
+.skip-to-main:focus { top: 8px; z-index: 2; }
+.site-header { border-bottom: 1px solid var(--edge); background: color-mix(in srgb, var(--page) 62%, transparent); font-size: 15px; line-height: normal; }
+.masthead { min-height: 72px; display: flex; align-items: center; gap: clamp(16px, 3vw, 42px); }
+.masthead .wordmark { margin-right: auto; min-height: 44px; }
+.masthead nav { display: flex; gap: clamp(14px, 2.5vw, 30px); }
+.masthead nav a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 550; }
+.masthead nav a:is(:hover, [aria-current]) { text-decoration: underline; text-underline-offset: 4px; }
+.public-error-page { display: flex; flex-direction: column; min-height: 100svh; }
+.public-error { flex: 1; padding-block: clamp(42px, 8vw, 100px); }
+.public-error p { margin-top: 16px; color: var(--muted); }
+.public-error a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 580px) {
+  .masthead { flex-wrap: wrap; gap: 0 8px; padding-top: 6px; }
+  .masthead nav { order: 1; flex-basis: 100%; flex-wrap: wrap; gap: 0 22px; }
+  .masthead .header-action { min-height: 44px; font-size: 13px; }
+}
+@media (max-width: 360px) {
+  .masthead .wordmark { gap: 6px; font-size: 18px; }
+  .masthead .header-action { padding-inline: 10px; }
+}
+@media print {
+  .masthead nav, .masthead .header-action, .skip-to-main { display: none; }
+}
