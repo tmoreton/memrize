@@ -241,11 +241,6 @@ function renderList(loading = false, complete = true) {
     if (loading) { list.replaceChildren(); return; }
     const blank = empty(filtered ? 'No matches' : 'No memories yet',
       filtered ? 'Try a different search or clear your filters.' : 'Start with something your agent should remember, like how to run your project’s tests.');
-    if (filtered) blank.append(button('Clear filters', () => {
-      $('#search').value = $('#kind-filter').value = '';
-      void refreshList();
-      $('#search').focus();
-    }));
     list.replaceChildren(blank);
     if (focusedRow) $('#page-action').focus();
     return;
@@ -453,6 +448,7 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
   const profileId = app.profileId;
   const query = $('#search').value.trim();
   const kind = $('#kind-filter').value;
+  $('#clear-filters').hidden = !(query || kind);
   if (query) params.set('q', query);
   if (kind) params.set('kind', kind);
   const listKey = JSON.stringify([profileId, query, kind]);
@@ -1287,9 +1283,16 @@ async function skipSetup(event) {
 }
 $('#search').addEventListener('input', () => {
   clearTimeout(searchTimer);
+  $('#clear-filters').hidden = !($('#search').value.trim() || $('#kind-filter').value);
   searchTimer = setTimeout(() => void refreshList(), 170);
 });
 $('#kind-filter').addEventListener('change', () => void refreshList());
+$('#clear-filters').addEventListener('click', () => {
+  clearTimeout(searchTimer);
+  $('#search').value = $('#kind-filter').value = '';
+  $('#search').focus();
+  void refreshList();
+});
 $('#more').addEventListener('click', async () => {
   $('#more').disabled = true;
   await refreshList({ append: true });

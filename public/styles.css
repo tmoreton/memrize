@@ -99,6 +99,8 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .skill-files { display: grid; gap: 12px; min-width: 0; }
 .skill-preview { margin: 0; max-height: 35dvh; overflow: auto; padding: 12px; border-radius: 8px; background: var(--page); font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .list-label { color: var(--muted); font-size: 12px; }
+.workspace .list-results { display: flex; align-items: center; gap: 6px; }
+#clear-filters { text-decoration: underline; text-underline-offset: 3px; }
 .export-menu { position: relative; }
 .export-menu summary { cursor: pointer; }
 .export-options { position: absolute; right: 0; top: calc(100% + 4px); z-index: 2; padding: 4px; background: var(--surface); border: 1px solid var(--edge); border-radius: 9px; box-shadow: 0 4px 16px rgb(0 0 0 / 12%); }
@@ -106,7 +108,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .export-options button:hover, .export-options button:focus-visible { background: var(--hover); }
 #file-menu .file-group-label { display: block; color: var(--muted); padding: 7px 12px 1px; font-size: 12px; }
 #file-menu [role=group] + [role=group] { border-top: 1px solid var(--edge); margin-top: 4px; }
-#memories-page.empty-profile .toolbar, #memories-page.empty-profile .list-label { display: none; }
+#memories-page.empty-profile .toolbar, #memories-page.empty-profile .list-results { display: none; }
 #memories-page.empty-profile .list-meta { justify-content: flex-end; }
 .memory-list, .connection-list { border-top: 1px solid var(--edge); }
 .memory-row, .connection-row { border: 0; border-bottom: 1px solid var(--edge); background: transparent; padding: 20px 7px; width: 100%; color: var(--ink); text-align: left; display: grid; gap: 6px; }
@@ -228,6 +230,7 @@ dialog::backdrop { background: var(--overlay); }
 @media (max-width: 540px) {
   .workspace .mobile-bar .button, #dialog .dialog-header .icon-button { min-width: 44px; min-height: 44px; }
   #file-menu summary { display: list-item; padding-block: 12px; }
+  #clear-filters { min-height: 44px; }
   #file-menu .export-options button { min-height: 44px; }
   #kind-filter { padding-inline: 7px; }
   #kind-filter:has(option[value=""]:checked) { width: 103px; }
