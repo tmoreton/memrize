@@ -42,7 +42,7 @@
           <!-- direct agent setup -->
           <p>Paste this into Codex or Claude Code. {{accountStep}}</p>
           <p id="handoff-setup-prompt">Help me hand off a decision from this chat to my other coding agent. Follow {{workspaceOrigin}}/guides/share-memory-claude-code-codex#start-in-your-agent. If setup is needed, use --begin and show me the approval link and matching code. After I approve, finish the connection. Use session-only setup if this chat cannot install native tools. Save the note I select and use prepare_handoff to give me the receiver’s prompt.</p>
-          <p>{{whereToConnect}} Match the code and confirm the profile and access. If the requested profile is new, you can create it during approval. Use the same account and profile on the receiver.</p>
+          <p>{{whereToConnect}} Match the code and check the email address, profile and access before approving. You can create a new profile here. Use the same account and profile on the receiver.</p>
           <details>
             <summary>Setup commands for an agent or terminal</summary>
             <p>Use macOS or Linux with Python 3.9+ and curl. For a persistent connection, use the installed agent CLI. Begin sender setup on the computer that runs Codex.</p>
@@ -60,7 +60,8 @@
     python3 -I "$setup_file" claude --profile 'Work' --access read --begin
 )</code></pre>
             <p>To send from Claude Code to Codex, swap the two agent names. Keep <code>write</code> on the sender and <code>read</code> on the receiver. Use your shared profile name on both machines.</p>
-            <p><code>--begin</code> returns the approval link and code immediately. Show them to the user. Once approved, run the continuation command printed by that same setup.</p>
+            <p>On a shared computer, add <code>--account you@example.com</code> to select the account. Without an email address, a new setup asks you to choose again. After approval, run the continuation command printed by that setup and use the MCP server it names.</p>
+            <p>If the sender has read-only access, start setup again with <code>--access write --begin</code> and choose <strong>Read and add</strong> at approval.</p>
             <p>For a single handoff, or when the agent cannot install or load native tools, add <code>--session</code> before <code>--begin</code>. Setup prints the path of a private, temporary helper. Use that helper’s <code>finish</code> command after approval and <code>tools</code> to see what this connection can do. Use <code>call TOOL_NAME</code> with the tool’s JSON arguments on standard input. After the handoff, run <code>close</code>. Only the destination prompt needs to travel to the other machine.</p>
           </details>
           <p>A persistent connection is available in future chats. If the current chat still needs to load its native tools, reopen it with <code>codex resume</code> or <code>claude --resume</code>. The session-only helper can use the same MCP tools from the current chat. In a chat with neither MCP access nor a network-enabled shell, open the note in your workspace and use <strong>Copy for chat</strong>.</p>

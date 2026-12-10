@@ -73,7 +73,7 @@ export async function servePublicPage(request, response, path, hosted, origin) {
           ? 'Run setup on each computer that runs an agent. Both computers need access to this workspace’s HTTPS address. You can open the printed approval link in a browser on another device.'
           : 'This workspace listens on loopback. Run both agents on the computer hosting it and open the approval link there. For a handoff between computers, use one HTTPS workspace reachable from both.')
         .replace('{{accountStep}}', hosted?.publicSignup && hosted.emailLinks
-          ? 'Use the sign-in email to open your existing workspace or create one.'
+          ? 'Open the sign-in email on this device or your phone. The link takes you to the approval screen. You can also enter the email code in the tab where you started.'
           : hosted ? 'Sign in with an account on this workspace.' : 'Sign in with the local account from your workspace invitation.');
     } else {
       const fallback = hosted.remote

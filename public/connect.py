@@ -216,47 +216,104 @@ def connect_options(agent, profile, access, account):
     return options
 
 
-def setup_command(options, session=False):
+def setup_command(options, session=False, resume=None):
     args = [options["client"], "--access", options["access"]]
     for key in ("profile", "account"):
         if key in options:
             args.extend(["--" + key, options[key]])
     if session:
         args.extend(["--session", "--begin"])
+    if resume:
+        args.extend(["--resume", resume])
     return ("""(p=$(mktemp) && trap 'rm -f "$p"' EXIT && curl -fsS """ + shlex.quote(ORIGIN + "/connect.py") +
             ' -o "$p" && python3 -I "$p" ' + shlex.join(args) + ')')
 
 
-def setup_agent(options, cwd, begin):
+def setup_agent(options, cwd, begin, resume=None):
     exe = native_client(options["client"])
     devices = Path.home() / ".memrize" / "devices"
     devices.mkdir(mode=0o700, parents=True, exist_ok=True)
     identity = [ORIGIN, options["client"], options.get("profile"), options["access"], options.get("account")]
-    path = devices / ("setup-" + hashlib.sha256(json.dumps(identity).encode()).hexdigest() + ".json")
+    cache = devices / ("setup-" + hashlib.sha256(json.dumps(identity).encode()).hexdigest() + ".json")
+    path = None
+    legacy_request = None
+    if resume:
+        path = devices / ("request-" + resume + ".json")
+    elif options.get("account"):
+        # Older installations kept the complete grant in this account-specific file.
+        previous = read_json(cache, {})
+        previous_path = cache
+        if "approvedRequest" in previous:
+            previous_path = devices / ("request-" + previous["approvedRequest"] + ".json")
+            previous = read_json(previous_path, {})
+            if previous.get("workspace") != ORIGIN or previous.get("options") != options:
+                previous = {}
+        if previous.get("token"):
+            try:
+                access = verified_access(previous, options)
+            except HTTPError as error:
+                if error.code not in (401, 403):
+                    raise
+            else:
+                if access[1] == options["access"]:
+                    activate_agent(options, exe, cwd, previous, access)
+                    return
+        elif previous_path == cache and not begin and previous.get("proof") and previous["deadline"] > time.time() * 1000:
+            legacy_request = dict(previous, workspace=ORIGIN, options=options)
+            path = devices / ("request-" + previous["id"] + ".json")
+    if path is None:
+        state = dict(new_request(), workspace=ORIGIN, options=options)
+        path = devices / ("request-" + state["id"] + ".json")
+        save(path, state)
+        if begin:
+            approval_url(state, options, False)
+        print("To finish this request after approval, run:\n" + setup_command(options, resume=state["id"]), flush=True)
+        if begin:
+            return
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = read_json(path, {})
-        if state.get("token") and not verified_profile(state["token"], ORIGIN + "/mcp"):
-            state = {}
-        if not state.get("token") and state.get("deadline", 0) <= time.time() * 1000:
-            state = new_request()
+        if not state and legacy_request:
+            state = legacy_request
             save(path, state)
+        if state.get("workspace") != ORIGIN or state.get("options") != options:
+            raise RuntimeError("This approval belongs to a different setup. Use its original continuation command or start setup again.")
         if not state.get("token"):
-            if begin:
-                approval_url(state, options, False)
-                print("After approving, run this command in the same agent environment:\n" + setup_command(options))
-                return
-            if not finish_approval(path, state, options, False, wait=True):
-                raise RuntimeError("Approval expired. Run the same setup command to try again.")
-        profile, permission = verified_access(state, options)
-        name = "memory-" + state["id"].replace("-", "")[:16]
-        url = ORIGIN + "/mcp"
-        current = current_entry(options["client"], exe, name, cwd)
-        if current and current.get("url") != url:
-            raise RuntimeError("An unrelated server already uses this name. Its settings were preserved.")
-        install_native(options["client"], exe, name, url, state["token"], current, cwd)
-        print("Connected. Verified search_memory in " + profile + " (" + permission + " access).")
-        print("MCP server: " + name + ". Open a fresh chat to use its tools.")
+            if not finish_approval(path, state, options, False, wait=not resume):
+                if state["deadline"] > time.time() * 1000:
+                    raise RuntimeError("Approve the matching browser request, then rerun this continuation command.")
+                raise RuntimeError("Approval expired. Start setup again with --begin.")
+        try:
+            access = verified_access(state, options)
+        except HTTPError as error:
+            if error.code in (401, 403):
+                raise RuntimeError("This connection expired or was revoked. Start setup again with --begin.") from None
+            raise
+        activate_agent(options, exe, cwd, state, access)
+        if options.get("account") and not state.get("installed"):
+            save(cache, {"approvedRequest": state["id"]})
+            state["installed"] = True
+            save(path, state)
+
+
+def activate_agent(options, exe, cwd, state, access):
+    profile, permission = access
+    name = "memory-" + state["id"].replace("-", "")[:16]
+    url = ORIGIN + "/mcp"
+    current = current_entry(options["client"], exe, name, cwd)
+    if current and current.get("url") != url:
+        raise RuntimeError("An unrelated server already uses this name. Its settings were preserved.")
+    install_native(options["client"], exe, name, url, state["token"], current, cwd)
+    print("Connected. Verified search_memory in " + profile + " (" + permission + " access).")
+    if options.get("account"):
+        print("Connected account: " + options["account"])
+    explain_permission(permission, options, "--begin")
+    print("MCP server: " + name + ". Use this exact server for this profile and account. Open a fresh chat if needed.")
+
+
+def explain_permission(permission, options, flags):
+    if permission != options["access"]:
+        print("You approved " + permission + " access. To request " + options["access"] + " access, start setup again with " + flags + ".")
 
 
 def finish_approval(path, state, options, session, wait):
@@ -313,6 +370,7 @@ def start_session(options, begin):
         state["ready"] = True
         save(path, state)
         print("Connected. Verified search_memory in " + profile + " (" + permission + " access).")
+        explain_permission(permission, options, "--session --begin")
     print("After approval, verify this session in the same chat:\n" + prefix + " finish")
     print("List available MCP tools: " + prefix + " tools")
     print("Call one: " + prefix + " call TOOL_NAME (pass one JSON arguments object on stdin).")
@@ -348,6 +406,7 @@ def session_action(argv):
         state["ready"] = True
         save(path, state)
         print("Connected. Verified search_memory in " + profile + " (" + permission + " access). Use this session in the current chat.")
+        explain_permission(permission, state["options"], "--session --begin")
         return
     if not state.get("ready"):
         raise RuntimeError("Run the printed finish command after approval.")
@@ -386,6 +445,7 @@ if __name__ == "__main__":
     parser.add_argument("--account", help="Expected workspace email address")
     parser.add_argument("--access", choices=["read", "write", "edit"], default="read")
     parser.add_argument("--begin", action="store_true", help="Print the approval URL and resume command, then exit")
+    parser.add_argument("--resume", metavar="REQUEST_ID", help="Finish the specific native approval printed by --begin")
     parser.add_argument("--session", action="store_true", help="Use a one-hour private helper without changing native settings")
     args = parser.parse_args()
     try:
@@ -395,9 +455,11 @@ if __name__ == "__main__":
             signal.signal(signal.SIGALRM, timed_out)
             signal.alarm(17 * 60)
         with tempfile.TemporaryDirectory() as work:
+            uuid = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
+            if args.resume and (not re.fullmatch(uuid, args.resume) or args.session or args.begin):
+                parser.error("Use --resume with the native continuation command printed by --begin.")
             if args.connection:
-                uuid = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
-                if not re.fullmatch(uuid + r"\." + uuid, args.connection) or args.profile or args.account or args.access != "read" or args.begin or args.session:
+                if not re.fullmatch(uuid + r"\." + uuid, args.connection) or args.profile or args.account or args.access != "read" or args.begin or args.session or args.resume:
                     parser.error("Use the existing connection reference alone or omit it for a new connection.")
                 connect(args.agent, *args.connection.split("."), work)
             else:
@@ -409,7 +471,7 @@ if __name__ == "__main__":
                     start_session(options, args.begin)
                 else:
                     try:
-                        setup_agent(options, work, args.begin)
+                        setup_agent(options, work, args.begin, args.resume)
                     except (PermissionError, RuntimeError) as error:
                         if isinstance(error, PermissionError) or "cannot write" in str(error) or str(error).startswith("Install the "):
                             raise RuntimeError("Native settings are unavailable here. Start a one-hour session in this chat:\n" +

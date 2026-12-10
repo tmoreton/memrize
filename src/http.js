@@ -62,10 +62,15 @@ const projectApproval = z.strictObject({
   agents: z.array(z.strictObject({ client: z.enum(['codex', 'claude']), id, hash: z.string().regex(/^[a-f0-9]{64}$/u),
     permission: grantInput.shape.permission, autoSave: grantInput.shape.autoSave })).min(1).max(2),
 });
-const agentApproval = z.strictObject({
+const agentRequestFields = {
   id, hash: z.string().regex(/^[a-f0-9]{64}$/u), deadline: z.number().int().safe(),
-  client: z.enum(['claude', 'codex']), profileId: id, permission: grantInput.shape.permission,
-  account: email.optional(), requestedProfile: profileInput.shape.name.optional(), session: z.boolean().optional(),
+  client: z.enum(['claude', 'codex']), account: email.optional(), session: z.boolean().optional(),
+};
+const emailStart = z.strictObject({ email, agent: z.strictObject({
+  ...agentRequestFields, profile: profileInput.shape.name.optional(), access: grantInput.shape.permission,
+}).optional() });
+const agentApproval = z.strictObject({
+  ...agentRequestFields, profileId: id, permission: grantInput.shape.permission, requestedProfile: profileInput.shape.name.optional(),
 });
 const empty = z.object({});
 const listOptions = z.object({
@@ -351,16 +356,22 @@ export function createApp(defaultStore, { hosted } = {}) {
           assert(request.headers.origin === origin, 403, 'Use the workspace sign-in page.');
           const ip = request.headers['x-memory-source-ip'] || 'unknown';
           if (path.endsWith('/start')) {
-            const data = parse(z.strictObject({ email }), await readJson(request));
-            await hosted.emailLinks.start(data.email, ip);
+            const { email: address, agent } = parse(emailStart, await readJson(request));
+            if (agent) {
+              assert(hosted.agentSetup, 404, 'Agent setup is unavailable in this workspace.');
+              assert(agent.deadline > now && agent.deadline <= now + 16 * 60_000, 410, 'The setup link expired. Run setup again in your agent.');
+              assert(!agent.account || agent.account === address, 400, 'Use the email address requested by your agent.');
+            }
+            await hosted.emailLinks.start(address, ip, agent);
             return send(response, 202);
           }
-          const data = parse(z.strictObject({ email, code: z.string().regex(/^[0-9]{6,8}$/u) }), await readJson(request));
+          const data = parse(z.strictObject({ email, code: z.string().regex(/^[0-9]{6,8}$/u), agentId: id.optional() }), await readJson(request));
           const current = await hosted.user(request, response);
           assert(!current || current.email.toLowerCase() === data.email, 409, 'Sign out of your current account, then reopen this email link.');
-          const cookie = await hosted.emailLinks.finish(data.email, data.code, ip);
+          const { cookie, agent, expiredAgentId } = await hosted.emailLinks.finish(data.email, data.code, ip, data.agentId);
           response.setHeader('Set-Cookie', cookie);
-          return send(response, 204);
+          if (expiredAgentId) return send(response, 200, { expiredAgentId });
+          return agent ? send(response, 200, { agent }) : send(response, 204);
         }
         if (method === 'GET' && (accountHeadings.has(path) || (hosted.emailLinks && path === '/email-link'))) {
           assert(path !== '/signup' || hosted.publicSignup, 404, 'Public signup is closed.');

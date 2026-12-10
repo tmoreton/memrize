@@ -838,7 +838,7 @@ async function checkPairing() {
   sessionStorage.removeItem('memeriz-pair');
   if (onboarding) {
     history.replaceState(null, '', location.pathname);
-    return approveAgent(onboarding);
+    return approveAgent(onboarding, fragment);
   }
   if (project) {
     history.replaceState(null, '', location.pathname);
@@ -866,13 +866,28 @@ async function checkPairing() {
   } catch (error) { notice(error.message, true); }
 }
 
-function approveAgent({ client, id, hash, deadline, profile, account, access, session }) {
+function approveAgent({ client, id, hash, deadline, profile, account, access, session }, fragment) {
   const name = client === 'codex' ? 'Codex' : 'Claude Code';
   if (deadline <= Date.now()) return notice('The setup link expired. Run setup again in your agent.', true);
   const email = $('#account-email').textContent;
+  async function switchAccount() {
+    await api('/auth/logout', 'POST', {});
+    location.replace('/connect' + fragment);
+  }
+  const switchButton = button('Use another account', async () => {
+    const approve = $('#dialog-submit');
+    if (approve.disabled) return;
+    switchButton.disabled = approve.disabled = true;
+    try { await switchAccount(); }
+    catch (error) {
+      $('#dialog-error').textContent = error.message;
+      $('#dialog-error').hidden = false;
+      switchButton.disabled = approve.disabled = false;
+    }
+  });
   if (account && account.toLowerCase() !== email.toLowerCase()) {
     return dialog({ title: 'Choose the matching account', description: 'This request is for ' + account +
-      '. You are signed in as ' + email + '. Sign out and reopen the approval link from your agent.' });
+      '. You are signed in as ' + email + '.', action: 'Use another account', submit: switchAccount });
   }
   const matchesProfile = p => p.name.toLowerCase() === profile?.toLowerCase();
   const existing = app.profiles.find(matchesProfile);
@@ -885,6 +900,7 @@ function approveAgent({ client, id, hash, deadline, profile, account, access, se
       field('Shared profile', select('profileId', profiles, profile ? profiles[0][0] : app.profileId)),
       field('Permission', select('permission', choices, access)),
       element('p', { class: 'muted' }, session ? 'This temporary session can access the profile for one hour.' : 'This connection lasts 30 days.')],
+    extra: account ? [] : [switchButton],
     action: 'Approve connection', submit: async values => {
       let profileId = values.profileId;
       if (profileId === 'create') {

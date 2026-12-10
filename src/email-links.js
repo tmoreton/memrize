@@ -38,16 +38,20 @@ export function emailLinks({ db, table, cognito, userPoolId, clientId, publicSig
     }
   }
   return {
-    async start(address, ip) {
+    async start(address, ip, agent) {
       await limit(ip, 'send', 15);
       const Key = key(address);
       const requestId = randomUUID();
       const time = now();
       try {
-        await db.send(new PutCommand({ TableName: table, Item: { ...Key, requestId, sentAt: time, expiresAt: time + lifetime, attempts: 0 },
+        await db.send(new PutCommand({ TableName: table, Item: { ...Key, requestId, sentAt: time, expiresAt: time + lifetime, attempts: 0,
+          ...(agent && { agent }) },
           ConditionExpression: 'attribute_not_exists(id) OR sentAt <= :cutoff', ExpressionAttributeValues: { ':cutoff': time - 60 } }));
       } catch (error) {
-        if (conditional(error)) return;
+        if (conditional(error)) {
+          if (agent) throw new EmailLinkError(429, 'A code was requested recently. Wait a minute, then request one for this agent.');
+          return;
+        }
         throw error;
       }
       try {
@@ -70,15 +74,17 @@ export function emailLinks({ db, table, cognito, userPoolId, clientId, publicSig
         throw error;
       }
     },
-    async finish(address, code, ip) {
+    async finish(address, code, ip, expectedAgentId) {
       await limit(ip, 'verify', 40);
       const Key = key(address);
       let pending;
       try {
         const result = await db.send(new UpdateCommand({ TableName: table, Key,
-          ConditionExpression: 'attribute_exists(challengeSession) AND expiresAt > :now AND attempts < :max',
+          ConditionExpression: 'attribute_exists(challengeSession) AND expiresAt > :now AND attempts < :max' +
+            (expectedAgentId ? ' AND #agent.#id = :agentId' : ''),
+          ...(expectedAgentId && { ExpressionAttributeNames: { '#agent': 'agent', '#id': 'id' } }),
           UpdateExpression: 'ADD attempts :one', ReturnValues: 'ALL_NEW',
-          ExpressionAttributeValues: { ':now': now(), ':max': 5, ':one': 1 } }));
+          ExpressionAttributeValues: { ':now': now(), ':max': 5, ':one': 1, ...(expectedAgentId && { ':agentId': expectedAgentId }) } }));
         pending = result.Attributes;
       } catch (error) {
         if (conditional(error)) throw invalidLink();
@@ -103,7 +109,8 @@ export function emailLinks({ db, table, cognito, userPoolId, clientId, publicSig
       }
       if (!cookie) throw new EmailLinkError(401, 'Your session could not be verified. Request a new sign-in link.');
       if (!await discard(Key, pending.requestId)) throw invalidLink();
-      return cookie;
+      if (pending.agent && pending.agent.deadline <= now() * 1000) return { cookie, expiredAgentId: pending.agent.id };
+      return { cookie, agent: pending.agent };
     },
   };
 }

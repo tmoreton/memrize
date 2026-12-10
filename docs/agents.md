@@ -15,7 +15,11 @@ Ask the agent with your decision to follow the [agent setup guide](https://memri
 )
 ```
 
-Run setup on the machine that runs each agent. `--begin` returns immediately so the agent can show you the approval URL and matching code. Open it in your browser, verify your email if prompted and approve the profile and permission. You can create the requested profile during approval. The agent then runs the continuation command printed by setup. For a receiving Claude Code client, use `claude --profile 'Work' --access read --begin` in place of the Codex arguments. To send the other way, give Claude Code write access and Codex read access. Choose the same account and profile on both machines. If you use multiple accounts, add `--account you@example.com` with the intended address on each machine.
+Run setup on the machine that runs each agent. If sign-in is required, open the email link on either device or enter the email code in the original tab. Match the code shown by the agent to the one on the approval screen, then confirm the account, profile and permission. You can create the requested profile there. The agent finishes by running the continuation command from that request and using the MCP server named in the result.
+
+On a shared computer, add `--account you@example.com` to select the account. An existing connection for that address can be reused when its permissions match. Without an address, a new setup asks for approval again. If you previously approved read-only access and now want to save a note, run setup with `--access write --begin` and choose **Read and add**.
+
+For a receiving Claude Code client, use `claude --profile 'Work' --access read --begin` in place of the Codex arguments. To send the other way, give Claude Code write access and Codex read access. Choose the same account and profile on both machines.
 
 For a persistent connection, reopen the agent after verification to load its native tools. You can select an earlier conversation with `codex resume` or `claude --resume`. To inspect configured servers, use `codex mcp list` or `claude mcp list`. [Codex MCP documentation](https://developers.openai.com/codex/mcp/) · [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp)
 
