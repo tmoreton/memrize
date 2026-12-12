@@ -722,13 +722,16 @@ async function refreshConnections() {
       const profileName = app.remote ? app.profiles.find(profile => profile.id === connection.profileId)?.name : connection.profileName;
       const permission = connection.permission ?? 'read';
       const active = connection.expiresAt > Date.now();
+      const renewable = connection.authentication === 'client_credentials';
       const status = active ? 'Active' : 'Expired';
       return element('article', { class: 'connection-row', id: 'connection-' + connection.id }, element('div', { class: 'connection-details' },
         element('strong', {}, connection.label), element('div', { class: 'connection-info' },
           element('span', {}, profileName ?? 'Profile'), element('span', {}, permission === 'edit' ? 'Read, add and edit' : permission === 'write' ? 'Read and add' : 'Read only'),
           element('span', { class: active ? 'connection-status' : '' }, status),
           element('span', {}, connection.lastSearchAt ? 'Last search ' + dateLong.format(connection.lastSearchAt) : 'No recorded search'),
-          ...(active ? [element('span', {}, `Expires ${dateShort.format(connection.expiresAt)}`)] : []))),
+          ...(active ? [element('span', {}, (renewable ? 'Renews on use · idle limit ' : 'Expires ') + dateShort.format(connection.expiresAt))] : []),
+          ...(active && connection.renewedAt ? [element('span', {}, 'Last renewal ' + dateLong.format(connection.renewedAt))] : []),
+          ...(connection.legacyExpiresAt > Date.now() ? [element('span', {}, 'Original token expires ' + dateShort.format(connection.legacyExpiresAt))] : []))),
       element('div', { class: 'connection-actions' },
         ...(active && permission !== 'read' ? [button('Auto-save ' + (connection.autoSave ? 'on' : 'off'), async event => {
           const trigger = event.currentTarget;
@@ -740,7 +743,8 @@ async function refreshConnections() {
           } catch (err) { notice(err.message, true); }
           finally { trigger.disabled = false; }
         }, 'secondary', { 'aria-pressed': String(!!connection.autoSave), 'aria-label': 'Auto-save useful memories for ' + connection.label })] : []),
-        ...(active && app.remote && !connection.project && connection.client !== 'agent' ? [button('Set up', () => reopenSetup(connection))] : []),
+        ...(active && app.remote && connection.canEnableRenewal ? [button('Enable renewal', () => enableRenewal(connection, profileName))] : []),
+        ...(active && app.remote && !renewable && !connection.project && connection.client !== 'agent' ? [button('Set up', () => reopenSetup(connection))] : []),
         ...(active ? [button('Test memory', () => startMemoryTest(connection))] : []),
         button('Revoke', () => revokeConnection(connection, profileName), 'secondary delete-button', { 'aria-label': `Revoke ${connection.label}` })));
     }) : shares.length ? [] : [empty('No agent connections yet', 'Create a connection to give an agent access to one profile.')]));
@@ -793,6 +797,27 @@ function setupMethods(prompt, ...manualControls) {
 
 function downloadJSON(filename, data) {
   downloadFile(filename, JSON.stringify(data, null, 2), 'application/json');
+}
+
+function showServiceSetup({ connection, key, setup }) {
+  const save = button('Save private connection file', () => {
+    downloadJSON('memrize-' + connection.id + '.json', { ...setup, credential: key });
+  }, 'primary');
+  dialog({ title: 'Connect your service',
+    description: 'Import this file into your service’s secure settings. It contains a private credential and is available only here. Keep it out of chats and source control.',
+    controls: [save, element('p', { class: 'muted' },
+      'The service requests one-hour access tokens. Access ends after 30 days without renewal or when you revoke this connection.')] });
+}
+
+function enableRenewal(connection, profileName) {
+  dialog({ title: 'Enable automatic renewal?',
+    description: 'Give “' + connection.label + '” a private service credential with the same access to ' + profileName
+      + '. Import it into your service before the current token expires on ' + dateLong.format(connection.expiresAt)
+      + '. Each exchange extends service access for 30 days. You can revoke both credentials here.',
+    action: 'Enable renewal', submit: async () => {
+      showServiceSetup(await api('/remote-connections/' + connection.id + '/renewal', 'POST', {}));
+      await refreshConnections();
+    } });
 }
 
 function downloadFile(filename, content, type) {
@@ -1013,10 +1038,12 @@ function accessFields() {
 }
 
 async function createConnection({ client, profileId, permission, label, autoSave }) {
-  const data = { label: label?.trim() || agents.find(([id]) => id === client)[1], permission, autoSave: !!autoSave };
+  const data = { label: label?.trim() || (client === 'service' ? 'Background service' : agents.find(([id]) => id === client)[1]), permission, autoSave: !!autoSave };
   if (app.remote) {
-    const result = await api('/remote-connections', 'POST', { ...data, profileId, client, authentication: client === 'token' ? 'token' : 'oauth' });
-    if (client === 'token') showFileSetup(client, result.connection, result.setup.url, result.key);
+    const authentication = client === 'service' ? 'client_credentials' : client === 'token' ? 'token' : 'oauth';
+    const result = await api('/remote-connections', 'POST', { ...data, profileId, client, authentication });
+    if (client === 'service') showServiceSetup(result);
+    else if (client === 'token') showFileSetup(client, result.connection, result.setup.url, result.key);
     else showChatSetup(client, result);
   } else {
     const result = await api(`/profiles/${profileId}/connections`, 'POST', data);
@@ -1026,18 +1053,23 @@ async function createConnection({ client, profileId, permission, label, autoSave
 }
 
 function newConnection({ client } = {}) {
-  const picker = select('client', connectionTypes, client);
+  const types = app.remote ? [...connectionTypes, ['service', 'Background service · automatic renewal']] : connectionTypes;
+  const picker = select('client', types, client);
   const label = input('label', '', { maxlength: '60', placeholder: 'e.g. Work laptop' });
   label.required = false;
   const [profile, permission] = accessFields();
   const nameGroup = element('div', {});
+  const lifetime = element('p', { class: 'muted' });
   const toggle = () => {
+    lifetime.textContent = picker.value === 'service'
+      ? 'For services that store secrets securely and support OAuth client credentials. Access renews for 30 days with each exchange. Revoke it here anytime.'
+      : 'Access lasts 30 days. You can revoke it in Agent connections.';
     profile.hidden = picker.value === 'chatgpt';
     permission.hidden = nameGroup.hidden = profile.hidden || picker.value === 'project';
   };
   picker.addEventListener('change', toggle);
   toggle();
-  nameGroup.append(element('p', { class: 'muted' }, 'Access lasts 30 days. You can revoke it in Agent connections.'),
+  nameGroup.append(lifetime,
       element('details', { class: 'setup-details' }, element('summary', {}, 'Name this connection'),
         element('div', {}, field('Connection name (optional)', label))));
   dialog({ title: client ? 'Connect ' + agents.find(([id]) => id === client)[1] : 'New agent connection',

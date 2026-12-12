@@ -116,6 +116,24 @@ function tableFixture() {
     }
     if (command instanceof UpdateCommand) {
       const row = rows.get(key(Key.pk, Key.sk));
+      if (command.input.ReturnValues === 'ALL_NEW') {
+        const fail = () => { throw Object.assign(new Error('Conflict'), { name: 'ConditionalCheckFailedException' }); };
+        if (!row || row.revokedAt || row.expiresAt <= values[':now']) fail();
+        assert.ok(command.input.ConditionExpression.includes('attribute_not_exists(revokedAt) AND expiresAt > :now'));
+        if (values[':service']) {
+          assert.equal(command.input.ExpressionAttributeNames['#project'], 'project');
+          if (row.client !== 'token' || row.authentication !== 'token' || row.deviceHashes || row.project) fail();
+          Object.assign(row, { legacyTokenHash: row.tokenHash, legacyExpiresAt: row.expiresAt, tokenHash: values[':hash'],
+            client: values[':service'], authentication: values[':credentials'] });
+        } else {
+          assert.equal(command.input.ExpressionAttributeNames['#permission'], 'permission');
+          if (row.renewalVersion !== values[':version'] || row.authentication !== values[':credentials'] ||
+            row.tokenHash !== values[':hash'] || row.permission !== values[':permission'] || row.profileId !== values[':profile']) fail();
+          Object.assign(row, { accessTokens: values[':tokens'], expiresAt: values[':expires'],
+            renewedAt: values[':now'], renewalVersion: values[':next'] });
+        }
+        return { Attributes: row };
+      }
       if (command.input.ConditionExpression === 'attribute_exists(chatgptSharedAt)') {
         assert.ok(row.chatgptSharedAt);
         if (command.input.UpdateExpression.startsWith('SET sample')) Object.assign(row, { sampleSearchId: values[':id'], sampleSearchAt: values[':now'] });
@@ -130,6 +148,7 @@ function tableFixture() {
         return {};
       }
       if (command.input.UpdateExpression === 'ADD deviceHashes :device') {
+        if (row.authentication === values[':service']) throw Object.assign(new Error(), { name: 'ConditionalCheckFailedException' });
         assert.ok(row && !row.revokedAt && row.expiresAt > values[':now']);
         row.deviceHashes ??= new Set();
         row.deviceHashes.add(values[':hash']);
@@ -142,16 +161,18 @@ function tableFixture() {
 }
 
 function endpoint(handler) {
-  return async (rawPath, { method = 'GET', browser, token, connectionKey, body, requestOrigin } = {}) => {
+  return async (rawPath, { method = 'GET', browser, token, connectionKey, body, requestOrigin, form, authorization } = {}) => {
     const headers = { host: apiDomain, accept: 'application/json, text/event-stream' };
     if (body) headers['content-type'] = 'application/json';
     if (requestOrigin) headers.origin = requestOrigin;
     if (token) headers.authorization = `Bearer ${token}`;
     if (connectionKey) headers['x-memory-connection'] = connectionKey;
+    if (form) headers['content-type'] = 'application/x-www-form-urlencoded';
+    if (authorization) headers.authorization = authorization;
     const raw = await handler({
       version: '2.0', rawPath, rawQueryString: '', headers, cookies: browser ? [browser] : undefined,
       requestContext: { apiId: 'workspace', domainName: apiDomain, stage: '$default', http: { method, sourceIp: '192.0.2.1' } },
-      body: body && JSON.stringify(body), isBase64Encoded: false,
+      body: form ?? (body && JSON.stringify(body)), isBase64Encoded: false,
     });
     return { status: raw.statusCode, headers: raw.headers, data: raw.body && JSON.parse(raw.body) };
   };
@@ -417,4 +438,134 @@ test('hosted browser sharing and read receipts stay in the selected workspace pr
   assert.equal(share.lastLookupId, workNote);
   assert.equal((await store.profile(user.id, personal, true)).chatgptShare, undefined);
   assert.equal(await otherStore.profile(other.id, work, true), null);
+});
+
+function serviceFixture() {
+  const { auth } = authFixture();
+  const { client, rows } = tableFixture();
+  const hosted = { ...auth, store: subject => new DynamoStore(client, 'fixture', subject, async () => [1]),
+    user: req => ({ 'fixture=owner': user, 'fixture=other': other })[req.headers.cookie] ?? null };
+  const request = endpoint(createGatewayHandler({ apiId: 'workspace', apiDomain, hosted }));
+  const owner = { method: 'POST', browser: 'fixture=owner', requestOrigin: origin };
+  const path = '/api/remote-connections';
+  const create = (extra = {}, settings = {}) => request(path, { ...owner, body: {
+    client: 'service', authentication: 'client_credentials', label: 'Worker', profileId: work, permission: 'read', autoSave: false, ...extra,
+  }, ...settings });
+  const upgrade = (id, settings = {}) => request(path + '/' + id + '/renewal', { ...owner, body: {}, ...settings });
+  const exchange = (key, options = {}) => {
+    const split = key.lastIndexOf('.');
+    const authorization = 'Basic ' + Buffer.from(key.slice(0, split) + ':' + key.slice(split + 1)).toString('base64');
+    return request('/oauth/token', { method: 'POST', authorization, form: 'grant_type=client_credentials', ...options });
+  };
+  const tools = token => request('/mcp', { method: 'POST', token, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } });
+  const row = id => rows.get('USER#' + user.id + '/REMOTE_CONNECTION#' + id);
+  return { owner, path, request, create, upgrade, exchange, tools, row, client };
+}
+
+test('confidential service grants exchange a distinct secret for scoped, independently expiring MCP access', async t => {
+  const { owner, path, request, create, upgrade, exchange, tools, row } = serviceFixture();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  assert.equal((await create({}, { requestOrigin: undefined })).status, 403);
+  assert.equal((await create({ client: 'token' })).status, 400);
+  assert.equal((await create({ authentication: 'oauth' })).status, 400);
+  assert.equal((await create({ profileId: otherProfile })).status, 404);
+  const result = await create();
+  assert.equal(result.status, 201);
+  const { key, connection, setup } = result.data;
+  const id = connection.id;
+  assert.match(key, /^mzc_/u);
+  assert.deepEqual(setup, { url: resource, tokenEndpoint: origin + '/oauth/token' });
+  assert.equal((await upgrade(id)).status, 409);
+  assert.equal((await request(path + '/' + id + '/setup', { browser: owner.browser })).status, 404);
+  assert.equal((await request(path + '/' + id + '/devices', { ...owner, body: { hash: 'a'.repeat(64), deadline: Date.now() + 1000 } })).status, 409);
+  assert.equal((await tools(key.replace('mzc_', 'mz_'))).status, 403);
+  assert.equal((await tools(key.replace('mzc_', 'mza_'))).status, 403);
+  assert.equal((await exchange(key, { method: 'GET' })).status, 405);
+  assert.equal((await exchange(key, { authorization: 'Bearer ' + key })).status, 401);
+  assert.equal((await exchange(key.replace(user.id, other.id))).status, 401);
+  assert.equal((await exchange(key.slice(0, -43) + 'a'.repeat(43))).status, 401);
+  for (const form of ['grant_type=refresh_token', 'grant_type=client_credentials&scope=edit',
+    'grant_type=client_credentials&profileId=' + personal, 'grant_type=client_credentials&grant_type=client_credentials']) {
+    assert.equal((await exchange(key, { form })).status, 400);
+  }
+  assert.equal(row(id).renewedAt, undefined);
+  const first = await exchange(key);
+  assert.equal(first.status, 200);
+  assert.equal(first.headers['cache-control'], 'no-store');
+  assert.equal(first.headers.pragma, 'no-cache');
+  const access = first.data.access_token;
+  assert.match(access, /^mza_/u);
+  assert.equal(first.data.token_type, 'Bearer');
+  assert.equal(first.data.expires_in, 3600);
+  assert.equal(first.data.refresh_token, undefined);
+  assert.deepEqual(first.data.connection, { profileId: work, id, permission: 'read', autoSave: false, expiresAt: connection.expiresAt });
+  assert.equal((await exchange(access.replace('mza_', 'mzc_'))).status, 401);
+  assert.deepEqual((await tools(access)).data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'prepare_handoff']);
+  const lookup = memoryId => request('/mcp', { method: 'POST', token: access, body: {
+    jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_memory', arguments: { id: memoryId } } } });
+  assert.equal((await lookup(workNote)).data.result.structuredContent.memory.id, workNote);
+  assert.equal((await lookup(personalNote)).data.result.isError, true);
+  for (const value of [key, access]) assert.equal(JSON.stringify(row(id)).includes(value.slice(-43)), false);
+  const listed = await request(path, { browser: owner.browser });
+  assert.doesNotMatch(JSON.stringify(listed.data), /[Hh]ash|[Ss]ecret|accessTokens|mza_|mzc_/u);
+  t.mock.timers.tick(3_600_000);
+  assert.equal((await tools(access)).status, 403);
+  t.mock.timers.tick(28 * 86_400_000);
+  const second = await exchange(key);
+  assert.notEqual(second.data.access_token, access);
+  assert.equal(second.data.connection.expiresAt, Date.now() + 30 * 86_400_000);
+  assert.equal(row(id).accessTokens.length, 1);
+  t.mock.timers.tick(30 * 86_400_000);
+  assert.equal((await exchange(key)).status, 401);
+  assert.equal((await upgrade(id)).status, 409);
+});
+
+test('an owner can upgrade a bearer once without extending it, changing scope or reviving a revoked grant', async t => {
+  const { owner, path, request, create, upgrade, exchange, tools, row, client } = serviceFixture();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const bearer = { client: 'token', authentication: 'token', permission: 'edit' };
+  const original = (await create(bearer)).data;
+  const { id } = original.connection;
+  assert.equal(original.connection.canEnableRenewal, true);
+  assert.equal((await exchange(original.key.replace('mz_', 'mzc_'))).status, 401);
+  assert.equal((await upgrade(id, { browser: 'fixture=other' })).status, 409);
+  assert.equal((await upgrade(id, { requestOrigin: undefined })).status, 403);
+  assert.equal((await upgrade(id, { browser: undefined })).status, 401);
+  assert.equal((await upgrade(id, { body: { profileId: personal, permission: 'edit' } })).status, 400);
+  for (const fields of [{ client: 'agent' }, { project: true }, { deviceHashes: new Set(['abc']) }, { expiresAt: Date.now() }]) {
+    const testId = (await create(bearer)).data.connection.id;
+    Object.assign(row(testId), fields);
+    assert.equal((await upgrade(testId)).status, 409);
+  }
+  t.mock.timers.tick(29 * 86_400_000);
+  const { key, connection } = (await upgrade(id)).data;
+  assert.equal(connection.id, id);
+  assert.equal(connection.legacyExpiresAt, original.connection.expiresAt);
+  assert.equal((await upgrade(id)).status, 409);
+  const responses = await Promise.all([exchange(key), exchange(key)]);
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    assert.ok((await tools(response.data.access_token)).data.result.tools.some(tool => tool.name === 'edit_memory'));
+    assert.equal(response.data.connection.profileId, work);
+    assert.equal(response.data.connection.autoSave, false);
+  }
+  assert.equal((await tools(original.key)).status, 200);
+  t.mock.timers.tick(86_400_000);
+  assert.equal((await tools(original.key)).status, 403);
+  const active = (await exchange(key)).data.access_token;
+  assert.equal((await tools(active)).status, 200);
+  // Revoke after validation and before the conditional write.
+  const send = client.send;
+  let revoke = true;
+  client.send = async command => {
+    if (revoke && command instanceof UpdateCommand && command.input.ExpressionAttributeValues[':tokens']) {
+      revoke = false;
+      assert.equal((await request(path + '/' + id, { ...owner, method: 'DELETE' })).status, 204);
+    }
+    return send(command);
+  };
+  assert.equal((await exchange(key)).status, 401);
+  assert.equal((await tools(active)).status, 403);
+  assert.equal((await upgrade(id)).status, 409);
+  assert.ok(row(id).revokedAt);
 });

@@ -14,6 +14,7 @@ import { token, digest, verifyPassword, hashPassword, browserToken, agentToken, 
   SESSION_SECONDS, INVITE_MS, GRANT_MS } from './security.js';
 import { contentKey, recallSample, recallQuestion, sampleResult } from './workspace-records.js';
 import { serveHostedMcp, serveMcp } from './mcp.js';
+import { installation, issueAccessToken } from './service-connection.js';
 import { activeRemoteConnection, authorizedRemoteConnection, setupReference, publicConnection, remoteMcpPath, remoteMetadataPath } from './remote-connection.js';
 
 const root = new URL('../public/', import.meta.url);
@@ -101,8 +102,7 @@ function parse(schema, value) {
   throw new HttpError(400, field ? `Check ${String(field)}. ${issue.message}` : 'Check the request fields.');
 }
 
-async function readJson(request, limit = maxBytes) {
-  assert(request.headers['content-type']?.split(';')[0].trim() === 'application/json', 415, 'Use application/json.');
+async function readBody(request, limit) {
   assert(Number(request.headers['content-length'] ?? 0) <= limit, 413, 'The request is too large.');
   const chunks = [];
   let size = 0;
@@ -111,8 +111,14 @@ async function readJson(request, limit = maxBytes) {
     assert(size <= limit, 413, 'The request is too large.');
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+async function readJson(request, limit = maxBytes) {
+  assert(request.headers['content-type']?.split(';')[0].trim() === 'application/json', 415, 'Use application/json.');
+  const body = await readBody(request, limit);
   try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
   } catch {
     throw new HttpError(400, 'The request needs valid UTF-8 JSON.');
   }
@@ -208,8 +214,28 @@ async function serveDesktopApi(request, response, url, hosted) {
   return send(response, 200, { memory: desktopMemory.parse(memory) });
 }
 
+async function serviceToken(request, response, url, hosted) {
+  response.setHeader('Pragma', 'no-cache');
+  if (request.method !== 'POST') {
+    response.setHeader('Allow', 'POST');
+    return send(response, 405, { error: 'invalid_request' });
+  }
+  if (url.search || request.headers['content-type']?.split(';')[0].trim() !== 'application/x-www-form-urlencoded') {
+    return send(response, 400, { error: 'invalid_request' });
+  }
+  const form = new URLSearchParams((await readBody(request, 1024)).toString('utf8'));
+  if (form.size !== 1 || !form.has('grant_type')) return send(response, 400, { error: 'invalid_request' });
+  if (form.get('grant_type') !== 'client_credentials') return send(response, 400, { error: 'unsupported_grant_type' });
+  const result = await issueAccessToken(hosted, request.headers.authorization);
+  if (!result) {
+    response.setHeader('WWW-Authenticate', 'Basic realm="Memrize agent"');
+    return send(response, 401, { error: 'invalid_client' });
+  }
+  return send(response, result.error ? 429 : 200, result);
+}
+
 async function remoteMcp(request, response, hosted, deviceOnly = false) {
-  const bearer = /^Bearer (mz|mzd)_([a-f0-9-]{36})\.([a-f0-9-]{36}\.[\w-]{43})$/iu.exec(request.headers.authorization ?? '');
+  const bearer = /^Bearer (mz|mzd|mza)_([a-f0-9-]{36})\.([a-f0-9-]{36}\.[\w-]{43})$/iu.exec(request.headers.authorization ?? '');
   if (deviceOnly && bearer?.[1] !== 'mzd') {
     response.setHeader('WWW-Authenticate', 'Bearer realm="memrize.ai devices"');
     throw new HttpError(401, 'Pair this device in memrize.ai.');
@@ -228,7 +254,7 @@ async function remoteMcp(request, response, hosted, deviceOnly = false) {
   }
   const store = hosted.store(subject);
   const connectionKey = bearer ? bearer[3] : request.headers['x-memory-connection'];
-  const authentication = bearer ? (bearer[1] === 'mzd' ? 'device' : 'token') : 'oauth';
+  const authentication = bearer ? { mz: 'token', mzd: 'device', mza: 'access' }[bearer[1].toLowerCase()] : 'oauth';
   const canRead = () => authorizedRemoteConnection(store, connectionKey, authentication);
   const connection = await canRead();
   assert(connection, 403, 'Use an active connection from Agent connections in the workspace.');
@@ -241,17 +267,27 @@ async function remoteConnections(request, response, parts, store, user, remote, 
   }
   if (parts.length === 2 && request.method === 'POST') {
     const input = parse(remoteConnectionInput, await readJson(request));
+    if (input.client === 'service') assert(request.headers.origin === new URL(remote.resource).origin, 403, 'Approve renewal from your workspace.');
     assert(await store.profile(user.id, input.profileId), 404, 'Profile not found.');
     const key = token();
     const connection = await store.createRemoteConnection(input, digest(key), now, now + GRANT_MS);
     assert(connection, 409, 'Try creating the connection again.');
+    if (input.client === 'service') return send(response, 201, installation(connection, user.id, key, request.headers.origin));
     return send(response, 201, {
       connection: publicConnection(connection), key: `${input.authentication === 'token' ? 'mz_' + user.id + '.' : ''}${connection.id}.${key}`, setup: { ...remote.setup, reference: setupReference(connection) },
     });
   }
+  if (parts.length === 4 && parts[3] === 'renewal' && request.method === 'POST') {
+    assert(request.headers.origin === new URL(remote.resource).origin, 403, 'Approve renewal from your workspace.');
+    parse(z.strictObject({}), await readJson(request));
+    const key = token();
+    const connection = await store.enableRenewal(parse(id, parts[2]), digest(key), Date.now());
+    assert(connection, 409, 'Choose an active, unpaired bearer connection.');
+    return send(response, 201, installation(connection, user.id, key, request.headers.origin));
+  }
   if (parts.length === 4 && parts[3] === 'setup' && request.method === 'GET') {
     const connection = await store.remoteConnection(parse(id, parts[2]));
-    assert(activeRemoteConnection(connection), 404, 'This connection is unavailable.');
+    assert(activeRemoteConnection(connection) && connection.authentication !== 'client_credentials', 404, 'This connection is unavailable.');
     return send(response, 200, { connection: publicConnection(connection), setup: { ...remote.setup, reference: setupReference(connection) } });
   }
   if (parts.length === 4 && parts[3] === 'devices' && request.method === 'POST') {
@@ -345,6 +381,7 @@ export function createApp(defaultStore, { hosted } = {}) {
             scopes_supported: ['openid', `${hosted.remote.resource}/connect`], bearer_methods_supported: ['header'],
           });
         }
+        if (hosted.remote && path === '/oauth/token') return await serviceToken(request, response, url, hosted);
         if (hosted.remote && path === remoteMcpPath + '/device') return await remoteMcp(request, response, hosted, true);
         if (hosted.remote && path === remoteMcpPath) return await remoteMcp(request, response, hosted);
         if (method === 'GET' && path === '/.well-known/memory-workspace') {

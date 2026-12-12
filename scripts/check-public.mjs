@@ -108,6 +108,12 @@ for (const path of ['/login', '/signup', '/verify-email', '/forgot-password', '/
 }
 assert.equal((await check('/app', 303)).headers.get('location'), '/login');
 for (const path of ['/api/profiles', '/api/agent/profile', '/mcp']) await check(path, 401);
+await check('/oauth/token', 405);
+const privateGrant = await fetch(origin + '/oauth/token', { method: 'POST', redirect: 'error',
+  body: new URLSearchParams({ grant_type: 'client_credentials' }), signal: AbortSignal.timeout(15000) });
+assert.equal(privateGrant.status, 401);
+assert.equal(privateGrant.headers.get('cache-control'), 'no-store');
+assert.deepEqual(await privateGrant.json(), { error: 'invalid_client' });
 const metadata = await (await check('/.well-known/oauth-protected-resource/mcp', 200)).json();
 assert.equal(metadata.resource, origin + '/mcp');
 const source = Buffer.from(await (await check('/download/memeriz.zip', 200)).arrayBuffer());

@@ -49,6 +49,7 @@ For project hooks or other clients, sign in and choose **Agent connections → N
 | ChatGPT desktop with site tools | Open the setup prompt in the built-in browser, choose a profile, and select **Share in this tab**. |
 | Other agents with a network-enabled macOS or Linux shell | The cloud prompt can start a one-hour MCP session inside the current chat. Approve the profile and permissions in your browser. |
 | Strands Stash or another remote MCP client | Choose **Other MCP client / Stash** and configure its Streamable HTTP endpoint and bearer token. |
+| Background service with a secure credential store | Choose **Background service · automatic renewal** for [one-hour access tokens](docs/agents.md#connect-a-background-service) scoped to one profile. |
 | Text-only chat | Open a memory, choose **Copy for chat**, and paste that note into the conversation. |
 
 Choose **Test memory** on a connection and paste the question into a fresh agent chat to verify recall. Project hooks can capture standalone facts and preferences. [Agent setup and permissions](docs/agents.md)

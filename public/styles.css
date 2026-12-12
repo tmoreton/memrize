@@ -151,7 +151,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 .empty { padding: 65px 18px; text-align: center; }
 .empty strong { display: block; font: 400 26px/1.2 var(--serif); letter-spacing: -.04em; margin-bottom: 7px; }
 .empty p { color: var(--muted); line-height: 1.5; }
-.connection-row { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.connection-row { grid-template-columns: minmax(230px, 1fr) auto; align-items: center; }
 .connection-details { overflow-wrap: anywhere; }
 .connection-info { display: flex; gap: 4px 9px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin-top: 5px; }
 .connection-status { color: var(--positive); }
@@ -209,9 +209,13 @@ dialog::backdrop { background: var(--overlay); }
 .setup-details > div { display: grid; gap: 12px; padding-block: 12px 0; }
 .connection-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
 .connection-list { container-type: inline-size; }
-@container (max-width: 640px) {
+@container (max-width: 710px) {
   .connection-row { grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 12px; }
   .connection-actions { justify-content: flex-start; }
+}
+@media (max-width: 520px) {
+  .page-content:has(#connections-page:not([hidden])) .page-heading { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .page-content:has(#connections-page:not([hidden])) #page-description { grid-row: 2; }
 }
 .setup-instructions { display: grid; gap: 18px; min-width: 0; }
 #page-title:focus { outline: 0; }

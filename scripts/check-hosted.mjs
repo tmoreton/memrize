@@ -60,20 +60,39 @@ try {
   const work = profiles.find(p => p.name === 'Work');
   assert.ok(work && profiles.some(p => p.name === 'Personal'));
   const path = '/profiles/' + work.id;
-  async function agent(permission, profileId = work.id, autoSave) {
+  async function agent(permission, profileId = work.id, autoSave, upgrade = false) {
     const { key, connection } = await api('/remote-connections', 'POST', {
-      profileId, label: 'Smoke ' + permission, permission, autoSave, authentication: 'token',
+      profileId, label: 'Smoke ' + permission, permission, autoSave, authentication: 'token', client: 'token',
     });
     const revoke = () => api('/remote-connections/' + connection.id, 'DELETE');
     cleanup.push(revoke);
+    let access = key;
+    let exchange;
+    if (upgrade) {
+      const service = await api('/remote-connections/' + connection.id + '/renewal', 'POST', {});
+      const split = service.key.lastIndexOf('.');
+      const auth = Buffer.from(service.key.slice(0, split) + ':' + service.key.slice(split + 1)).toString('base64');
+      exchange = () => fetch(origin + '/oauth/token', { method: 'POST', redirect: 'error', headers: { Authorization: 'Basic ' + auth },
+        body: new URLSearchParams({ grant_type: 'client_credentials' }) });
+      for (let i = 0; i < 2; i++) {
+        const response = await exchange();
+        assert.equal(response.status, 200);
+        const grant = await response.json();
+        assert.equal(grant.connection.id, connection.id);
+        assert.equal(grant.connection.profileId, profileId);
+        assert.equal(grant.scope, permission);
+        assert.ok(grant.access_token.startsWith('mza_') && grant.access_token !== access);
+        access = grant.access_token;
+      }
+    }
     const client = new Client({ name: 'memeriz-live-check', version: '1.0' });
     await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', origin), {
-      requestInit: { headers: { Authorization: 'Bearer ' + key } },
+      requestInit: { headers: { Authorization: 'Bearer ' + access } },
     }));
     cleanup.push(() => client.close());
-    return { client, revoke, id: connection.id };
+    return { client, revoke, id: connection.id, exchange };
   }
-  const { client: reader, revoke, id: readerId } = await agent('read');
+  const { client: reader, revoke, id: readerId, exchange } = await agent('read', work.id, false, true);
   const { client: writer, id: writerId } = await agent('edit');
   const { profile: evaluation } = await api('/profiles', 'POST', { name: 'Recall evaluation' });
   const evaluationPath = '/profiles/' + evaluation.id + '/memories';
@@ -234,6 +253,8 @@ try {
   await revoke();
   assert.ok(!(await api('/remote-connections')).connections.some(connection => connection.id === readerId));
   await assert.rejects(reader.listTools());
+  assert.equal((await exchange()).status, 401);
+  console.log('Renewed twice with unchanged scope. Revocation blocked both the access token and the installation credential.');
   assert.equal((await search(paired[1], question)).structuredContent.results[0]?.id, workSave.id);
   // Let these records age out of the recent-write fallback to exercise actual index retrieval.
   await new Promise(resolve => setTimeout(resolve, Math.max(0, seededAt + 65000 - Date.now())));

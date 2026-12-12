@@ -205,13 +205,49 @@ export class DynamoStore {
 
   remoteConnection(id) { return this.read(remoteKey(id)); }
 
+  async updateConnection(id, update) {
+    try {
+      const response = await this.client.send(new UpdateCommand({
+        TableName: this.table, Key: this.key(remoteKey(id)), ReturnValues: 'ALL_NEW', ...update,
+      }));
+      return fields(response.Attributes);
+    } catch (error) {
+      if (canceled(error)) return null;
+      throw error;
+    }
+  }
+
+  enableRenewal(id, clientHash, now) {
+    // Only owner-created, unpaired bearer connections can be upgraded. Keep the original deadline.
+    return this.updateConnection(id, {
+      ConditionExpression: 'attribute_not_exists(revokedAt) AND expiresAt > :now AND #client = :token AND #auth = :token AND attribute_not_exists(deviceHashes) AND attribute_not_exists(#project)',
+      UpdateExpression: 'SET legacyTokenHash = tokenHash, legacyExpiresAt = expiresAt, tokenHash = :hash, #client = :service, #auth = :credentials',
+      ExpressionAttributeNames: { '#client': 'client', '#auth': 'authentication', '#project': 'project' },
+      ExpressionAttributeValues: { ':now': now, ':token': 'token', ':hash': clientHash, ':service': 'service', ':credentials': 'client_credentials' },
+    });
+  }
+
+  renewConnection(connection, accessTokens, now, expiresAt) {
+    const version = connection.renewalVersion ?? 0;
+    return this.updateConnection(connection.id, {
+      ConditionExpression: 'attribute_not_exists(revokedAt) AND expiresAt > :now AND #auth = :credentials AND tokenHash = :hash AND profileId = :profile AND #permission = :permission AND '
+        + (version ? 'renewalVersion = :version' : 'attribute_not_exists(renewalVersion)'),
+      UpdateExpression: 'SET accessTokens = :tokens, renewedAt = :now, expiresAt = :expires, renewalVersion = :next',
+      ExpressionAttributeNames: { '#auth': 'authentication', '#permission': 'permission' },
+      ExpressionAttributeValues: { ':now': now, ':expires': expiresAt, ':credentials': 'client_credentials', ':hash': connection.tokenHash,
+        ':profile': connection.profileId, ':permission': connection.permission, ':tokens': accessTokens, ':next': version + 1,
+        ...(version && { ':version': version }) },
+    });
+  }
+
   async approveDevice(id, hash, now) {
     try {
       await this.client.send(new UpdateCommand({
         TableName: this.table, Key: this.key(remoteKey(id)),
-        ConditionExpression: 'attribute_exists(sk) AND attribute_not_exists(revokedAt) AND expiresAt > :now AND (attribute_not_exists(deviceHashes) OR contains(deviceHashes, :hash) OR size(deviceHashes) < :limit)',
+        ConditionExpression: 'attribute_exists(sk) AND attribute_not_exists(revokedAt) AND expiresAt > :now AND (attribute_not_exists(#auth) OR #auth <> :service) AND (attribute_not_exists(deviceHashes) OR contains(deviceHashes, :hash) OR size(deviceHashes) < :limit)',
+        ExpressionAttributeNames: { '#auth': 'authentication' },
         UpdateExpression: 'ADD deviceHashes :device',
-        ExpressionAttributeValues: { ':now': now, ':hash': hash, ':device': new Set([hash]), ':limit': 32 },
+        ExpressionAttributeValues: { ':now': now, ':hash': hash, ':device': new Set([hash]), ':limit': 32, ':service': 'client_credentials' },
       }));
       return true;
     } catch (error) {
