@@ -1,3 +1,7 @@
+import { teamWorkspace } from './teams.js';
+import { backupDialog } from './backup.js';
+import { discovery } from './discovery.js';
+import { sourceDialog } from './sources.js';
 import { skillRows, skillFromText, skillFromFolder, encodeSkillText, decodeSkillFile } from './skill-bundle.js';
 import { sameCaption, splitSources, titleFromBody } from './memory-text.js';
 import { statuses, memoryGraph, profileExport, planImport, importRelationships } from './memory-graph.js';
@@ -10,6 +14,9 @@ const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
 const app = { profiles: [], profileId: null, page: 'memories', view: 'graph', items: [], skillPins: [], visibleCount: 16, nextOffset: null, hosted: false, desktop: false, remote: false };
 const files = fileWorkspace({ panel: $('#files-panel'), api, element, button, dialog, field, select, input, copyField,
   currentProfile, notice, downloadFile, loadMemory, open: openFile });
+const tools = { api, element, button, dialog, field, input, select, copyField, notice, currentProfile, downloadFile };
+const teams = teamWorkspace({ ...tools, panel: $('#teams-page'), filesEnabled: () => app.files });
+const discover = discovery({ ...tools, loadMemory, openFile, refreshList, dateLong: value => dateLong.format(value) });
 const map = memoryMap($('#map'), row => {
   if (row.resource) return openFile(row.resource);
   if (row.kind === 'Skill') return void loadSkill(row.versions, row.selected);
@@ -109,7 +116,7 @@ async function openWorkspace(user) {
   $('#avatar').textContent = user.email.slice(0, 2).toUpperCase();
   $('#invite-nav').hidden = user.role !== 'admin';
   $('#connections-nav').hidden = app.hosted && !app.desktop && !app.remote;
-  $('#files-view').hidden = !app.files;
+  $('#files-view').hidden = $('#workspace-search').hidden = $('#transfer-tools').hidden = !app.files;
   $('#auth').hidden = true;
   $('#workspace').hidden = false;
   notice('');
@@ -144,6 +151,8 @@ function renderNavigation() {
     if (app.page === 'memories' && profile.id === app.profileId) item.setAttribute('aria-current', 'page');
     return item;
   }));
+  if (app.page === 'teams') $('#teams-nav').setAttribute('aria-current', 'page');
+  else $('#teams-nav').removeAttribute('aria-current');
   if (app.page === 'connections') $('#connections-nav').setAttribute('aria-current', 'page');
   else $('#connections-nav').removeAttribute('aria-current');
 }
@@ -153,18 +162,23 @@ function showPage() {
   const setup = app.page === 'setup';
   $('#file-menu').open = false;
   $('#setup-page').hidden = !setup;
-  $('#page-action').hidden = setup;
-  $('#page-title').textContent = setup ? 'Connect your agent' : memories ? currentProfile()?.name ?? 'Profiles' : 'Agent connections';
+  const team = app.page === 'teams';
+  $('#teams-page').hidden = !team;
+  $('#page-action').hidden = setup || team;
+  $('#page-title').textContent = team ? 'Teams' : setup ? 'Connect your agent' : memories ? currentProfile()?.name ?? 'Profiles' : 'Agent connections';
   document.title = $('#page-title').textContent + ' · memrize.ai';
   const helperOnly = app.desktop && !app.remote;
-  $('#page-description').textContent = setup ? 'Choose where to use your memories.' : memories ? 'Memories and skills shared with your agents.'
+  $('#page-description').textContent = team ? 'Share selected work and review activity.' : setup ? 'Choose where to use your memories.' : memories ? 'Memories and skills shared with your agents.'
     : helperOnly ? 'Share one profile with Codex or Claude Code.' : 'Choose a profile for each connection.';
   $('#page-action-label').textContent = memories ? 'New memory' : helperOnly ? 'Manage access' : 'New connection';
   $('#memories-page').hidden = !memories;
   $('#connections-page').hidden = app.page !== 'connections';
   resetView();
   renderNavigation();
-  if (memories) void renderProfileAccess();
+  if (memories) {
+    void renderProfileAccess();
+    void discover.check();
+  }
 }
 
 function resetView() {
@@ -179,6 +193,8 @@ function resetView() {
   app.statusEnd = 0;
   app.fileGraph = null;
   files.clear();
+  teams.clear();
+  discover.clear();
   map.clear();
   $('#map').hidden = $('#map-hint').hidden = $('#memory-list').hidden = $('#more').hidden = true;
   $('#memory-list').replaceChildren();
@@ -1568,6 +1584,36 @@ function openConnections() {
   void refreshConnections();
 }
 $('#connections-nav').addEventListener('click', openConnections);
+$('#teams-nav').addEventListener('click', () => {
+  app.page = 'teams';
+  setMenu(false);
+  notice('');
+  showPage();
+  $('#page-title').focus();
+  void teams.show();
+});
+$('#backup').addEventListener('click', () => {
+  $('#file-menu').open = false;
+  backupDialog({ ...tools, profile: currentProfile(), restored(profile) {
+    app.profiles.push(profile);
+    $('#dialog').close();
+    changeProfile(profile.id);
+  } });
+});
+$('#sync-sources').addEventListener('click', () => {
+  $('#file-menu').open = false;
+  const cleanup = sourceDialog({ ...tools, openFile, refreshList });
+  activeDialog.cleanup = cleanup;
+});
+$('#workspace-search').addEventListener('click', () => discover.search($('#search').value));
+$('#review-links').addEventListener('click', () => discover.review());
+document.addEventListener('keydown', event => {
+  if (app.page === 'memories' && app.files && !$('#workspace').hidden && !$('#dialog').open
+      && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    discover.search($('#search').value);
+  }
+});
 async function skipSetup(event) {
   const skip = event.currentTarget;
   skip.disabled = true;

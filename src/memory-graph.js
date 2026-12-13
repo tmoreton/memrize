@@ -38,11 +38,12 @@ const stale = { error: 'The memory or permission changed. Reopen the note and tr
 
 // Graph changes share one conditional transaction with their backlinks. Neither
 // version nor graphVersion comes from the caller. Both guard the read/modify/write.
-export async function changeGraph(store, profile, id, input, auth) {
+export async function changeGraph(store, profile, id, input, auth, reviewed) {
   let changes;
   if (input.action === 'status') {
     const row = await store.memory(profile, id, true);
     if (!row) return missing;
+    if (reviewed && !reviewed(row)) return stale;
     if (derived.has(row.status)) return { error: 'Remove the conflict or replacement link first.', code: 409 };
     if ((row.status ?? 'active') === input.status) return { ok: true, unchanged: true };
     changes = [metadata(row, row.links ?? [], input.status)];
@@ -53,6 +54,7 @@ export async function changeGraph(store, profile, id, input, auth) {
     const rows = await rowsById(store, profile, [from, to]);
     const source = rows.get(from), target = rows.get(to);
     if (!source || !target) return missing;
+    if (reviewed && !reviewed(source, target)) return stale;
     const adding = action === 'link';
     const exists = source.links?.some(e => sameEdge(e, edge)) ?? false;
     if (exists !== (target.links?.some(e => sameEdge(e, edge)) ?? false)) return stale;
@@ -93,7 +95,7 @@ function snippet(row) {
 const ignored = new Set(('this that with from uses using used have will they more should their before after about ' +
   'your what when where need must been into here only prefer note memory project team decision work profile workflow ' +
   'fact preference same saved update latest repository requires every').split(' '));
-function keywords(text) {
+export function keywords(text) {
   return new Set((text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}_-]{2,}/gu) ?? [])
     .filter(word => !ignored.has(word) && /\p{L}/u.test(word)));
 }

@@ -1,11 +1,14 @@
 import { fork } from 'node:child_process';
 import { extname, resolve } from 'node:path';
+import { blockBytes, digest } from './file-storage.js';
 import { candidateTerms, searchTerms } from './workspace-records.js';
 
+export const maxFileBytes = 16 * 1024 * 1024;
 const textTypes = new Set(('txt md markdown mdx rst csv tsv log json jsonl ndjson yaml yml toml ini xml html htm css scss ' +
   'js jsx ts tsx cjs mjs py rb php go rs swift java kt c cc cpp h hpp cs sql sh bash zsh ps1 lua r scala diff patch').split(' '));
 const types = new Map([
   ['application/pdf', 'pdf'],
+  ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'pptx'],
   ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx'],
   ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx'],
   ['application/json', 'json'], ['application/xml', 'xml'], ['text/csv', 'csv'],
@@ -81,14 +84,14 @@ async function vectorFor(embed, text, deadline = Date.now() + 2500) {
 function documentType(name, mime) {
   const extension = extname(name).toLowerCase().slice(1);
   const type = (mime ?? '').split(';')[0].trim().toLowerCase();
-  return ['docx', 'xlsx', 'pdf'].includes(extension) || textTypes.has(extension) ? extension :
+  return ['docx', 'xlsx', 'pdf', 'pptx'].includes(extension) || textTypes.has(extension) ? extension :
     (types.get(type) ?? (type.startsWith('text/') ? 'txt' : null));
 }
 
 // Downloads can return the original text with all indentation, line breaks
 // and the UTF-8 byte order mark intact, even if the search index was clipped.
 export function plainTextDocument({ name, mime, bytes }) {
-  if (!textTypes.has(documentType(name, mime)) || !bytes || bytes.length > 3 * 1024 * 1024) return null;
+  if (!textTypes.has(documentType(name, mime)) || !bytes || bytes.length > maxFileBytes) return null;
   try {
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     return /[\x00-\x08\x0e-\x1f]/u.test(text) ? null : text;
@@ -97,20 +100,47 @@ export function plainTextDocument({ name, mime, bytes }) {
   }
 }
 
-export async function indexDocument({ name, mime, bytes }, embed) {
+// MCP offsets count UTF-16 code units. Keep sparse UTF-8 byte positions
+// so text reads do not download or decode a large file on each page.
+export function revisionBounds(file, bytes) {
+  const checksums = [];
+  for (let i = 0; i < bytes.length; i += blockBytes) {
+    checksums.push(digest(bytes.subarray(i, i + blockBytes)));
+  }
+  const text = plainTextDocument({ ...file, bytes });
+  if (text === null) return { checksums };
+  const offsets = [[0, 0]];
+  let start = 0, position = 0;
+  while (start < text.length) {
+    let end = Math.min(start + 32768, text.length);
+    if (/[\uD800-\uDBFF]/u.test(text[end - 1])) end--;
+    position += Buffer.byteLength(text.slice(start, end));
+    offsets.push([end, position]);
+    start = end;
+  }
+  return { checksums, offsets };
+}
+
+export async function indexDocument({ name, mime, bytes, ocrPages, ocrTruncated }, embed) {
   const format = documentType(name, mime);
   const metadata = { summary: 'File name only. No searchable text was extracted.', chunks: [], truncated: false };
-  if (!format || !bytes?.length || bytes.length > 3 * 1024 * 1024) return metadata;
-  const result = await extract(format, bytes).catch(() => null);
+  if ((!format && !ocrPages) || !bytes?.length || bytes.length > maxFileBytes) return metadata;
+  const result = ocrPages
+    ? { chunks: ocrPages.map((page, i) => ({ text: page.trim(), location: 'OCR · Page ' + (i + 1) }))
+        .filter(page => page.text), truncated: Boolean(ocrTruncated) }
+    : await extract(format, bytes).catch(() => null);
   if (!result?.chunks?.length) return metadata;
   const { chunks, truncated } = result;
   const summary = summarize(chunks);
   if (embed) {
     // Limit simultaneous Titan requests, including for documents with many pages.
-    const deadline = Date.now() + 4500;
-    for (let i = 0; i < chunks.length && Date.now() < deadline; i += 3) {
-      await Promise.all(chunks.slice(i, i + 3).map(async chunk => {
-        const vector = await vectorFor(embed, chunk.text, deadline);
+    // Sample across the document under the same eight-request budget.
+    const selected = chunks.length <= 8 ? chunks :
+      Array.from({ length: 8 }, (_, i) => chunks[Math.round(i * (chunks.length - 1) / 7)]);
+    const deadline = Date.now() + 3500;
+    for (let i = 0; i < selected.length && Date.now() < deadline; i += 3) {
+      await Promise.all(selected.slice(i, i + 3).map(async chunk => {
+        const vector = await vectorFor(embed, chunk.text.slice(0, 3200), deadline);
         if (vector) chunk.vector = vector;
       }));
     }
@@ -138,7 +168,7 @@ function excerpt(text, index) {
 // Callers supply only the revisions the current profile is authorized to read.
 // Keep the strongest citation per revision and never return stored embeddings.
 export async function searchDocuments(documents, query, embed) {
-  const term = query.trim().toLowerCase();
+  const term = query.trim().replace(/\s+/gu, ' ').toLowerCase();
   if (!term) return [];
   const groups = searchTerms(term).map(word => candidateTerms([word]));
   const vector = embed && documents.some(doc => doc.chunks?.some(chunk => chunk.vector))
@@ -146,8 +176,24 @@ export async function searchDocuments(documents, query, embed) {
   const results = [];
   for (const { id, version, name, chunks } of documents) {
     let best;
+    // Check the seams without storing duplicate text or embedding it twice.
+    // Long unbroken words can span two chunks of the same line.
+    for (let i = 1; i < (chunks?.length ?? 0) && term.length > 1; i++) {
+      const a = chunks[i - 1], b = chunks[i];
+      const spaced = term.includes(' ');
+      if (!spaced && a.location !== b.location) continue;
+      const left = a.text.slice(-320).replace(/\s+/gu, ' ');
+      const text = left + (spaced ? ' ' : '') + b.text.slice(0, 320).replace(/\s+/gu, ' ');
+      const exact = text.toLowerCase().indexOf(term, Math.max(0, left.length - term.length + 1));
+      if (exact >= 0 && exact < left.length) {
+        const location = a.location === b.location ? a.location : a.location + ' → ' + b.location;
+        best = { id, version, excerpt: excerpt(text, exact), location, score: 3 };
+        break;
+      }
+    }
     for (const chunk of [...(chunks ?? []), { text: name, location: 'File name' }]) {
-      const lower = chunk.text.toLowerCase();
+      const text = chunk.text.replace(/\s+/gu, ' ');
+      const lower = text.toLowerCase();
       const exact = lower.indexOf(term);
       let focus = exact, matches = 0;
       for (const variants of groups) {
@@ -161,7 +207,7 @@ export async function searchDocuments(documents, query, embed) {
       if (exact < 0 && coverage < 2 / 3 && similarity < 0.43) continue;
       const score = (exact >= 0 ? 2 : 0) + coverage + Math.max(0, similarity);
       if (!best || score > best.score) {
-        best = { id, version, excerpt: excerpt(chunk.text, focus), location: chunk.location, score };
+        best = { id, version, excerpt: excerpt(text, focus), location: chunk.location, score };
       }
     }
     if (best) results.push(best);

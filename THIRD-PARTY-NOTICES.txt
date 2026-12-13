@@ -49,3 +49,22 @@ sax
 https://github.com/isaacs/sax-js
 Blue Oak Model License 1.0.0
 https://blueoakcouncil.org/license/1.0.0
+
+Tesseract.js, Tesseract.js Core and English language data
+https://github.com/naptha/tesseract.js
+https://github.com/naptha/tesseract.js-core
+https://github.com/naptha/tessdata
+Apache License 2.0, reproduced in LICENSE.
+The Tesseract.js distribution includes the following additional notices:
+/*!
+ * The buffer module from node.js, for the browser.
+ *
+ * @author   Feross Aboukhadijeh <https://feross.org>
+ * @license  MIT
+ */
+
+/*! ieee754. BSD-3-Clause License. Feross Aboukhadijeh <https://feross.org/opensource> */
+
+/*! regenerator-runtime -- Copyright (c) 2014-present, Facebook, Inc. -- license (MIT): https://github.com/facebook/regenerator/blob/main/LICENSE */
+
+/** @license zlib.js 2012 - imaya [ https://github.com/imaya/zlib.js ] The MIT License */

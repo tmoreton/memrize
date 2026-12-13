@@ -43,7 +43,24 @@ const count = (n, singular, plural = singular + 's') => n + ' ' + (n === 1 ? sin
 const size = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.ceil(n / 1024) + ' KiB' : +(n / 1048576).toFixed(2) + ' MiB';
 const caption = ref => (ref.role === 'generated' ? 'Generated' : 'Referenced') + ' v' + ref.version;
 const retirement = days => days ? 'Keep for ' + days + ' days' : 'Keep until deleted';
-const maxFileBytes = 3 * 1024 * 1024;
+const maxFileBytes = 16 * 1024 * 1024;
+const imageType = file => ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.mime);
+const ocrType = file => imageType(file) || file.mime === 'application/pdf' || /\.(?:pdf|png|jpe?g|webp|gif)$/iu.test(file.name);
+const decode = data => Uint8Array.from(atob(data), c => c.charCodeAt(0));
+async function digest(bytes) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(hash, n => n.toString(16).padStart(2, '0')).join('');
+}
+
+// Retry only reads and idempotent part writes. Never duplicate a publication.
+async function retry(send) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await send(); } catch (error) {
+      if (attempt >= 2 || (error.status && error.status < 500 && ![409, 429].includes(error.status))) throw error;
+      await new Promise(resolve => setTimeout(resolve, 300 * 2 ** attempt));
+    }
+  }
+}
 
 function encode(bytes) {
   let text = '';
@@ -54,9 +71,9 @@ function encode(bytes) {
 // A bounded, non-executable table preview, including quoted delimiters and newlines.
 function csvRows(text) {
   const rows = [];
-  let quoted = false, row = [], value = '';
-  const add = () => { if (row.length < 24) row.push(value); value = ''; };
-  for (let i = 0; i < text.length && rows.length < 60; i++) {
+  let quoted = false, row = [], value = '', partial = false, i = 0;
+  const add = () => { if (row.length < 24) row.push(value); else partial = true; value = ''; };
+  for (; i < text.length && rows.length < 60; i++) {
     const c = text[i];
     if (c === '"') {
       if (quoted && text[i + 1] === '"') { value += '"'; i++; }
@@ -66,7 +83,7 @@ function csvRows(text) {
     else if (c !== '\r') value += c;
   }
   if (value || row.length) { add(); rows.push(row); }
-  return rows;
+  return { rows, partial: partial || i < text.length };
 }
 
 export function fileWorkspace({ panel, api, element: el, button, dialog, field, select, input,
@@ -137,7 +154,7 @@ export function fileWorkspace({ panel, api, element: el, button, dialog, field, 
       const path = base();
       if (target.kind === 'File') {
         const data = await api(path + '/files/' + target.id);
-        if (ticket === generation) fileDetail(content, data, target.version);
+        if (ticket === generation) fileDetail(content, data, target);
       } else {
         const [{ conversation }, data] = await Promise.all([api(path + '/conversations/' + target.id), api(path + '/files')]);
         if (ticket !== generation) return;
@@ -176,12 +193,14 @@ export function fileWorkspace({ panel, api, element: el, button, dialog, field, 
       }
       for (const item of items) {
         const file = item.kind === 'File';
+        const message = !file && item.messages.find(m => m.match);
         const description = file ? ['v' + item.version, size(item.size), item.truncated && 'Partially indexed',
           item.excerpt ? item.location : item.summary] :
-          [count(item.messages.length, 'message'), item.source, item.messages.at(-1)?.text];
+          [count(item.messages.length, 'message'), item.source, message?.text ?? item.messages.at(-1)?.text];
         const title = file ? item.name : item.title;
         results.append(el('button', { type: 'button', class: 'library-item', 'data-kind': item.kind,
-          click: () => show({ kind: item.kind, id: item.id }) },
+          click: () => show({ kind: item.kind, id: item.id, query: query.trim(),
+            messageId: message?.id, ...(item.excerpt && { excerpt: item.excerpt, location: item.location, version: item.version }) }) },
           el('span', { class: 'file-symbol', 'aria-hidden': 'true' }),
           el('span', { class: 'file-caption' }, el('strong', {}, title),
             el('span', { class: 'muted' }, description.filter(Boolean).join(' · ')),
@@ -275,11 +294,12 @@ export function fileWorkspace({ panel, api, element: el, button, dialog, field, 
 
   function renderPage(page, file, bytes, text) {
     const mime = file.mime?.toLowerCase().split(';')[0];
-    if (['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mime)) {
+    if (imageType(file)) {
       imageUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
       const image = el('img', { alt: file.name, src: imageUrl });
       image.addEventListener('error', () => page.replaceChildren(hint('Image preview unavailable.')));
       page.append(image);
+      if (file.ocr && text) page.append(el('pre', {}, text));
       return;
     }
     if (!text) {
@@ -291,20 +311,69 @@ export function fileWorkspace({ panel, api, element: el, button, dialog, field, 
     const part = text.slice(0, 80000);
     if (/\.csv$/iu.test(file.name) || mime === 'text/csv') {
       const table = el('table', { 'aria-label': 'CSV preview' });
-      for (const [i, record] of csvRows(part).entries()) {
+      const { rows, partial } = csvRows(part);
+      for (const [i, record] of rows.entries()) {
         table.append(el('tr', {}, ...record.map(value => el(i ? 'td' : 'th', {}, value))));
       }
       page.append(table);
+      if (partial) return 'Table preview shows up to 60 rows and 24 columns.';
     } else if (/\.(md|markdown)$/iu.test(file.name) || mime === 'text/markdown') {
-      const lines = part.split('\n', 600);
-      for (const line of lines) {
+      const lines = part.split('\n', 601);
+      for (const line of lines.slice(0, 600)) {
         const match = /^(#{1,4})\s+(.+)$/u.exec(line);
         if (match) page.append(el(match[1].length === 1 ? 'h4' : 'strong', {}, match[2]));
         else if (line.trim()) page.append(el('p', {}, line));
       }
+      if (lines.length > 600) return 'Markdown preview shows up to 600 lines.';
     } else {
       page.append(el('pre', {}, part));
     }
+  }
+
+  // Highlight only text nodes. Uploaded markup never becomes executable.
+  function showMatch(page, hit) {
+    const term = hit.query || hit.excerpt.replace(/^…|…$/gu, '').trim();
+    const walker = document.createTreeWalker(page, NodeFilter.SHOW_TEXT);
+    for (let node; term && (node = walker.nextNode());) {
+      const index = node.data.toLowerCase().indexOf(term.toLowerCase());
+      if (index < 0) continue;
+      const mark = el('mark', {}, node.data.slice(index, index + term.length));
+      node.replaceWith(node.data.slice(0, index), mark, node.data.slice(index + term.length));
+      return mark;
+    }
+    // Semantic results, hidden rows and normalized whitespace still have
+    // the original citation even if the preview cannot render that span.
+    const citation = el('mark', {}, hit.excerpt);
+    page.prepend(el('p', {}, citation));
+    return citation;
+  }
+
+  function indexControl(file, path, original, card, ocr) {
+    const action = ocr ? 'Read text with OCR' : 'Reindex file';
+    return textButton(action, () => {
+      const progress = el('p', { role: 'status', class: 'muted' });
+      const description = ocr ?
+        'Read English text on this device from an image or the first 12 PDF pages. Recognized text replaces the searchable preview and may contain errors. Your original file stays unchanged.' :
+        'Extract searchable text again from the current version. Your original file stays unchanged.';
+      dialog({ title: action, description, controls: [progress], action, submit: async () => {
+        const report = text => {
+          if (!card.isConnected || !progress.isConnected) throw new Error('Canceled.');
+          progress.textContent = text;
+        };
+        report('Preparing file…');
+        const request = { version: file.version };
+        if (ocr) {
+          const { scan } = await import('/ocr/scan.js');
+          Object.assign(request, await scan(file, await original(), report));
+        }
+        report('Updating search…');
+        await api(path + '/reindex', 'POST', request);
+        if (card.isConnected && progress.isConnected) {
+          await show({ kind: 'File', id: file.id });
+          notice('File search updated.');
+        }
+      } });
+    });
   }
 
   async function preview(slot, item, version, context = {}) {
@@ -314,13 +383,42 @@ export function fileWorkspace({ panel, api, element: el, button, dialog, field, 
     const path = base() + '/files/' + item.id;
     const selectVersion = v => context.choose ? context.choose(v) : preview(slot, item, v, context);
     try {
-      const [details, revision] = await Promise.all([context.details || api(path), api(path + '/' + version)]);
+      const url = path + '/' + version;
+      const [details, revision] = await Promise.all([context.details || api(path), retry(() => api(url))]);
       if (!card.isConnected) return;
       const { file, data, text } = revision;
-      const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+      const progress = el('span', { role: 'status', class: 'muted' });
+      let bytes = decode(data);
+      async function original() {
+        if (bytes.length === file.size) return bytes;
+        const chunks = [bytes];
+        for (let i = 1; i < revision.parts; i++) {
+          if (!card.isConnected) throw new Error('Download canceled.');
+          progress.textContent = 'Loading part ' + (i + 1) + ' of ' + revision.parts + '…';
+          const part = await retry(() => api(url + '?part=' + i));
+          if (part.sha256 !== revision.sha256 || part.part !== i) throw new Error('File changed. Try again.');
+          chunks.push(decode(part.data));
+        }
+        const joined = new Uint8Array(await new Blob(chunks).arrayBuffer());
+        if (joined.length !== file.size || await digest(joined) !== revision.sha256) throw new Error('File checksum mismatch.');
+        progress.textContent = '';
+        bytes = joined;
+        return bytes;
+      }
+      if (imageType(file)) await original();
+      if (!card.isConnected) return;
       const name = file.name.replace(/[\x00-\x1f/\\\u202a-\u202e\u2066-\u2069]/gu, '_');
-      const download = button('Download', () => downloadFile(name, bytes, 'application/octet-stream'), 'primary',
-        { 'aria-label': 'Download ' + name + ' v' + version });
+      const download = button('Download', async () => {
+        download.disabled = true;
+        try {
+          const content = await original();
+          if (card.isConnected) downloadFile(name, content, 'application/octet-stream');
+        } catch (error) {
+          if (card.isConnected) progress.textContent = error.message;
+        } finally {
+          download.disabled = false;
+        }
+      }, 'primary', { 'aria-label': 'Download ' + name + ' v' + version });
       const versions = el('div', { class: 'revision-list', role: 'group', 'aria-label': 'File versions' });
       for (const rev of [...details.versions].sort((a, b) => a.version - b.version)) {
         const label = 'v' + rev.version + (rev.version === details.file.version ? ' · Current' : '');
@@ -332,27 +430,35 @@ export function fileWorkspace({ panel, api, element: el, button, dialog, field, 
         versions.append(pill);
       }
       const page = el('div', { class: 'revision-page', tabindex: 0, 'aria-label': 'Version ' + version + ' preview' });
-      renderPage(page, file, bytes, text);
+      const warning = renderPage(page, file, bytes, text);
+      const hit = context.target;
+      const target = hit?.excerpt && version === hit.version && hit.location !== 'File name' && showMatch(page, hit);
       const source = context.message;
       const stamp = source ? caption(source.ref) + ' · ' + clock.format(source.message.createdAt) :
         size(file.size) + ' · ' + date.format(file.updatedAt);
-      card.replaceChildren(row(heading(file.name), download), versions, page,
-        ...(file.truncated || text?.length > 80000
-          ? [hint('This preview is partial. Download this version to read the complete file.')] : []),
+      card.replaceChildren(row(heading(file.name), progress, download), versions,
+        ...(target ? [row(kicker(hit.location), textButton('Jump to match', () => target.scrollIntoView({ block: 'center' })))] : []),
+        ...(file.ocr ? [hint('Recognized with OCR. Check the original for accuracy.')] : []), page,
+        ...(warning || revision.partial
+          ? [hint((warning || 'This preview is partial.') + ' Download this version to read the complete file.')] : []),
         row(hint(stamp), ...(source ? [textButton('View message ↑', () => context.jump(source.message))] : [])));
       if (context.choose) {
         card.append(textButton('Open file details', () => show({ kind: 'File', id: item.id, version })));
       } else {
         card.append(actions(button('Hand off v' + version, () => handoff(item, version)),
           button('Use in conversation', () => compose(null, { ...item, version }))));
+        if (version === details.file.version) card.append(actions(
+          ...(ocrType(file) ? [indexControl(file, path, original, card, true)] : []),
+          ...(!imageType(file) ? [indexControl(file, path, original, card, false)] : [])));
       }
+      if (target) target.scrollIntoView({ block: 'center' });
       if (document.activeElement === slot) versions.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
     } catch (error) {
       if (card.isConnected) fail(card, error, () => selectVersion(version));
     }
   }
 
-  function fileDetail(content, details, version) {
+  function fileDetail(content, details, target) {
     const { file, conversations } = details;
     const slot = el('aside', { class: 'revision-preview', 'aria-label': 'File preview', tabindex: '-1', 'aria-live': 'polite' });
     const edit = button('Link memories', () => {
@@ -379,7 +485,7 @@ export function fileWorkspace({ panel, api, element: el, button, dialog, field, 
       textButton('Delete file', () => remove(file, true)))),
       ...(file.summary ? [el('p', { class: 'file-summary' }, file.summary)] : []),
       el('div', { class: 'thread-layout' }, related, slot));
-    void preview(slot, file, version ?? file.version, { details });
+    void preview(slot, file, target.version ?? file.version, { details, target });
   }
 
   function timeline(content, thread, target) {
@@ -516,9 +622,10 @@ export function fileWorkspace({ panel, api, element: el, button, dialog, field, 
     const picker = memoryPicker(existing?.memoryIds);
     const limit = library?.maxFileBytes ?? maxFileBytes;
     const title = existing ? 'Upload version' : 'Upload file';
+    const progress = el('p', { role: 'status', class: 'muted' });
     dialog({ title, description: existing ? 'Add a revision to “' + existing.name + '”. Previous versions stay available.' :
       profile.name + ' · Up to ' + size(limit) + ' per file.',
-      controls: [field('Choose a file', source), picker.control,
+      controls: [field('Choose a file', source), picker.control, progress,
         hint('Agents can only open files if you enable file access for their connection.')],
       action: title, submit: async () => {
         const file = source.files[0];
@@ -526,9 +633,31 @@ export function fileWorkspace({ panel, api, element: el, button, dialog, field, 
         if (file.name.length > 180) throw new Error('Use a file name with up to 180 characters.');
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (ticket !== generation || !source.isConnected) return;
-        const data = { name: file.name, data: encode(bytes), memoryIds: picker.values(), ...(file.type && { mime: file.type }) };
+        const data = { name: file.name, memoryIds: picker.values(), ...(file.type && { mime: file.type }) };
         if (existing) Object.assign(data, { id: existing.id, version: existing.version });
-        const saved = await api(path + '/files', 'POST', data);
+        let saved;
+        if (file.size <= 3 * 1024 * 1024) saved = await api(path + '/files', 'POST', { ...data, data: encode(bytes) });
+        else {
+          const start = path + '/file-uploads';
+          const sha256 = await digest(bytes);
+          const { uploadId, parts, chunkBytes } = await api(start, 'POST', { ...data, size: file.size, sha256 });
+          const url = start + '/' + uploadId;
+          try {
+            for (let index = 0; index < parts; index++) {
+              if (ticket !== generation || !source.isConnected) throw new Error('Upload canceled.');
+              progress.textContent = 'Uploading part ' + (index + 1) + ' of ' + parts + '…';
+              const part = encode(bytes.subarray(index * chunkBytes, (index + 1) * chunkBytes));
+              await retry(() => api(url, 'POST', { index, data: part }));
+            }
+            if (ticket !== generation || !source.isConnected) throw new Error('Upload canceled.');
+            progress.textContent = 'Checking the file and updating search…';
+            saved = await api(url + '/complete', 'POST');
+          } catch (error) {
+            await api(url, 'DELETE').catch(() => {});
+            progress.textContent = '';
+            throw error;
+          }
+        }
         if (ticket !== generation || !source.isConnected) return;
         await show({ kind: 'File', id: saved.file.id });
       } });

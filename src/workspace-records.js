@@ -153,14 +153,15 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
     }
     const lexical = matched > 0 && matched >= Math.min(terms.length, Math.max(2, Math.ceil(terms.length * 2 / 3)));
     const cosine = Math.min(1, Math.max(0, similarity(row) || 0));
-    if (!lexical && cosine < (quality >= 3 ? corroboratedThreshold : semanticThreshold)) return 0;
+    const exactTitle = queryWords.length > 0 && queryWords.join(' ') === titleWords.join(' ');
+    if (!exactTitle && !lexical && cosine < (quality >= 3 ? corroboratedThreshold : semanticThreshold)) return 0;
     let phraseBonus = 0;
     const titlePhrase = ' ' + titleWords.join(' ') + ' ';
     if (phrase && (titlePhrase.includes(phrase) || (titleWords.length > 1 && phrase.includes(titlePhrase)))) phraseBonus = 2;
     else if (phrase && (' ' + bodyWords.join(' ') + ' ').includes(phrase)) phraseBonus = 1;
     const text = (matched * 55 + quality * 3) / Math.max(1, terms.length);
     const ageDays = Math.max(0, now - (row.updatedAt ?? 0)) / 86_400_000;
-    return text + phraseBonus * 3 + cosine * 20 + (row.status === 'pinned' ? 3 : 0) + 1 / (1 + ageDays / 30);
+    return (exactTitle ? 120 : 0) + text + phraseBonus * 3 + cosine * 20 + (row.status === 'pinned' ? 3 : 0) + 1 / (1 + ageDays / 30);
   }
   const matches = rows.map(row => ({ row, score: relevance(row) })).filter(item => item.score > 0);
   const ids = new Set(matches.map(item => item.row.id));

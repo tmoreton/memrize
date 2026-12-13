@@ -13,3 +13,4 @@ node_modules/
 memrize-*.json
 memrize-*.md
 __pycache__/
+*.memrize

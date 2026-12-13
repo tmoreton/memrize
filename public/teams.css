@@ -1,0 +1,31 @@
+#teams-page, .team-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; overflow-wrap: anywhere; }
+.team-bar, .team-row, .team-log li { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.team-bar > select { flex: 1 1 170px; max-width: 100%; }
+.team-bar > .muted { flex: 1 1 180px; font-size: 13px; }
+.team-row, .team-log li { justify-content: space-between; }
+.team-row, .team-note, .team-private { border-top: 1px solid var(--edge); padding-block-start: 16px; }
+.team-row > * { min-width: 0; }
+.team-label { display: grid; gap: 5px; }
+.team-label .muted, .team-log time { font-size: 12px; color: var(--muted); }
+.team-note h3 { font-size: 17px; margin: 8px 0; }
+.team-note > p { white-space: pre-wrap; line-height: 1.65; }
+.team-tabs { display: flex; flex-wrap: wrap; gap: 3px; flex: 1 1 auto; }
+.team-tabs .button, #teams-page .button.text-button { padding: 8px 11px; min-height: 36px; font-size: 13px; }
+.team-tabs [aria-pressed=true] { color: var(--ink); background: var(--selected); }
+.team-tabs + .muted { flex: 0 0 auto; }
+.team-empty { max-width: 56ch; padding: 28px 0; }
+.team-empty h2 { font: 500 32px/1.1 var(--serif); letter-spacing: -.025em; margin-bottom: 8px; }
+.team-private summary { cursor: pointer; font-weight: 550; padding-block: 6px; }
+.team-private p { margin-block: 8px; }
+.team-log { margin: 0; padding: 0; list-style: none; }
+.team-log li { padding-block: 12px; border-bottom: 1px solid var(--edge); }
+.team-log li span { flex: 1 1 240px; }
+.team-picker { overflow-y: auto; max-height: 42dvh; }
+.team-picker > button { display: block; width: 100%; text-align: start; color: var(--ink); border: 0; border-bottom: 1px solid var(--edge); padding: 12px 6px; background: transparent; overflow-wrap: anywhere; }
+.team-picker > button:hover { background: var(--hover); }
+.team-picker > button:focus-visible { outline-offset: -2px; }
+.team-picker > button .muted { display: block; margin-block-start: 4px; font-size: 13px; }
+@media (max-width: 500px) {
+  .team-bar > select { flex-basis: 100%; }
+  #teams-page .button { padding-inline: 11px; font-size: 13px; }
+}

@@ -50,7 +50,7 @@ export function memoryMap(root, open) {
       button.dataset.id = row.id;
       button.dataset.kind = row.kind;
       button.dataset.status = row.status || 'active';
-      button.setAttribute('aria-haspopup', 'dialog');
+      if (!row.resource) button.setAttribute('aria-haspopup', 'dialog');
       const caption = [row.title, row.kind, statuses.get(row.status), n.neighbors.size + (n.neighbors.size === 1 ? ' link' : ' links')];
       button.setAttribute('aria-label', caption.filter(Boolean).join(' · '));
       button.title = button.getAttribute('aria-label');

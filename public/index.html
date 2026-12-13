@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <title>memrize.ai</title>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/teams.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -35,6 +36,7 @@
         <div class="section-label"><span>Profiles</span><button type="button" id="new-profile" class="icon-button" aria-label="New profile" title="New profile">+</button></div>
         <nav id="profiles" class="navigation" aria-label="Profiles"></nav>
         <nav class="navigation management" aria-label="Workspace settings">
+          <button type="button" id="teams-nav" class="nav-item">Teams</button>
           <button type="button" id="connections-nav" class="nav-item">Agent connections</button>
           <button type="button" id="invite-nav" class="nav-item" hidden>Invite a user</button>
         </nav>
@@ -77,10 +79,13 @@
               <button id="clear-filters" type="button" class="text-button" hidden>Clear filters</button>
             </div>
             <div class="list-tools">
+              <button type="button" class="text-button" id="workspace-search" aria-haspopup="dialog" hidden>Search all</button>
+              <button type="button" class="text-button" id="review-links" aria-haspopup="dialog">Review links</button>
               <input type="file" id="import-file" accept=".json,application/json" hidden>
               <details class="export-menu" id="file-menu">
                 <summary class="text-button">Import / export</summary>
                 <div class="export-options">
+                  <div id="transfer-tools" role="group" aria-label="Profile tools" hidden><span class="file-group-label" aria-hidden="true">Profile</span><button type="button" id="backup">Backup / restore</button><button type="button" id="sync-sources">Sync sources</button></div>
                   <div role="group" aria-label="Import memories"><span class="file-group-label" aria-hidden="true">Import</span><button type="button" id="import">Memrize JSON</button><button type="button" id="import-stash">Stash notes</button></div>
                   <div role="group" aria-label="Export memories"><span class="file-group-label" aria-hidden="true">Export</span><button type="button" id="export-markdown">Download Markdown</button><button type="button" id="export-json">Download JSON</button></div>
                 </div>
@@ -107,6 +112,7 @@
           <div id="memory-list" class="memory-list" hidden></div>
           <button id="more" type="button" class="button secondary load-more" hidden>Load more</button>
         </section>
+        <section id="teams-page" aria-label="Teams" hidden></section>
         <section id="connections-page" aria-label="Agent connections" hidden>
           <div id="connection-list" class="connection-list"></div>
         </section>

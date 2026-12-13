@@ -1,19 +1,29 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { id } from './contracts.js';
-import { indexDocument, plainTextDocument, searchDocuments } from './document-index.js';
+import { indexDocument, maxFileBytes, plainTextDocument, revisionBounds, searchDocuments } from './document-index.js';
 import { digest, FileError, records } from './file-storage.js';
+import { uploadSessions } from './file-uploads.js';
+import * as pages from './file-pages.js';
 
-export { FileError };
-const maxFileBytes = 3 * 1024 * 1024;
+export { chunkBytes } from './file-uploads.js';
+export { FileError, maxFileBytes };
 const maxBytes = 100 * 1024 * 1024;
 const version = z.number().int().positive().safe();
 const memoryIds = z.array(id).max(12).transform(ids => [...new Set(ids)]);
 const revision = { id: id.optional(), version: version.optional() };
 const versioned = data => Boolean(data.id) === Boolean(data.version);
-const name = z.string().trim().min(1).max(180).refine(s => !/[\\/\p{Cc}\p{Cf}]/u.test(s) && !/^\.+$/u.test(s));
+export const name = z.string().trim().min(1).max(180).refine(s => !/[\\/\p{Cc}\p{Cf}]/u.test(s) && !/^\.+$/u.test(s));
+const fileFields = { ...revision, name, mime: z.string().max(128).optional(), memoryIds: memoryIds.optional() };
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/u);
+const uploadInput = z.strictObject({ ...fileFields,
+  size: z.number().int().positive().max(maxFileBytes), sha256: sha256.optional(),
+}).refine(versioned);
+const reindexInput = z.strictObject({ version,
+  ocrPages: z.array(z.string().max(76800)).min(1).max(12).optional(), ocrTruncated: z.boolean().optional(),
+}).refine(data => !data.ocrPages || data.ocrPages.join('\n\n').length <= 76800);
 const fileInput = z.strictObject({
-  ...revision, name, mime: z.string().max(128).optional(), memoryIds: memoryIds.optional(),
+  ...fileFields,
   data: z.string().min(1).max(4 * 1024 * 1024),
 }).refine(versioned);
 const message = z.strictObject({
@@ -81,12 +91,34 @@ export function library(store, profileId, source = 'Workspace', connection) {
       !edit && connection.permission === 'write'), 'Insufficient file access.', 403);
   }
 
-  async function saveFile(input) {
-    const { data, ...request } = parse(fileInput, input);
+  const uploads = uploadSessions({ db, state, connection, requireWrite, purge, check, parse, maxBytes, saveBytes });
+  async function beginUpload(input) {
+    const request = parse(uploadInput, input);
     requireWrite(Boolean(request.id));
+    if (request.id) checkVersion(await current(request.id), request.version);
+    if (request.memoryIds) await verifyMemories(request.memoryIds);
+    return uploads.begin(request);
+  }
+  async function releaseUpload(uploadId, changes) {
+    const receipt = uploads.release(await uploads.session(uploadId), changes);
+    return async () => {
+      if (receipt.objects.length) await purge(receipt).catch(() => {});
+    };
+  }
+  async function saveFile(input, sync) {
+    // Only an internal connector can supply sync metadata or a decoded buffer.
+    if (sync && Buffer.isBuffer(input.data)) {
+      const { data, ...fields } = input;
+      return saveBytes(parse(z.strictObject(fileFields).refine(versioned), fields), data, null, sync);
+    }
+    const { data, ...request } = parse(fileInput, input);
     const bytes = Buffer.from(data, 'base64');
     check(bytes.length && bytes.toString('base64') === data, 'Provide a nonempty file in base64.');
-    check(bytes.length <= maxFileBytes, 'Files can be up to 3 MiB.', 413);
+    return saveBytes(request, bytes, null, sync);
+  }
+  async function saveBytes(request, bytes, upload, sync) {
+    requireWrite(Boolean(request.id));
+    check(bytes.length && bytes.length <= maxFileBytes, 'Files can be up to 16 MiB.', 413);
     const previous = request.id && await current(request.id);
     if (previous) checkVersion(previous, request.version);
     const version = (previous?.version ?? 0) + 1;
@@ -99,6 +131,8 @@ export function library(store, profileId, source = 'Workspace', connection) {
     // Take the generation after potentially slow extraction, then recheck
     // the expected version before allocating storage.
     const usage = await state();
+    if (sync && !previous) check(!(await db.list('file#')).some(f => live(f) && f.sync?.key === sync.key),
+      'This source is already connected. Refresh and try again.', 409);
     const latest = previous && await current(request.id);
     if (latest) {
       checkVersion(latest, request.version);
@@ -113,12 +147,17 @@ export function library(store, profileId, source = 'Workspace', connection) {
     const file = { id, version, name: request.name, mime, size: bytes.length, summary, truncated,
       createdAt: previous?.createdAt ?? now, updatedAt: now, memoryIds, source, expiresAt };
     const text = chunks.map(c => c.text).join('\n\n');
+    const bounds = revisionBounds(file, bytes);
     const object = await db.upload(bytes, sha);
+    const metadata = sync || previous?.sync;
+    const latestFile = metadata ? { ...file, sync: metadata } : file;
     const changes = [
-      [revisionKey(id, version), { file, sha, object, text }, bytes],
-      ['file#' + id, file], ['index#' + id, { id, version, name: file.name, chunks }],
+      [revisionKey(id, version), { file, sha, object, text, ...bounds }, bytes],
+      ['file#' + id, latestFile], ['index#' + id, { id, version, name: file.name, chunks }],
     ];
+    let cleanup;
     try {
+      if (upload) cleanup = await releaseUpload(upload.id, changes);
       await db.commit(usage, changes, connection);
     } catch (error) {
       // Never erase the winner on an ambiguous network error or a competing write.
@@ -127,18 +166,57 @@ export function library(store, profileId, source = 'Workspace', connection) {
       }
       throw error;
     }
-    return { file };
+    // A failed temporary-object cleanup retries on list. Publication has
+    // committed, so do not report a failure that could create a duplicate.
+    await cleanup?.();
+    return { file: latestFile };
   }
-  async function download(fileId, requested) {
+  async function revisionInfo(fileId, requested) {
     const latest = await current(parse(id, fileId));
     const number = requested === undefined ? latest.version : parse(version, requested);
     const key = revisionKey(fileId, number);
     const row = await db.read(key);
     check(row, 'File revision not found.', 404);
+    return { key, row, file: number === latest.version ? latest : row.file };
+  }
+  async function download(fileId, requested) {
+    const { key, row, file } = await revisionInfo(fileId, requested);
     const bytes = await db.download(key, row);
-    const file = number === latest.version ? latest : row.file;
     const text = plainTextDocument({ name: file.name, mime: file.mime, bytes }) ?? row.text;
     return { file, data: bytes.toString('base64'), text };
+  }
+  async function downloadPart(fileId, requested, index = 0) {
+    return pages.downloadPart(db, await revisionInfo(fileId, requested), index);
+  }
+  async function filePage(input) {
+    return pages.filePage(db, await revisionInfo(input.id, input.version), input);
+  }
+  async function reindex(fileId, input) {
+    requireWrite(true);
+    const { version, ocrPages, ocrTruncated } = parse(reindexInput, input);
+    const { key, row, file } = await revisionInfo(fileId);
+    checkVersion(file, version);
+    if (ocrPages) check(/^image\/(?:png|jpeg|webp|gif)$/u.test(file.mime) ||
+      file.mime === 'application/pdf' || /\.(?:pdf|png|jpe?g|webp|gif)$/iu.test(file.name),
+      'OCR is available for images and PDFs.');
+    const bytes = await db.download(key, row);
+    const { chunks, summary, truncated } = await indexDocument({ ...file, bytes, ocrPages, ocrTruncated }, store.embed);
+    check(chunks.length, 'No text was found. The existing file and search index are unchanged.', 422);
+    const usage = await state();
+    const latest = await current(fileId);
+    checkVersion(latest, version);
+    check(file.updatedAt === latest.updatedAt, 'File changed. Refresh and try again.', 409);
+    const changes = { summary, truncated, ocr: Boolean(ocrPages), updatedAt: Date.now() };
+    const next = { ...latest, ...changes };
+    // Keep blank pages so an exported scan retains its page numbers.
+    const text = ocrPages ? ocrPages.map(page => page.trim().replace(/\n{2,}/gu, '\n')).join('\n\n') :
+      chunks.map(c => c.text).join('\n\n');
+    await db.commit(usage, [
+      [key, { ...row, file: { ...row.file, ...changes }, text, ...revisionBounds(file, bytes) }, bytes],
+      ['file#' + fileId, next],
+      ['index#' + fileId, { id: fileId, version, name: file.name, chunks }],
+    ], connection);
+    return { file: next };
   }
   async function history(fileId) {
     const file = await current(parse(id, fileId));
@@ -187,6 +265,7 @@ export function library(store, profileId, source = 'Workspace', connection) {
   }
   async function files(query = '') {
     const term = keyword(query);
+    await uploads.cleanupUploads();
     const all = await db.list('file#');
     const expired = all.filter(file => !live(file));
     // Enforce expiry on every read. Reclaim storage in bounded batches.
@@ -241,7 +320,13 @@ export function library(store, profileId, source = 'Workspace', connection) {
     const q = keyword(query);
     const conversations = (await db.list('thread#')).filter(t => !q || [t.title, t.source, ...t.messages.map(m => m.text)]
       .some(text => text.toLowerCase().includes(q))).sort(newest)
-      .map(t => ({ ...t, messages: t.messages.map(m => ({ ...m, text: m.text.slice(0, 160) })) }));
+      .map(t => ({ ...t, messages: t.messages.map(m => {
+        const match = q ? m.text.toLowerCase().indexOf(q) : -1;
+        if (match < 0) return { ...m, text: m.text.slice(0, 160) };
+        const start = Math.max(0, match - 64);
+        const end = match + q.length + 96;
+        return { ...m, match: true, text: (start ? '…' : '') + m.text.slice(start, end) + (end < m.text.length ? '…' : '') };
+      }) }));
     return { conversations };
   }
   async function removeConversation(threadId) {
@@ -275,6 +360,8 @@ export function library(store, profileId, source = 'Workspace', connection) {
     return { retentionDays: usage.retentionDays, connections: active.map(({ id, label, permission, createdAt }) =>
       ({ id, label, permission, enabled: access.some(a => a.id === id && a.createdAt === createdAt && a.permission === permission) })) };
   }
-  return { files, saveFile, history, download, link, removeFile, conversations, saveConversation,
+  const { uploadChunk, assembleUpload, finishUpload, cancelUpload } = uploads;
+  return { files, saveFile, beginUpload, uploadChunk, assembleUpload, releaseUpload, finishUpload, cancelUpload,
+    history, download, downloadPart, filePage, reindex, link, removeFile, conversations, saveConversation,
     conversation: async threadId => ({ conversation: await thread(parse(id, threadId)) }), removeConversation, settings, graph };
 }

@@ -418,7 +418,7 @@ def session_action(argv):
         return
     if args.tool not in {tool["name"] for tool in tools}:
         raise RuntimeError("This tool is unavailable with the session’s approved permissions.")
-    limit = {"save_file": 4352, "save_conversation": 256}.get(args.tool, 32)
+    limit = {"save_file": 4352, "upload_file_chunk": 4352, "save_conversation": 256}.get(args.tool, 32)
     data = sys.stdin.buffer.read(limit * 1024 + 1)
     if len(data) > limit * 1024:
         raise ValueError(f"Tool arguments exceed {limit} KiB.")

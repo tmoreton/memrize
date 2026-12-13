@@ -10,6 +10,25 @@ Follow the [Claude Code and Codex walkthrough](https://memrize.ai/guides/share-m
 
 Open **Files** in any profile to upload a document, view its revisions, or save a conversation. Link messages to the exact files they used or produced, and connect them to decisions in the graph. File access starts off for every agent. See [capture and cross-agent handoffs](docs/capture.md) and [storage and search limits](docs/storage.md#file-library).
 
+## Search, review and share
+
+- Choose **Search all** or press **Ctrl/⌘ + K** in a profile to search memories, current file revisions and saved messages. Select a result to open its source. Agents with file access can use `search_workspace`.
+- **Review links** checks the 128 most recently updated memories for related details, differing facts and explicit past deadlines. Confirm each proposed link, conflict, replacement or archive. Dismissals stay on this device.
+- See [Files and OCR](docs/files.md) for 16 MiB uploads and [Sync sources](docs/sources.md) to pull selected GitHub and Google Drive files into a profile.
+- Open **Import / export → Backup / restore** to [back up a whole profile](docs/backup.md) and restore it into a new one. Store the unencrypted archive privately.
+- Use [Teams](docs/team.md) to share selected notes and small file copies with other accounts and review recent activity.
+
+## Run with Docker
+
+Use Docker Desktop in Linux container mode on Windows or macOS, or Docker Engine with Compose on Linux. The image supports x86-64 and ARM64. Open a terminal in the extracted source folder or repository and replace the example email.
+
+```sh
+docker compose up -d --build
+docker compose exec workspace node src/invite.js you@example.com
+```
+
+Open the invitation printed in the terminal. After setup, visit http://127.0.0.1:4317 on this computer. The port is published on loopback only. The named volume `workspace-data` keeps the database, Stash notes, files and skills across restarts. Use `docker compose stop` to pause or `docker compose start` to resume. Keep the project name and volume when upgrading. Removing the volume deletes the stored workspace. Back up profiles before changing installations.
+
 ## Run locally
 
 Install Node.js 22.13 or later with npm on Apple silicon macOS or x64/ARM64 Linux with glibc. The npm install includes the upstream Strands Stash binary for these platforms. To have a coding agent set up a private workspace on this computer, paste this into a chat with local terminal access.
@@ -60,7 +79,7 @@ Choose **Test memory** on a connection and paste the question into a fresh agent
 
 ## Your memories
 
-Profiles open in **Graph**. Each point represents a saved memory or skill. Color identifies its type. Pins, confirmed connections and recent edits increase the size of a memory. Archived and superseded memories appear as hollow points. Lines show confirmed links between visible memories, and a dashed line marks a contradiction.
+Profiles open in **Graph**. Points represent saved memories, skills, files and conversations. Color identifies its type. Pins, confirmed connections and recent edits increase the size of a memory. Archived and superseded memories appear as hollow points. Lines show confirmed links between visible memories, and a dashed line marks a contradiction.
 
 Select a point to read or edit a note, review its history or choose **Related memories → + Link**. Hover or focus a point to highlight its neighbors. Drag a point to move it, drag the background to pan, or use the zoom and fit controls. Moving points changes only the display. Suggested links and possible conflicts need confirmation. Each memory can have up to 24 links within its profile.
 

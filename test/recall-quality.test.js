@@ -169,3 +169,34 @@ test('hosted graph suggestions reuse the saved embedding and return only safe, s
   assert.deepEqual(await store.suggestMemories('work', 'other'), []);
   assert.deepEqual(await store.suggestMemories('work', 'retired'), []);
 });
+
+test('an exact title outranks strong lexical and vector hits at positions 25, 26, 100 and beyond TopK', async () => {
+  for (const position of [25, 26, 100, 101]) {
+    const rows = Array.from({ length: 103 }, (_, i) => note(String(i), 'Atlas release window Q1', 0.99));
+    rows[position - 1] = note('winner', 'Atlas release window', 0);
+    const { search, client, reads } = hosted(rows);
+    const send = client.send;
+    client.send = cmd => {
+      if (cmd.input.ExpressionAttributeValues?.[':prefix']) {
+        assert.equal(cmd.input.ExpressionAttributeValues[':prefix'], 'MEMORY#work#');
+        return cmd.input.ExclusiveStartKey ? { Items: rows.slice(100) }
+          : { Items: rows.slice(0, 100), LastEvaluatedKey: { sk: rows[99].sk, pk } };
+      }
+      return send(cmd);
+    };
+    const result = await search('Atlas release window', { limit: 1 });
+    assert.equal(result.rows[0].id, 'winner');
+    assert.equal(result.nextOffset, 1);
+    assert.notEqual((await search('Atlas release window', { offset: 1, limit: 1 })).rows[0].id, 'winner');
+    assert.ok(reads.every(n => n <= 25));
+  }
+});
+
+test('text fallback when embeddings are unavailable still filters owner, profile, kind and lifecycle', async () => {
+  const rows = [{}, { pk: 'another' }, { sk: 'MEMORY#private#1' }, { status: 'archived' }, { kind: 'Note' }]
+    .map((fields, i) => note(String(i), 'Atlas', 0, fields));
+  const store = { pk, table: 'qa', embed: async () => { throw new Error('unavailable'); },
+    client: { send: async () => ({ Items: rows }) } };
+  const page = await listVectorMemories(store, 'work', { query: 'Atlas', kind: 'Fact', offset: 0, limit: 3 });
+  assert.deepEqual(page.rows, [rows[0]]);
+});

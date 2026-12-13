@@ -1,0 +1,13 @@
+**
+!package.json
+!package-lock.json
+!src/
+!src/*.js
+!public/
+!public/*.css
+!public/*.html
+!public/*.js
+!public/*.py
+!public/agents.md
+!public/*.png
+!public/favicon.ico

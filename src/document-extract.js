@@ -3,7 +3,7 @@ import { buffer } from 'node:stream/consumers';
 
 // The parent caps input size, runtime and heap. Bound extracted characters
 // separately so the revision and its embeddings fit into one DynamoDB item.
-const maxChunks = 8, maxLength = 3200;
+const maxChunks = 24, maxLength = 3200;
 const full = new Error('Index full');
 const chunks = [];
 let pending;
@@ -99,7 +99,7 @@ async function officeParts(bytes, format) {
   const { default: yauzl } = await import('yauzl');
   const zip = await yauzl.fromBufferPromise(bytes);
   const parts = new Map();
-  const wanted = format === 'docx' ? /^word\/document\.xml$/u :
+  const wanted = format === 'pptx' ? /^ppt\/(?:presentation\.xml|_rels\/presentation\.xml\.rels|slides\/slide\d+\.xml)$/u : format === 'docx' ? /^word\/document\.xml$/u :
     /^xl\/(?:workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|worksheets\/sheet\d+\.xml)$/u;
   let remaining = 8 * 1024 * 1024;
   if (zip.entryCount > 512) throw new Error('Too many entries');
@@ -137,6 +137,36 @@ async function office(bytes, format) {
   }
 
   let value = '', reading = false;
+  if (format === 'pptx') {
+    // A reordered deck can have slide10.xml in second position. Resolve
+    // only local slide parts already present in the bounded archive.
+    const targets = new Map(), slides = [];
+    parse('ppt/_rels/presentation.xml.rels', (tag, attrs) => {
+      if (tag === 'Relationship' && attrs.TargetMode !== 'External' &&
+          /^(?:\/ppt\/)?slides\/slide\d+\.xml$/u.test(attrs.Target)) {
+        targets.set(attrs.Id, attrs.Target.replace(/^(?:\/ppt\/)?/u, 'ppt/'));
+      }
+    }, () => {});
+    parse('ppt/presentation.xml', (tag, attrs) => {
+      if (tag === 'sldId') slides.push(targets.get(attrs['r:id']));
+    }, () => {});
+    if (!parts.has('ppt/presentation.xml')) {
+      slides.push(...[...parts.keys()].filter(name => name.startsWith('ppt/slides/'))
+        .sort((a, b) => a.localeCompare(b, 'en', { numeric: true })));
+    }
+    for (const [index, slide] of slides.entries()) {
+      const n = index + 1;
+      parse(slide, tag => {
+        if (tag === 't') reading = true;
+        if (tag === 'br') value += ' ';
+      }, text => { if (reading) value += text; }, tag => {
+        if (tag === 't') reading = false;
+        if (tag === 'p') { add('Slide', n, value); value = ''; }
+      });
+      finish();
+    }
+    return;
+  }
   if (format === 'docx') {
     let paragraph = 0;
     parse('word/document.xml', tag => {
@@ -195,7 +225,7 @@ async function office(bytes, format) {
 process.once('message', async ({ format, bytes }) => {
   try {
     if (format === 'pdf') await pdf(bytes);
-    else if (format === 'docx' || format === 'xlsx') await office(bytes, format);
+    else if (format === 'docx' || format === 'xlsx' || format === 'pptx') await office(bytes, format);
     else plain(bytes, format);
     finish();
     process.send({ chunks, truncated: false });

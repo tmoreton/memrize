@@ -110,7 +110,7 @@ test('extracted summaries, bounded chunks and citations survive embedding failur
   const document = await indexDocument(file('app.ts', 'const project = "Acorn";\n' + '🌱'.repeat(50_000)),
     async () => { throw new Error('unavailable'); });
   assert.ok(document.truncated);
-  assert.equal(document.chunks.length, 8);
+  assert.equal(document.chunks.length, 24);
   assert.ok(document.chunks.every(chunk => chunk.text.isWellFormed() && !chunk.vector));
   assert.match(document.summary, /Acorn/u);
   assert.ok(document.summary.length <= 320);
@@ -142,4 +142,41 @@ test('semantic recall embeds a query once, picks one citation per revision, and 
   assert.deepEqual(hits.map(hit => hit.version), [2, 1]);
   assert.deepEqual(Object.keys(hits[0]).sort(), ['excerpt', 'id', 'location', 'score', 'version']);
   assert.equal((await searchDocuments(revisions, 'written', async () => { throw new Error('unavailable'); })).length, 2);
+});
+
+test('PowerPoint indexes slide text in presentation order without reading other archive parts', async () => {
+  const slide = text => '<p:sld><a:p><a:r><a:t>' + text + '</a:t></a:r></a:p></p:sld>';
+  const doc = await indexDocument(file('demo.pptx', zip({
+    'ppt/presentation.xml': '<p:presentation><p:sldId r:id="b"/><p:sldId r:id="a"/></p:presentation>',
+    'ppt/_rels/presentation.xml.rels': '<Relationships><Relationship Id="a" Target="slides/slide2.xml"/>' +
+      '<Relationship Id="b" Target="/ppt/slides/slide10.xml"/></Relationships>',
+    'ppt/slides/slide10.xml': slide('Quick intro'),
+    'ppt/slides/slide2.xml': slide('Final slide'),
+    'ppt/notesSlides/notesSlide2.xml': slide('Hidden'),
+  })));
+  assert.deepEqual(doc.chunks, [
+    { text: 'Quick intro', location: 'Slide 1' }, { text: 'Final slide', location: 'Slide 2' },
+  ]);
+});
+
+test('larger documents include later citations under a bounded embedding budget', async () => {
+  const calls = [];
+  const doc = await indexDocument(file('demo.md', 'line text\n'.repeat(6000) + 'Tail citation'), async text => {
+    calls.push(text);
+    return Array(512).fill(0.12345);
+  });
+  assert.equal(calls.length, 8);
+  assert.match(calls.at(-1), /Tail citation/u);
+  const [match] = await searchDocuments([{ id: 'f', version: 1, name: 'demo.md', ...doc }], 'citation');
+  assert.match(match.location, /6001/u);
+  assert.equal(doc.truncated, false);
+  assert.ok(Buffer.byteLength(JSON.stringify(doc)) < 320_000);
+});
+
+test('exact phrases cross passage boundaries and preserve both citations', async () => {
+  const chunks = [{ text: 'Slides about a purple', location: 'Page 7' },
+    { text: 'penguin\nsanctuary', location: 'Page 8' }];
+  const [hit] = await searchDocuments([{ id: 'p', version: 3, name: 'deck.pdf', chunks }], 'purple penguin');
+  assert.equal(hit.location, 'Page 7 → Page 8');
+  assert.match(hit.excerpt, /purple penguin/u);
 });

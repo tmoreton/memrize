@@ -9,6 +9,7 @@ export class FileError extends Error {
 }
 
 export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+export const blockBytes = 96 * 1024;
 const conflict = () => new FileError('The library changed. Refresh and try again.', 409);
 const disabled = () => new FileError('This connection cannot change the file library.', 403);
 
@@ -79,19 +80,34 @@ export function records(store, profileId) {
   function checkObject(object) {
     if (!object?.Key?.startsWith(prefix) || !object.VersionId) throw new FileError('File unavailable.', 404);
   }
-  async function download(name, { object, sha }) {
+  async function download(name, { object, sha, file, checksums }, start, end) {
+    // Read entire checksum blocks, even for an unaligned MCP page. Older
+    // revisions without block hashes keep their full-object verification.
+    const ranged = start !== undefined && checksums?.length;
+    const first = ranged ? Math.floor(start / blockBytes) * blockBytes : 0;
+    const last = ranged ? Math.min(file.size, Math.ceil(end / blockBytes) * blockBytes) : 0;
     let bytes;
     if (local) {
-      const row = local.prepare('SELECT bytes FROM library WHERE profile_id = ? AND key = ?').get(profileId, name);
+      const row = ranged
+        ? local.prepare('SELECT substr(bytes, ?, ?) AS bytes FROM library WHERE profile_id = ? AND key = ?')
+          .get(first + 1, last - first, profileId, name)
+        : local.prepare('SELECT bytes FROM library WHERE profile_id = ? AND key = ?').get(profileId, name);
       if (!row) throw new FileError('File unavailable.', 404);
       bytes = Buffer.from(row.bytes);
     } else {
       checkObject(object);
-      const result = await storage.client.send(new GetObjectCommand({ Bucket: storage.bucket, ...object }));
+      const result = await storage.client.send(new GetObjectCommand({ Bucket: storage.bucket, ...object,
+        ...(ranged && { Range: 'bytes=' + first + '-' + (last - 1) }) }));
       bytes = Buffer.from(await result.Body.transformToByteArray());
     }
-    if (digest(bytes) !== sha) throw new FileError('The file checksum did not match.', 502);
-    return bytes;
+    const mismatch = () => new FileError('The file checksum did not match.', 502);
+    if (ranged) {
+      if (bytes.length !== last - first) throw mismatch();
+      for (let i = 0; i < bytes.length; i += blockBytes) {
+        if (digest(bytes.subarray(i, i + blockBytes)) !== checksums[(first + i) / blockBytes]) throw mismatch();
+      }
+    } else if (digest(bytes) !== sha) throw mismatch();
+    return start === undefined ? bytes : bytes.subarray(start - first, end - first);
   }
   async function purge(objects) {
     if (!objects.length || local) return;

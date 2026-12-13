@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { CreateTableCommand, DeleteTableCommand, DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { CreateBucketCommand, DeleteBucketCommand, DeleteObjectsCommand, ListObjectVersionsCommand,
+import { CreateBucketCommand, DeleteBucketCommand, DeleteObjectsCommand, GetObjectCommand, ListObjectVersionsCommand,
   PutBucketVersioningCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { DynamoStore } from '../src/dynamo-store.js';
 import { fileAccess, library } from '../src/files.js';
@@ -123,4 +123,33 @@ test('hosted files keep one concurrent winner, enforce access and erase exact S3
     assert.equal(erased.DeleteMarkers?.length ?? 0, 0);
     assert.equal((await owner.conversation(conversation.id)).conversation.messages[0].files[0].id, id);
     assert.equal((await store.memory(profile, memory.id)).id, memory.id);
+
+    // Temporary parts are private, versioned objects. Once committed, one
+    // immutable object remains. MCP pages fetch one verified block rather
+    // than the entire 16 MiB original, with no S3 listing permissions.
+    const bytes = Buffer.alloc(16 * 1024 * 1024, 0x61);
+    const { uploadId, parts, chunkBytes } = await owner.beginUpload({ name: 'large.txt', size: bytes.length });
+    for (let index = 0; index < parts; index++) {
+      await owner.uploadChunk(uploadId, { index,
+        data: bytes.subarray(index * chunkBytes, (index + 1) * chunkBytes).toString('base64') });
+    }
+    assert.equal((await versions()).Versions.length, parts);
+    assert.deepEqual((await owner.files()).files, []);
+    const { file: large } = await owner.finishUpload(uploadId);
+    assert.equal((await versions()).Versions.length, 1);
+    const limited = makeStore(store.userId);
+    const ranges = [];
+    limited.fileStorage.client = { send(command) {
+      if (command instanceof GetObjectCommand) ranges.push(command.input.Range);
+      return s3.send(command);
+    } };
+    const pages = library(limited, profile);
+    const read = { id: large.id, offset: 210000, limit: 24 };
+    assert.equal((await pages.filePage(read)).text, 'a'.repeat(24));
+    assert.equal((await pages.filePage({ ...read, format: 'base64' })).data, 'YWFh'.repeat(6));
+    assert.deepEqual(ranges, ['bytes=196608-294911', 'bytes=98304-196607']);
+    const part = await pages.downloadPart(large.id, 1, 1);
+    assert.ok(part.data === bytes.subarray(chunkBytes, chunkBytes * 2).toString('base64'));
+    await owner.removeFile(large.id);
+    assert.equal((await versions()).Versions?.length ?? 0, 0);
   });

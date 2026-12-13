@@ -7,7 +7,7 @@ export const modelId = 'amazon.titan-embed-text-v2:0';
 export const dimensions = 256;
 export const indexName = 'ProfileMemoryVector';
 const recentLimit = 32;
-const candidateWindow = 25;
+const vectorLimit = 100;
 const batchSize = 25;
 
 // A graph walk or a search needs the current revision only. Full history for
@@ -94,7 +94,14 @@ export async function listVectorMemories(store, profile, { query, kind, offset, 
     return { rows: refs.slice(0, limit).map(ref => rows.get(ref.memoryKey)).filter(Boolean),
       nextOffset: refs.length > limit ? offset + limit : null };
   }
-  return searchRows(store, profile, { query, kind, offset, limit }, await store.embed(query));
+  let vector;
+  try {
+    vector = await store.embed(query);
+  } catch (error) {
+    if (error.name === 'AbortError') throw error;
+    console.warn('Embedding unavailable. Falling back to profile text search.');
+  }
+  return searchRows(store, profile, { query, kind, offset, limit }, vector);
 }
 
 // Opening a saved note reuses the vector calculated when it was written.
@@ -109,33 +116,48 @@ export async function suggestVectorMemories(store, profile, id) {
     .map(({ id, title, body, kind, status }) => summarizeMemory({ id, title, body, kind, status }));
 }
 
+// TopK is a limit on the vector index, not on searchable text. If that
+// limit is reached, also check current revisions outside the index results.
+// Query the owner's profile partition in pages, never scan other profiles.
+async function addTextMatches(store, profile, kind, terms, query, candidates) {
+  const prefix = 'MEMORY#' + profile + '#';
+  let cursor;
+  do {
+    const page = await store.client.send(new QueryCommand({
+      TableName: store.table, ConsistentRead: true, ...currentNote,
+      KeyConditionExpression: '#pk = :pk AND begins_with(#sk, :prefix)',
+      ExpressionAttributeValues: { ':pk': store.pk, ':prefix': prefix },
+      ExclusiveStartKey: cursor,
+    }));
+    const rows = (page.Items ?? []).filter(row => row.pk === store.pk && row.sk?.startsWith(prefix)
+      && !candidates.has(row.sk) && (!kind || row.kind === kind));
+    for (const row of rankMemories(rows, terms, query)) candidates.set(row.sk, row);
+    cursor = page.LastEvaluatedKey;
+  } while (cursor);
+}
+
 async function searchRows(store, profile, { query, kind, offset, limit }, vector, includeRecent = true) {
   const [hits, recent] = await Promise.all([
-    store.client.send(new SearchVectorsCommand({ TableName: store.table, IndexName: indexName, SearchVector: vector,
-      // The index projects keys only. Read current note bodies in bounded
-      // windows below, even when the caller only wants three results.
-      TopK: 100, SearchConditionExpression: '#scope = :scope' + (kind ? ' AND #kind = :kind' : ''),
+    vector && store.client.send(new SearchVectorsCommand({ TableName: store.table, IndexName: indexName, SearchVector: vector,
+      TopK: vectorLimit, SearchConditionExpression: '#scope = :scope' + (kind ? ' AND #kind = :kind' : ''),
       ExpressionAttributeNames: { '#scope': 'memoryScope', ...(kind && { '#kind': 'kind' }) },
-      ExpressionAttributeValues: { ':scope': store.pk + '#' + profile, ...(kind && { ':kind': kind }) } })),
-    includeRecent ? timeline(store, profile, kind, 0, recentLimit, Date.now() - 60000) : [],
+      ExpressionAttributeValues: { ':scope': store.pk + '#' + profile, ...(kind && { ':kind': kind }) } })).catch(error => {
+        if (!includeRecent || error.name === 'AbortError') throw error;
+        console.warn('Vector index unavailable. Falling back to profile text search.');
+        return null;
+      }),
+    includeRecent && vector ? timeline(store, profile, kind, 0, recentLimit, Date.now() - 60000) : [],
   ]);
-  const keys = [...new Set((hits.SearchResults ?? []).filter(hit => hit.Item?.pk === store.pk).map(hit => hit.Item.sk))];
-  const fresh = new Set(recent.map(ref => ref.memoryKey));
+  const keys = (hits?.SearchResults ?? []).filter(hit => hit.Item?.pk === store.pk).map(hit => hit.Item.sk);
+  keys.push(...recent.map(ref => ref.memoryKey));
   const terms = searchTerms(query);
-  const similarity = row => row.embedding?.reduce((sum, n, i) => sum + n * vector[i], 0) ?? 0;
-  const ordered = [];
-  // Rerank fixed windows so a later page cannot move an unseen candidate
-  // ahead of a result already shown. Include unindexed writes exactly once.
-  for (let start = 0; start < keys.length || start === 0; start += candidateWindow) {
-    const batch = keys.slice(start, start + candidateWindow).filter(key => !fresh.has(key));
-    if (start === 0) batch.push(...fresh);
-    const rows = await loadRows(store, profile, batch, { includeEmbedding: true });
-    const candidates = [...rows.values()].filter(row => !kind || row.kind === kind);
-    ordered.push(...rankMemories(candidates, terms, query, similarity));
-    // A full window of weak hits can hide an exact match in the next one.
-    // Only stop when we know whether there is another page. Suggestions
-    // never paginate and only use the closest window of neighbors.
-    if (ordered.length > offset + limit || !includeRecent) break;
+  // Batch limits control transport only. Rank the union once before slicing
+  // so an exact title at position 26 can beat a plausible hit at position 1.
+  const candidates = await loadRows(store, profile, keys, { includeEmbedding: true });
+  if (includeRecent && (!hits || hits.SearchResults?.length >= vectorLimit || recent.length === recentLimit)) {
+    await addTextMatches(store, profile, kind, terms, query, candidates);
   }
+  const similarity = row => vector ? row.embedding?.reduce((sum, n, i) => sum + n * vector[i], 0) ?? 0 : 0;
+  const ordered = rankMemories([...candidates.values()].filter(row => !kind || row.kind === kind), terms, query, similarity);
   return { rows: ordered.slice(offset, offset + limit), nextOffset: offset + limit < ordered.length ? offset + limit : null };
 }

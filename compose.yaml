@@ -1,0 +1,14 @@
+services:
+  workspace:
+    build: .
+    init: true
+    ports:
+      - "127.0.0.1:4317:4317"
+    volumes:
+      - workspace-data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+volumes:
+  workspace-data:

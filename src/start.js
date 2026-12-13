@@ -12,7 +12,9 @@ if (port === null) throw new Error('Use an integer PORT from 1024 to 65535.');
 const store = new Store(databasePath(), new StashNotes(databasePath() + '.stash'));
 store.skills = new LocalSkills(databasePath() + '.skills');
 const server = createApp(store);
-server.listen(port, LOCAL_HOST);
+// Only the container needs a bridge listener. Compose publishes it to
+// loopback and validatedHost still enforces a localhost Host and Origin.
+server.listen(port, process.env.MEMRIZE_CONTAINER === '1' ? '0.0.0.0' : LOCAL_HOST);
 try {
   await once(server, 'listening');
 } catch (error) {

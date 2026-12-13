@@ -614,3 +614,17 @@ dialog::backdrop { background: var(--overlay); }
   .attachment-row { grid-template-columns: 74px minmax(0, 1fr) auto; }
   .attachment-row select:first-child { grid-column: 1 / -1; }
 }
+
+/* Profile search, review and source selection */
+.list-tools { flex-wrap: wrap; justify-content: flex-end; gap: 6px 14px; }
+.discovery-list, .review-pair, .discovery-hit { display: grid; min-width: 0; gap: 8px; }
+.discovery-hit { width: 100%; padding: 12px; text-align: left; background: var(--surface); border: 1px solid var(--edge); border-radius: 10px; color: var(--ink); overflow-wrap: anywhere; }
+.discovery-hit:hover, .discovery-hit:focus-visible { background: var(--hover); }
+.discovery-hit small, .discovery-hit span { color: var(--muted); line-height: 1.45; }
+.discovery-hit small { font-size: 12px; }
+.review-pair { padding: 14px 0; border-top: 1px solid var(--edge); }
+.review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 460px) {
+  .list-tools { gap: 4px 9px; }
+  .list-tools > button, .list-tools > details summary { font-size: 12px; }
+}

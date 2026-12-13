@@ -127,3 +127,105 @@ test('expired files are inaccessible before reclamation and competing revisions 
   assert.equal((await lib.files('immutable')).usedBytes, 0);
   assert.equal(store.db.prepare("SELECT count(*) n FROM library WHERE key != 'state'").get().n, 0);
 });
+
+test('16 MiB staged uploads require an owner and valid parts, and return verified byte pages', async t => {
+  const { api, personal, work, store } = await fixture(t);
+  const { maxFileBytes } = await api('files');
+  assert.equal(maxFileBytes, 16 * 1024 * 1024);
+  await api('file-uploads', 'POST', { name: 'invalid.bin', size: maxFileBytes + 1 }, 400);
+  const bytes = Buffer.alloc(maxFileBytes, 0x51);
+  bytes[0] = 0x01;
+  bytes[bytes.length - 1] = 0xf1;
+  const start = { name: 'large.bin', size: bytes.length };
+  const { uploadId, parts, chunkBytes } = await api('file-uploads', 'POST', start);
+  const path = 'file-uploads/' + uploadId;
+  const part = index => ({ index, data: bytes.subarray(index * chunkBytes, (index + 1) * chunkBytes).toString('base64') });
+  await api(path + '/complete', 'POST', {}, 409);
+  await api(path, 'POST', part(parts - 1), 404, personal.id);
+  await api(path, 'POST', part(parts - 1), 403, work.id, { Origin: 'https://example.invalid' });
+  await api(path, 'POST', { index: 0, data: 'QQ==' }, 400);
+  await api(path, 'POST', part(parts), 400);
+  assert.equal((await api('files')).usedBytes, 0);
+  for (let i = parts - 1; i >= 0; i--) await api(path, 'POST', part(i), 200);
+  await api(path, 'POST', part(0), 200);
+  await api(path, 'POST', { ...part(1), index: 0 }, 409);
+  const { file } = await api(path + '/complete', 'POST', {});
+  await api(path + '/complete', 'POST', {}, 404);
+  assert.equal((await api('files')).usedBytes, bytes.length);
+  assert.equal(store.db.prepare("SELECT count(*) n FROM library WHERE key LIKE 'part#%' OR key LIKE 'upload#%'").get().n, 0);
+  const url = 'files/' + file.id + '/1?part=';
+  await api(url + parts, 'GET', undefined, 400);
+  for (let i = 0; i < parts; i++) {
+    const result = await api(url + i);
+    assert.equal(result.part, i);
+    assert.equal(result.parts, parts);
+    assert.ok(result.data === part(i).data);
+    assert.ok(Buffer.byteLength(JSON.stringify(result)) < 4 * 1024 * 1024);
+  }
+  store.db.prepare("UPDATE library SET bytes=? WHERE profile_id=? AND key LIKE 'revision#%'")
+    .run(Buffer.alloc(bytes.length), work.id);
+  await api(url + 1, 'GET', undefined, 502);
+});
+
+test('checksums, upload cancellation and expiration leave the library unchanged', async t => {
+  const { api, work, store } = await fixture(t);
+  const start = { name: 'incomplete.bin', size: 1, sha256: 'a'.repeat(64) };
+  const { uploadId, expiresAt } = await api('file-uploads', 'POST', start);
+  const path = 'file-uploads/' + uploadId;
+  await api(path, 'POST', { index: 0, data: 'QQ==' }, 200);
+  await api(path + '/complete', 'POST', {}, 422);
+  await api(path, 'DELETE');
+  await api(path, 'DELETE', undefined, 404);
+  const pending = await api('file-uploads', 'POST', start);
+  await api('file-uploads/' + pending.uploadId, 'POST', { index: 0, data: 'QQ==' }, 200);
+  const lib = library(store, work.id);
+  t.mock.method(Date, 'now', () => expiresAt + 60_000);
+  await assert.rejects(lib.assembleUpload(pending.uploadId), { status: 404 });
+  assert.equal((await lib.files()).usedBytes, 0);
+  assert.equal(store.db.prepare("SELECT count(*) n FROM library WHERE key LIKE 'part#%' OR key LIKE 'upload#%'").get().n, 0);
+});
+
+test('OCR reindexes only current revisions and preserves bytes, file links and source versions', async t => {
+  const { api } = await fixture(t);
+  const { memory } = await api('memories', 'POST', { title: 'Notes', body: 'Agenda', kind: 'Note' });
+  const input = { name: 'scan.pdf', data: Buffer.from('bad pdf').toString('base64'), memoryIds: [memory.id] };
+  const { file } = await api('files', 'POST', input);
+  const path = 'files/' + file.id;
+  const ocr = { version: 1, ocrPages: ['', 'The penguin exhibit is open.'], ocrTruncated: true };
+  const result = await api(path + '/reindex', 'POST', ocr, 200);
+  assert.equal(result.file.ocr, true);
+  assert.equal(result.file.truncated, true);
+  assert.deepEqual(result.file.memoryIds, [memory.id]);
+  const match = (await api('files?query=penguin')).files[0];
+  assert.equal(match.location, 'OCR · Page 2');
+  const download = await api(path + '/1');
+  assert.equal(download.data, input.data);
+  assert.equal(download.text, ocr.ocrPages.join('\n\n'));
+  assert.equal(download.partial, true);
+  await api(path + '/reindex', 'POST', { version: 1 }, 422);
+  assert.ok((await api('files?query=penguin')).files.length);
+  await api(path + '/reindex', 'POST', { ...ocr, ocrPages: ['a'.repeat(76801)] }, 400);
+  await api('files', 'POST', { ...fileInput('Replacement'), id: file.id, version: 1 });
+  await api(path + '/reindex', 'POST', ocr, 409);
+  await api(path + '/reindex', 'POST', { ...ocr, version: 2 }, 400);
+  await api(path + '/reindex', 'POST', { version: 2 }, 200);
+  assert.deepEqual((await api('files?query=penguin')).files, []);
+  assert.equal((await api(path + '/1')).text, ocr.ocrPages.join('\n\n'));
+  assert.equal((await api(path)).versions.length, 2);
+});
+
+test('preview reports clipped raw text and conversation snippets identify late matches', async t => {
+  const { api } = await fixture(t);
+  const { file } = await api('files', 'POST', fileInput('x'.repeat(79999) + '🌱'));
+  const page = await api('files/' + file.id + '/1');
+  assert.equal(page.partial, true);
+  assert.equal(page.text.length, 79999);
+  assert.ok(page.text.isWellFormed());
+  const { conversation } = await api('conversations', 'POST', {
+    title: 'Daily notes', messages: [{ role: 'user', text: 'day '.repeat(200) + 'penguin' }],
+  });
+  const [hit] = (await api('conversations?query=penguin')).conversations[0].messages;
+  assert.equal(hit.id, conversation.messages[0].id);
+  assert.equal(hit.match, true);
+  assert.match(hit.text, /penguin/u);
+});

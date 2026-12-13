@@ -13,7 +13,7 @@ if [ -f .agents/skills/memory-workspace-aws/SKILL.md ]; then
   mkdir -p "$folder/.agents/skills/memory-workspace-aws"
   cp .agents/skills/memory-workspace-aws/SKILL.md "$folder/.agents/skills/memory-workspace-aws/"
 fi
-cp README.md ROADMAP.md LICENSE THIRD-PARTY-NOTICES.txt package.json package-lock.json .gitignore "$folder/"
+cp README.md ROADMAP.md LICENSE THIRD-PARTY-NOTICES.txt package.json package-lock.json .gitignore Dockerfile .dockerignore compose.yaml "$folder/"
 cp docs/*.md "$folder/docs/"
 cp src/*.js "$folder/src/"
 cp public/*.html public/*.css public/*.js "$folder/public/"

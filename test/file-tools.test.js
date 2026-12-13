@@ -270,3 +270,41 @@ test('project capture requires both approvals, confines files, and records exact
   await prompt('Off in this checkout.');
   assert.deepEqual(await messages(), resumed);
 });
+
+test('MCP multipart upload is bound to the initiating grant and preserves arbitrary ranges', async t => {
+  const { grant } = await fixture(t);
+  const reader = grant('read'), writer = grant('write'), editor = grant('edit');
+  for (const caller of [reader, writer, editor]) await caller.access(true);
+  assert.ok(!(await reader.list()).includes('begin_file_upload'));
+  const text = '\ufeff' + 'a'.repeat(32766) + '🌱' + ' 🌎'.repeat(33000);
+  const bytes = Buffer.from(text);
+  const { uploadId } = await writer.call('begin_file_upload', { name: 'big.txt', size: bytes.length });
+  const chunk = { uploadId, index: 0, data: bytes.toString('base64') };
+  await editor.denied('upload_file_chunk', chunk);
+  await writer.call('upload_file_chunk', chunk);
+  await editor.denied('finish_file_upload', { uploadId });
+  await editor.denied('cancel_file_upload', { uploadId });
+  const { file } = await writer.call('finish_file_upload', { uploadId });
+  const call = opts => reader.call('get_file', { id: file.id, ...opts });
+  const page = await call({});
+  assert.equal(page.nextOffset, 32767);
+  assert.equal(page.text, text.slice(0, page.nextOffset));
+  let source = page.text, offset = page.nextOffset;
+  while (offset !== null) {
+    const next = await call({ offset });
+    assert.ok(next.text.isWellFormed());
+    source += next.text;
+    offset = next.nextOffset;
+  }
+  assert.ok(source === text);
+  for (const offset of [1, 3, 130997, 190331, 1000000]) {
+    const part = await call({ offset, limit: 511, format: 'base64' });
+    assert.equal(part.data, chunk.data.slice(offset, offset + 511));
+    assert.equal(part.total, chunk.data.length);
+  }
+  const revision = { id: file.id, version: 1, size: 1, name: 'new.bin' };
+  await writer.denied('begin_file_upload', revision);
+  const second = await editor.call('begin_file_upload', revision);
+  await editor.call('cancel_file_upload', { uploadId: second.uploadId });
+  await editor.denied('finish_file_upload', { uploadId: second.uploadId });
+});

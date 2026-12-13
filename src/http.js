@@ -1,3 +1,9 @@
+import { sources, syncSource } from './sources.js';
+import { reviewQueue, reviewInput, approveReview } from './review.js';
+import { backupRoute } from './backup.js';
+import { teamRequest, TeamError, recordActivity } from './teams.js';
+import { serveOcrAsset } from './ocr-assets.js';
+import { searchWorkspace } from './workspace-search.js';
 import { skillName, skillVersion, publishableSkill } from './skills.js';
 import { FileError, library } from './files.js';
 import { agentScript } from './agent-scripts.js';
@@ -33,6 +39,11 @@ const assets = new Map([
   ['/chatgpt', ['chatgpt.html', 'text/html; charset=utf-8']],
   ['/chatgpt.js', ['chatgpt.js', 'text/javascript; charset=utf-8']],
   ['/memory-text.js', ['memory-text.js', 'text/javascript; charset=utf-8']],
+  ['/backup.js', ['backup.js', 'text/javascript; charset=utf-8']],
+  ['/teams.js', ['teams.js', 'text/javascript; charset=utf-8']],
+  ['/discovery.js', ['discovery.js', 'text/javascript; charset=utf-8']],
+  ['/sources.js', ['sources.js', 'text/javascript; charset=utf-8']],
+  ['/teams.css', ['teams.css', 'text/css; charset=utf-8']],
   ['/files.js', ['files.js', 'text/javascript; charset=utf-8']],
   ['/memory-graph.js', ['memory-graph.js', 'text/javascript; charset=utf-8']],
   ['/memory-map.js', ['memory-map.js', 'text/javascript; charset=utf-8']],
@@ -144,7 +155,7 @@ async function readJson(request, limit = maxBytes) {
 async function readMcp(request) {
   const input = await readJson(request, uploadLimit);
   const name = input?.method === 'tools/call' && input?.params?.name;
-  const limit = name === 'save_file' ? uploadLimit : name === 'save_conversation' ? conversationLimit : maxBytes;
+  const limit = ['save_file', 'upload_file_chunk'].includes(name) ? uploadLimit : name === 'save_conversation' ? conversationLimit : maxBytes;
   assert(Buffer.byteLength(JSON.stringify(input)) <= limit, 413, 'The request is too large.');
   return input;
 }
@@ -155,6 +166,18 @@ async function fileRoute(request, response, url, parts, store, user, profileId, 
   const [, , , collection, resource, version] = parts;
   const query = url.searchParams.get('query') ?? '';
   if (method !== 'GET') assert(request.headers.origin === origin, 403, 'Make changes from your workspace.');
+  async function changed(status, action, result) {
+    await recordActivity(store, profileId, { action, resourceId: result?.file?.id ?? result?.conversation?.id ?? resource });
+    return send(response, status, result);
+  }
+  if (collection === 'file-uploads') {
+    if (parts.length === 4 && method === 'POST') return send(response, 201, await api.beginUpload(await readJson(request)));
+    if (parts.length === 5 && method === 'POST') return send(response, 200, await api.uploadChunk(resource, await readJson(request, uploadLimit)));
+    if (parts.length === 5 && method === 'DELETE') return send(response, 200, await api.cancelUpload(resource));
+    if (parts.length === 6 && version === 'complete' && method === 'POST') {
+      return await changed(201, 'file.saved', await api.finishUpload(resource));
+    }
+  }
   if (parts.length === 4) {
     if (collection === 'file-graph' && method === 'GET') return send(response, 200, await api.graph());
     if (collection === 'file-settings' && ['GET', 'PUT'].includes(method)) {
@@ -162,26 +185,25 @@ async function fileRoute(request, response, url, parts, store, user, profileId, 
     }
     if (collection === 'files') {
       if (method === 'GET') return send(response, 200, await api.files(query));
-      if (method === 'POST') return send(response, 201, await api.saveFile(await readJson(request, uploadLimit)));
+      if (method === 'POST') return await changed(201, 'file.saved', await api.saveFile(await readJson(request, uploadLimit)));
     }
     if (collection === 'conversations') {
       if (method === 'GET') return send(response, 200, await api.conversations(query));
-      if (method === 'POST') return send(response, 201, await api.saveConversation(await readJson(request, conversationLimit)));
+      if (method === 'POST') return await changed(201, 'conversation.saved', await api.saveConversation(await readJson(request, conversationLimit)));
     }
   }
   if (collection === 'files' && parts.length === 5) {
     if (method === 'GET') return send(response, 200, await api.history(resource));
-    if (method === 'PATCH') return send(response, 200, await api.link(resource, await readJson(request)));
-    if (method === 'DELETE') return send(response, 200, await api.removeFile(resource));
+    if (method === 'PATCH') return await changed(200, 'file.linked', await api.link(resource, await readJson(request)));
+    if (method === 'DELETE') return await changed(200, 'file.deleted', await api.removeFile(resource));
   }
-  if (collection === 'files' && parts.length === 6 && method === 'GET') {
-    const result = await api.download(resource, Number(version));
-    // Bound JSON escaping in the Lambda envelope alongside a full base64 original.
-    return send(response, 200, { ...result, text: result.text.slice(0, 80000) });
+  if (collection === 'files' && parts.length === 6) {
+    if (method === 'GET') return send(response, 200, await api.downloadPart(resource, Number(version), Number(url.searchParams.get('part') ?? 0)));
+    if (method === 'POST' && version === 'reindex') return await changed(200, 'file.indexed', await api.reindex(resource, await readJson(request, uploadLimit)));
   }
   if (collection === 'conversations' && parts.length === 5) {
     if (method === 'GET') return send(response, 200, await api.conversation(resource));
-    if (method === 'DELETE') return send(response, 200, await api.removeConversation(resource));
+    if (method === 'DELETE') return await changed(200, 'conversation.deleted', await api.removeConversation(resource));
   }
   throw new HttpError(404, 'Library route not found.');
 }
@@ -407,6 +429,7 @@ export function createApp(defaultStore, { hosted } = {}) {
       let store = defaultStore;
       let hostedUser;
       if (hosted) response.setHeader('Strict-Transport-Security', 'max-age=31536000');
+      if (method === 'GET' && path.startsWith('/ocr/') && await serveOcrAsset(path, response)) return;
       if (await servePublicPage(request, response, path, hosted, origin)) return;
       if (accountHeadings.has(path) || ['/app', '/connect', '/chatgpt', '/email-link'].includes(path) || (!hosted && path === '/')) {
         response.setHeader('X-Robots-Tag', 'noindex');
@@ -628,6 +651,11 @@ export function createApp(defaultStore, { hosted } = {}) {
       assert(parts[0] === 'api', 404, 'Page not found.');
       const user = hosted ? hostedUser : browserSession(store, request);
       assert(user, 401, 'Sign in to continue.');
+      if (parts[1] === 'teams') {
+        if (method !== 'GET') assert(request.headers.origin === origin, 403, 'Make changes from your workspace.');
+        const body = ['POST', 'PATCH', 'PUT'].includes(method) ? await readJson(request) : undefined;
+        return send(response, 200, await teamRequest(store, user, method, parts.slice(2), body));
+      }
       if ((!hosted || hosted.remote) && method === 'POST' && path === '/api/agent-setup/approve') {
         assert(request.headers.origin === origin, 403, 'Approve from your workspace.');
         const input = parse(agentApproval, await readJson(request));
@@ -712,7 +740,38 @@ export function createApp(defaultStore, { hosted } = {}) {
         const profileId = parse(id, parts[2]);
         const profile = await store.profile(user.id, profileId, parts[3] === 'agent-access');
         assert(profile, 404, 'Profile not found.');
-        if (['files', 'conversations', 'file-graph', 'file-settings'].includes(parts[3])) {
+        if (parts.length === 4 && parts[3] === 'sources') {
+          if (method === 'GET') return send(response, 200, await sources(store, profileId));
+          if (method === 'POST') {
+            assert(request.headers.origin === origin, 403, 'Sync from your workspace.');
+            const result = await syncSource(store, profileId, await readJson(request));
+            if (result.changed) await recordActivity(store, profileId, { action: 'file.synced', resourceId: result.id });
+            return send(response, 200, result);
+          }
+        }
+        if (parts.length === 4 && parts[3] === 'review') {
+          if (method === 'GET') {
+            const { offset } = parse(listOptions, Object.fromEntries(url.searchParams));
+            return send(response, 200, await reviewQueue(store, profileId, offset));
+          }
+          if (method === 'POST') {
+            assert(request.headers.origin === origin, 403, 'Review from your workspace.');
+            const input = parse(reviewInput, await readJson(request));
+            const result = await approveReview(store, profileId, input);
+            assert(result.ok, result.code, result.error);
+            await recordActivity(store, profileId, { action: 'review.' + input.action, resourceId: input.from });
+            return send(response, 200, result);
+          }
+        }
+        if (parts.length === 4 && parts[3] === 'backup' && method === 'POST') {
+          assert(request.headers.origin === origin, 403, 'Manage backups from your workspace.');
+          return send(response, 200, await backupRoute(store, user, profile, await readJson(request, 4 * 1024 * 1024)));
+        }
+        if (parts.length === 4 && parts[3] === 'search' && method === 'GET') {
+          const input = parse(desktopQuery, Object.fromEntries(url.searchParams));
+          return send(response, 200, await searchWorkspace(store, profile, input));
+        }
+        if (['files', 'file-uploads', 'conversations', 'file-graph', 'file-settings'].includes(parts[3])) {
           return await fileRoute(request, response, url, parts, store, user, profileId, origin);
         }
         if (parts[3] === 'skills' && store.skills) {
@@ -807,6 +866,7 @@ export function createApp(defaultStore, { hosted } = {}) {
           if (method === 'POST') {
             const result = await changeGraph(store, profileId, memoryId, parse(graphAction, await readJson(request)));
             assert(result.ok, result.code, result.error);
+            if (!result.unchanged) await recordActivity(store, profileId, { action: 'memory.relationship', resourceId: memoryId });
             return send(response, 200, result);
           }
         }
@@ -853,7 +913,9 @@ export function createApp(defaultStore, { hosted } = {}) {
           }
           if (method === 'POST') {
             const input = parse(memoryInput, await readJson(request));
-            return send(response, 201, { memory: await store.createMemory(profileId, input, 'user', user.email, now) });
+            const memory = await store.createMemory(profileId, input, 'user', user.email, now);
+            await recordActivity(store, profileId, { action: 'memory.created', resourceId: memory.id });
+            return send(response, 201, { memory });
           }
         }
         if ((parts[3] === 'memories' || siteRead) && parts.length === 5) {
@@ -867,10 +929,12 @@ export function createApp(defaultStore, { hosted } = {}) {
           if (method === 'PATCH') {
             const edited = await store.editMemory(profileId, memoryId, parse(editInput, await readJson(request)), now, user.email);
             assert(edited, 409, 'This memory changed. Reopen it before saving.');
+            await recordActivity(store, profileId, { action: 'memory.edited', resourceId: memoryId });
             return send(response, 200, { memory: edited });
           }
           if (method === 'DELETE') {
             assert(await store.deleteMemory(profileId, memoryId), 404, 'Memory not found.');
+            await recordActivity(store, profileId, { action: 'memory.deleted', resourceId: memoryId });
             return send(response, 204);
           }
         }
@@ -878,7 +942,7 @@ export function createApp(defaultStore, { hosted } = {}) {
       throw new HttpError(404, 'Route not found.');
     } catch (error) {
       if (response.headersSent) return response.end();
-      if (error instanceof HttpError || error instanceof EmailLinkError || error instanceof FileError) {
+      if (error instanceof HttpError || error instanceof EmailLinkError || error instanceof FileError || error instanceof TeamError) {
         return send(response, error.status, { error: error.message });
       }
       // Log the exception type without parameters, credentials, or memory text.

@@ -1,5 +1,6 @@
 // Run with AWS credentials for the deployment. Creates an isolated, unmailed Cognito test account.
 import assert from 'node:assert/strict';
+import { checkBackup } from './check-backup.mjs';
 import { checkFiles } from './check-files.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AdminCreateUserCommand, AdminDeleteUserCommand, InitiateAuthCommand, RespondToAuthChallengeCommand,
@@ -132,6 +133,23 @@ try {
   if (config.files) {
     assert.match(markup, /id="files-view"/u);
     await checkFiles({ api, path, personal, writer, writerId, reader, readerId, memoryId: id });
+    await checkBackup({ api, profile: personal, cleanup });
+    console.log('Verified unified search, revocation, versioned source sync and profile backup.');
+  }
+  {
+    const ids = [];
+    try {
+      for (const body of ['I prefer dark mode.', 'I prefer light mode.']) {
+        const { memory } = await api(path + '/memories', 'POST', { title: 'QA theme', kind: 'Preference', body });
+        ids.push(memory.id);
+      }
+      const pair = (await api(path + '/review')).proposals.find(p => p.from.id === ids[1] && p.to?.id === ids[0]);
+      assert.ok(pair?.conflict);
+      await api(path + '/review', 'POST', { key: pair.key, action: 'supersedes', from: ids[1], to: ids[0] });
+      assert.equal((await api(path + '/memories/' + ids[0])).memory.status, 'superseded');
+    } finally {
+      for (const memoryId of ids) await api(path + '/memories/' + memoryId, 'DELETE');
+    }
   }
   if (config.skills) {
     const bundle = { name: 'smoke-skill', files: [{ path: 'SKILL.md', data: Buffer.from('---\nname: smoke-skill\ndescription: Test a hosted skill.\n---\n# Synthetic skill').toString('base64') }] };
@@ -159,6 +177,24 @@ try {
   assert.equal((await receipt()).sampleSearchId, sample.id);
   const edited = await api(path + '/memories/' + id, 'PATCH', { ...input, version: 2, body: 'Dashboard edit.' });
   assert.equal(edited.memory.version, 3);
+  // Stay within the disposable account. No invitation, email or second user.
+  assert.ok(markup.includes('id="teams-page"'));
+  assert.ok((await api('/teams/activity/' + work.id)).events.some(event => event.action === 'memory.edited' && event.resourceId === id));
+  const { team } = await api('/teams', 'POST', { name: 'Team smoke test', alias: 'Owner' });
+  const teamPath = '/teams/' + team.id;
+  try {
+    assert.equal(team.role, 'owner');
+    assert.deepEqual(team.notes, []);
+    assert.ok((await api('/teams')).teams.some(item => item.id === team.id));
+    await api(teamPath + '/notes', 'POST', { title: 'Smoke decision', kind: 'Decision', body: 'Review the prototype.' });
+    const shared = (await api(teamPath)).team;
+    assert.equal(shared.notes[0].body, 'Review the prototype.');
+    assert.equal(shared.events[0].action, 'note.created');
+  } finally {
+    await api(teamPath, 'DELETE');
+  }
+  assert.ok(!(await api('/teams')).teams.some(item => item.id === team.id));
+  console.log('Verified private profile activity, team creation, shared decision, team history and removal.');
   const page = await api(path + '/export');
   assert.equal(page.items.find(m => m.id === id).body, 'Dashboard edit.');
   const graphPath = path + '/memories/' + id + '/related';
