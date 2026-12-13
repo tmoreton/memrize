@@ -58,6 +58,22 @@ function afterServer(t, server, store) {
   });
 }
 
+test('every local module imported by the dashboard is served as JavaScript', async t => {
+  const store = new Store(':memory:');
+  const { base, server } = await service(store);
+  afterServer(t, server, store);
+  const modules = new Set(['/app.js']);
+  for (const path of modules) {
+    const response = await fetch(base + path);
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get('content-type'), /^text\/javascript/u, path);
+    const code = await response.text();
+    for (const [, file] of code.matchAll(/(?:from |import\()['"]\.\/([\w-]+\.js)['"]/gu)) modules.add('/' + file);
+  }
+  assert.ok(modules.has('/ui.js') && modules.has('/connections.js'));
+  assert.equal((await fetch(base + '/security.js')).status, 404);
+});
+
 test('two users, profile CRUD, independent agents, deletion and revocation', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'memrize-e2e-'));
   const notes = process.env.MEMRIZE_REQUIRE_NATIVE_TEST ? new StashNotes(join(directory, 'notes')) : undefined;

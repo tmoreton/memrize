@@ -310,6 +310,8 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   });
   assert.equal(initialize.status, 200);
   assert.equal(initialize.data.result.protocolVersion, '2025-11-25');
+  assert.match(initialize.data.result.instructions, /read-only/u);
+  assert.doesNotMatch(initialize.data.result.instructions, /remember|edit_memory|search_workspace/u);
   const tools = await rpc(workConnection.key, 'tools/list', {});
   assert.deepEqual(tools.data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context']);
   const search = key => rpc(key, 'tools/call', { name: 'search_memory', arguments: { query: 'example' } });

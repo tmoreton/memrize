@@ -35,45 +35,31 @@ const publicAssets = new Set([
   '/styles.css', '/public-site.css', '/guides.css', '/landing.css', '/landing.js', '/analytics.js',
   '/memory-network.js', '/guide-handoff.js', '/setup.js', '/favicon.ico', '/social-preview.png', '/recall-receipt.png',
 ]);
+// Explicit allowlist. Never map an arbitrary request path to the filesystem.
+function staticFiles(extension, type, names) {
+  return names.map(name => {
+    const file = name + '.' + extension;
+    return ['/' + file, [file, type + '; charset=utf-8']];
+  });
+}
 const assets = new Map([
   ['/app', ['index.html', 'text/html; charset=utf-8']],
   ['/connect', ['index.html', 'text/html; charset=utf-8']],
   ['/chatgpt', ['chatgpt.html', 'text/html; charset=utf-8']],
-  ['/chatgpt.js', ['chatgpt.js', 'text/javascript; charset=utf-8']],
-  ['/memory-text.js', ['memory-text.js', 'text/javascript; charset=utf-8']],
-  ...['history-ui', 'history-plan', 'history-read', 'history-archive', 'history-review'].map(key =>
-    ['/' + key + '.js', [key + '.js', 'text/javascript; charset=utf-8']]),
-  ['/history.css', ['history.css', 'text/css; charset=utf-8']],
-  ['/backup.js', ['backup.js', 'text/javascript; charset=utf-8']],
-  ['/teams.js', ['teams.js', 'text/javascript; charset=utf-8']],
-  ['/discovery.js', ['discovery.js', 'text/javascript; charset=utf-8']],
-  ['/sources.js', ['sources.js', 'text/javascript; charset=utf-8']],
-  ['/teams.css', ['teams.css', 'text/css; charset=utf-8']],
-  ['/files.js', ['files.js', 'text/javascript; charset=utf-8']],
-  ['/memory-graph.js', ['memory-graph.js', 'text/javascript; charset=utf-8']],
-  ['/memory-map.js', ['memory-map.js', 'text/javascript; charset=utf-8']],
-  ['/map-layout.js', ['map-layout.js', 'text/javascript; charset=utf-8']],
-  ['/skill-bundle.js', ['skill-bundle.js', 'text/javascript; charset=utf-8']],
-  ['/site-tools.js', ['site-tools.js', 'text/javascript; charset=utf-8']],
-  ['/setup.js', ['setup.js', 'text/javascript; charset=utf-8']],
-  ['/landing.js', ['landing.js', 'text/javascript; charset=utf-8']],
-  ['/analytics.js', ['analytics.js', 'text/javascript; charset=utf-8']],
-  ['/memory-network.js', ['memory-network.js', 'text/javascript; charset=utf-8']],
+  ...staticFiles('js', 'text/javascript', [
+    'account', 'account-client', 'analytics', 'app', 'backup', 'chatgpt', 'connections',
+    'discovery', 'email-link', 'files', 'guide-handoff', 'handoff', 'history-archive', 'history-plan',
+    'history-read', 'history-review', 'history-ui', 'landing', 'map-layout', 'memory-graph', 'memory-map',
+    'memory-network', 'memory-text', 'setup', 'site-tools', 'skill-bundle', 'sources', 'teams',
+    'ui',
+  ]),
+  ...staticFiles('css', 'text/css', [
+    'account', 'guides', 'history', 'landing', 'public-site', 'styles', 'teams',
+  ]),
   ['/email-wordmark.png', ['email-wordmark.png', 'image/png']],
   ['/recall-receipt.png', ['recall-receipt.png', 'image/png']],
   ['/social-preview.png', ['social-preview.png', 'image/png']],
   ['/favicon.ico', ['favicon.ico', 'image/vnd.microsoft.icon']],
-  ['/landing.css', ['landing.css', 'text/css; charset=utf-8']],
-  ['/public-site.css', ['public-site.css', 'text/css; charset=utf-8']],
-  ['/guides.css', ['guides.css', 'text/css; charset=utf-8']],
-  ['/handoff.js', ['handoff.js', 'text/javascript; charset=utf-8']],
-  ['/guide-handoff.js', ['guide-handoff.js', 'text/javascript; charset=utf-8']],
-  ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
-  ['/account.css', ['account.css', 'text/css; charset=utf-8']],
-  ['/email-link.js', ['email-link.js', 'text/javascript; charset=utf-8']],
-  ['/account.js', ['account.js', 'text/javascript; charset=utf-8']],
-  ['/account-client.js', ['account-client.js', 'text/javascript; charset=utf-8']],
-  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
 ]);
 const accountHeadings = new Map([
   ['/login', 'Welcome back'], ['/signup', 'Create your workspace'], ['/verify-email', 'Check your email'],

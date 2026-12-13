@@ -1,9 +1,34 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { reviewQueues, stageEdit } from '../public/history-ui.js';
+import { historyCommands, reviewQueues, stageEdit } from '../public/history-ui.js';
 import { compareHistory, openReview, reviewFormat } from '../public/history-review.js';
 
 const record = { id: 'saved', version: 3, title: 'Workspace', kind: 'Workflow', body: 'We use PostgreSQL.' };
+
+test('history commands separate local review, preview and continuous sync', () => {
+  for (const agent of ['claude', 'codex', 'both']) {
+    const { preview, watch, review } = historyCommands(agent, 'memories', false);
+    assert.match(preview, /--connection "\/path\/to\/private.json" --mode memories$/);
+    assert.doesNotMatch(preview, /--apply|--watch|--include-existing|--files|--model/);
+    assert.equal(watch, preview + ' --apply --watch');
+    assert.match(review, /--review "/);
+    assert.doesNotMatch(review, /--apply|--watch|--connection|--include-existing|--files|--model/);
+    for (const command of [preview, review]) {
+      assert.equal(command.includes('$HOME/.codex/sessions'), agent !== 'claude');
+      assert.equal(command.includes('$HOME/.claude/projects'), agent !== 'codex');
+    }
+  }
+});
+
+test('only the requested sync scope and explicit history choice change the preview', () => {
+  const files = historyCommands('both', 'files', true);
+  const conversations = historyCommands('both', 'conversations', false);
+  assert.match(files.preview, /--mode files --files docs --include-existing$/);
+  assert.match(conversations.preview, /--mode conversations$/);
+  assert.equal(files.review, conversations.review);
+  assert.throws(() => historyCommands('other', 'files'), /supported/);
+  assert.throws(() => historyCommands('claude', 'files --apply'), /supported/);
+});
 
 function bundle(items) {
   const threads = openReview({ format: reviewFormat, analytics: { eligible: 5, withheld: 2 },

@@ -8,14 +8,16 @@ import { sameCaption, splitSources, titleFromBody } from './memory-text.js';
 import { statuses, memoryGraph, profileExport, planImport, importRelationships } from './memory-graph.js';
 import { memoryMap } from './memory-map.js';
 import { fileWorkspace, fileNodes } from './files.js';
-import { agentClientNames, agentRequest, chatgptPrompt, projectSetup, projectRequest, hostedSetup, pairingRequest, privateFilePrompt, promptControl, recallTestPrompt, serverName } from './setup.js';
+import { agentRequest, projectRequest, pairingRequest, recallTestPrompt } from './setup.js';
+import { agentConnections } from './connections.js';
+import { $, activeDialog, button, copyField, dateLong, dateShort, dialog, downloadFile, downloadJSON,
+  element, empty, field, input, options, select } from './ui.js';
 
-const $ = selector => document.querySelector(selector);
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
 const app = { profiles: [], profileId: null, page: 'memories', view: 'graph', items: [], skillPins: [], visibleCount: 16, nextOffset: null, hosted: false, desktop: false, remote: false };
-const files = fileWorkspace({ panel: $('#files-panel'), api, element, button, dialog, field, select, input, copyField,
-  currentProfile, notice, downloadFile, loadMemory, open: openFile });
 const tools = { api, element, button, dialog, field, input, select, copyField, notice, currentProfile, downloadFile };
+const files = fileWorkspace({ ...tools, panel: $('#files-panel'), loadMemory, open: openFile });
+const agents = agentConnections({ app, api, files, notice, openConnections, startMemoryTest, changeProfile });
 const teams = teamWorkspace({ ...tools, panel: $('#teams-page'), filesEnabled: () => app.files });
 const discover = discovery({ ...tools, loadMemory, openFile, refreshList, dateLong: value => dateLong.format(value) });
 const map = memoryMap($('#map'), row => {
@@ -24,30 +26,10 @@ const map = memoryMap($('#map'), row => {
   void loadMemory(row.id);
 });
 let invitation = new URLSearchParams(location.hash.slice(1)).get('invite');
-let activeDialog;
 let searchTimer;
 let listRequest = 0;
 let detailRequest = 0;
-let connectionsRequest = 0;
 let noticeTimer;
-const dateShort = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
-const dateLong = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-
-function element(tag, attributes = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attributes)) {
-    if (key === 'class') node.className = value;
-    else if (key === 'click') node.addEventListener('click', value);
-    else node.setAttribute(key, value);
-  }
-  node.append(...children);
-  return node;
-}
-
-function button(label, click, style = 'secondary', attributes = {}) {
-  return element('button', { type: 'button', class: `button ${style}`, click, ...attributes }, label);
-}
-
 async function api(path, method = 'GET', data) {
   const response = await fetch(`/api${path}`, {
     method, credentials: 'same-origin',
@@ -117,17 +99,17 @@ async function openWorkspace(user) {
   $('#avatar').textContent = user.email.slice(0, 2).toUpperCase();
   $('#invite-nav').hidden = user.role !== 'admin';
   $('#connections-nav').hidden = app.hosted && !app.desktop && !app.remote;
-  $('#files-view').hidden = $('#workspace-search').hidden = $('#transfer-tools').hidden = !app.files;
+  $('#files-view').hidden = $('#transfer-tools').hidden = !app.files;
   $('#auth').hidden = true;
   $('#workspace').hidden = false;
   notice('');
   showPage();
   if (app.page === 'setup') {
-    renderFirstSetup();
+    agents.welcome();
     $('#page-title').focus();
   } else await refreshList();
   if (targetMemory && targetProfile === app.profileId) await loadMemory(targetMemory);
-  else await checkPairing();
+  else await agents.checkPairing();
 }
 
 function lastChatGPTProfile(profiles) {
@@ -152,28 +134,33 @@ function renderNavigation() {
     if (app.page === 'memories' && profile.id === app.profileId) item.setAttribute('aria-current', 'page');
     return item;
   }));
-  if (app.page === 'teams') $('#teams-nav').setAttribute('aria-current', 'page');
-  else $('#teams-nav').removeAttribute('aria-current');
-  if (app.page === 'connections') $('#connections-nav').setAttribute('aria-current', 'page');
-  else $('#connections-nav').removeAttribute('aria-current');
+  for (const page of ['teams', 'connections']) {
+    const nav = $('#' + page + '-nav');
+    if (app.page === page) nav.setAttribute('aria-current', 'page');
+    else nav.removeAttribute('aria-current');
+  }
 }
 
 function showPage() {
   const memories = app.page === 'memories';
-  const setup = app.page === 'setup';
-  $('#file-menu').open = false;
-  $('#setup-page').hidden = !setup;
-  const team = app.page === 'teams';
-  $('#teams-page').hidden = !team;
-  $('#page-action').hidden = setup || team;
-  $('#page-title').textContent = team ? 'Teams' : setup ? 'Connect your agent' : memories ? currentProfile()?.name ?? 'Profiles' : 'Agent connections';
-  document.title = $('#page-title').textContent + ' · memrize.ai';
   const helperOnly = app.desktop && !app.remote;
-  $('#page-description').textContent = team ? 'Share selected work and review activity.' : setup ? 'Choose where to use your memories.' : memories ? 'Memories and skills shared with your agents.'
-    : helperOnly ? 'Share one profile with Codex or Claude Code.' : 'Choose a profile for each connection.';
-  $('#page-action-label').textContent = memories ? 'New memory' : helperOnly ? 'Manage access' : 'New connection';
-  $('#memories-page').hidden = !memories;
-  $('#connections-page').hidden = app.page !== 'connections';
+  const pages = {
+    memories: [currentProfile()?.name ?? 'Profiles', 'Memories and skills shared with your agents.', 'New memory'],
+    connections: ['Agent connections', helperOnly ? 'Share one profile with Codex or Claude Code.'
+      : 'Test recall or manage what each agent can access.', helperOnly ? 'Manage access' : 'New connection'],
+    teams: ['Teams', 'Share selected work and review activity.'],
+    setup: ['Connect your agent', 'Choose an agent and where it can use your memories.'],
+  };
+  const [title, description, action] = pages[app.page];
+  for (const page of Object.keys(pages)) $('#' + page + '-page').hidden = app.page !== page;
+  $('#file-menu').open = false;
+  $('#workspace-search').hidden = !app.files || !currentProfile();
+  $('#workspace-search').title = 'Search memories, files and messages in ' + currentProfile()?.name;
+  $('#page-title').textContent = title;
+  document.title = title + ' · memrize.ai';
+  $('#page-description').textContent = description;
+  $('#page-action').hidden = !action;
+  $('#page-action-label').textContent = action ?? '';
   resetView();
   renderNavigation();
   if (memories) {
@@ -208,7 +195,8 @@ function resetView() {
   $('#copy-json').disabled = $('#download-json').disabled = true;
   $('.view-bar .toolbar').hidden = json || library;
   $('.list-meta').hidden = library;
-  $('#clear-filters').hidden = true;
+  showFilters(false);
+  updateFilters();
   $('#memories-page').classList.remove('empty-profile');
   // Keep pagination within reach even when the graph fills the screen.
   const more = $('#more');
@@ -246,11 +234,15 @@ async function renderProfileAccess() {
   try {
     const { connections } = await api(`/profiles/${profile.id}/agent-access`);
     if (app.page !== 'memories' || app.profileId !== profile.id) return;
-    const labels = [...new Set(connections.map(c => c.id === 'chatgpt' ? 'ChatGPT · last shared ' + dateLong.format(c.sharedAt) : c.label))];
-    const connect = element('button', { type: 'button', class: 'text-button', click: app.desktop && !app.remote ? manageDesktopAccess : newConnection }, 'Connect an agent');
-    const restoreFocus = heading.contains(document.activeElement);
-    heading.replaceChildren(element('span', {}, labels.length ? 'Agent access · ' + labels.join(', ') : 'No agents connected'), connect);
-    if (restoreFocus) connect.focus({ preventScroll: true });
+    const labels = connections.map(c => c.id === 'chatgpt' ? 'ChatGPT · last shared ' + dateLong.format(c.sharedAt) : c.label);
+    const connect = button('Connect an agent', agents.create, 'text-button', { 'aria-haspopup': 'dialog' });
+    const access = labels.length
+      ? button(labels.length + (labels.length === 1 ? ' connection' : ' connections'), openConnections, 'text-button',
+        { title: labels.join(', '), 'aria-label': 'View agent connections for ' + profile.name + ' · ' + labels.join(', ') })
+      : element('span', {}, 'No agents connected');
+    const focus = [...heading.children].indexOf(document.activeElement);
+    heading.replaceChildren(access, connect);
+    if (focus >= 0) heading.children[focus]?.focus({ preventScroll: true });
   } catch {
     if (app.page === 'memories' && app.profileId === profile.id) heading.textContent = 'Agent access could not be loaded.';
   }
@@ -267,17 +259,11 @@ function changeProfile(profileId) {
   app.page = 'memories';
   if (app.view === 'json') app.view = 'graph';
   setMenu(false);
-  $('#search').value = '';
-  $('#kind-filter').value = '';
-  $('#status-filter').value = '';
+  resetFilters();
   notice('');
   showPage();
   $('#page-title').focus();
   void refreshList();
-}
-
-function empty(title, text) {
-  return element('div', { class: 'empty' }, element('strong', {}, title), element('p', {}, text));
 }
 
 function badge(kind) {
@@ -307,7 +293,7 @@ function renderList(complete = true) {
   const list = $('#memory-list');
   const focusedRow = document.activeElement.closest('.memory-row')?.id;
   const query = $('#search').value.trim();
-  const filtered = query || $('#kind-filter').value || $('#status-filter').value;
+  const filtered = hasFilters();
   const skills = skillRows(app.skillPins, query);
   let rows = [...skills, ...app.items];
   if (!query && skills.length) rows.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -329,10 +315,10 @@ function renderList(complete = true) {
     $('#map-hint').textContent = rows.length > 80
       ? 'Zoom in to see more titles. Larger points reflect pins, connections and recent edits.'
       : rows.some(row => row.resource)
-      ? 'Select a memory, file or conversation to see its details and links.'
+      ? 'Select an item to see details and links.'
       : map.links
       ? 'Larger points reflect pins, connections and recent edits. Select a memory to view or edit it.'
-      : 'Select a memory to review suggested links or connect it to another memory.';
+      : 'Select a memory to edit it or add a link.';
     return;
   }
   map.clear();
@@ -344,7 +330,10 @@ function renderList(complete = true) {
     }
     const blank = more ? empty('No matches yet', 'Load more to check the remaining memories.')
       : empty(filtered ? 'No matches' : 'No memories yet',
-        filtered ? 'Try a different search or clear your filters.' : 'Start with something your agent should remember, like how to run your project’s tests.');
+        filtered ? 'Try a different search or clear your filters.' : 'Write a memory or import conversations from Claude, ChatGPT or Codex.');
+    if (!filtered && !more) {
+      blank.append(button('Import history', () => $('#import-history').click(), 'secondary', { 'aria-haspopup': 'dialog' }));
+    }
     list.replaceChildren(blank);
     if (focusedRow) $('#page-action').focus();
     return;
@@ -466,7 +455,7 @@ async function testRecall(memory, connection = null, sample = false) {
     const recipients = connection ? connections.filter(c => c.id === connection.id) : connections;
     if (!recipients.length) {
       dialog({ title: 'Test agent recall', description: `Connect an agent to ${profile.name} to test a memory.`,
-        extra: [button('Connect an agent', app.desktop && !app.remote ? manageDesktopAccess : newConnection)] });
+        extra: [button('Connect an agent', agents.create)] });
       return;
     }
     const agent = connection?.label ?? 'an agent connected to ' + profile.name;
@@ -539,18 +528,21 @@ async function startMemoryTest(connection) {
   }
 }
 
-function connectionApproved(connection, title, description) {
-  dialog({ title, description, extra: [button('Test memory', () => startMemoryTest(connection))] });
-}
-
 async function loadMemory(memoryId, reviewSuggestions = false) {
   const request = ++detailRequest;
+  // Search and review results open inside the current dialog. Ignore a late
+  // response if the user already dismissed it or moved to a different task.
+  const source = activeDialog;
+  const current = () => request === detailRequest && app.page === 'memories' && source === activeDialog
+    && Boolean(source) === $('#dialog').open;
   try {
     const { memory } = await api(`${memoriesPath()}/${memoryId}`);
-    if (request !== detailRequest || app.page !== 'memories') return;
-    if (!$('#dialog').open) showMemory(memory, [], reviewSuggestions);
+    if (current()) showMemory(memory, [], reviewSuggestions);
   } catch (error) {
-    if (request === detailRequest) notice(error.message, true);
+    if (!current()) return;
+    if (!source) return notice(error.message, true);
+    $('#dialog-error').textContent = error.message;
+    $('#dialog-error').hidden = false;
   }
 }
 
@@ -567,7 +559,7 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
   const status = $('#status-filter').value;
   const historical = status === 'archived' || status === 'superseded';
   $('#search').placeholder = historical ? 'Find by title or preview' : 'Find memories';
-  $('#clear-filters').hidden = !(query || kind || status);
+  updateFilters();
   if (query && !historical) params.set('q', query);
   if (kind) params.set('kind', kind);
   if (graph) params.set('links', '1');
@@ -671,7 +663,7 @@ function refreshOnReturn() {
       if (!$('#more').disabled) void refreshList({ preserveCount: true });
     }
     if (app.page === 'setup') void syncOnboarding();
-    if (app.page === 'connections') void refreshConnections();
+    if (app.page === 'connections') void agents.refresh();
   }, 150);
 }
 
@@ -693,53 +685,6 @@ function refreshOnInteraction() {
 $('#workspace').addEventListener('pointerdown', refreshOnInteraction);
 $('#workspace').addEventListener('focusin', refreshOnInteraction);
 document.addEventListener('visibilitychange', refreshOnReturn);
-
-function options(values) {
-  return values.map(([value, label]) => element('option', { value }, label));
-}
-
-function field(label, input) {
-  const id = input.id || 'field-' + crypto.randomUUID();
-  input.id = id;
-  return element('div', { class: 'dialog-field' }, element('label', { for: id }, label), input);
-}
-
-function input(name, value = '', attrs = {}) {
-  const node = element('input', { name, type: 'text', required: '', ...attrs });
-  node.value = value;
-  return node;
-}
-
-function select(name, values, value) {
-  const node = element('select', { name, required: '' }, ...options(values));
-  if (value) node.value = value;
-  return node;
-}
-
-function dialog({ title, description = '', controls = [], extra = [], action = 'Save', danger = false, submit }) {
-  const modal = $('#dialog');
-  activeDialog?.cleanup?.();
-  activeDialog = { submit };
-  $('#dialog-title').textContent = title;
-  $('#dialog-description').textContent = description;
-  $('#dialog-description').hidden = !description;
-  $('#dialog-content').replaceChildren(...controls);
-  $('#dialog-extra').replaceChildren(...extra);
-  $('#dialog-error').hidden = true;
-  const confirm = $('#dialog-submit');
-  confirm.textContent = action;
-  confirm.className = `button ${danger ? 'danger' : 'primary'}`;
-  confirm.disabled = false;
-  confirm.hidden = !submit;
-  $('#dialog-cancel').textContent = submit ? 'Cancel' : 'Done';
-  if (!modal.open) {
-    modal.dataset.returnRow = document.activeElement.closest('.memory-row, .map-node')?.id ?? '';
-    modal.showModal();
-  }
-  const firstField = $('#dialog-content .prompt-control button') ?? $('#dialog-content input:not([readonly]), #dialog-content textarea, #dialog-content select');
-  modal.scrollTop = 0;
-  (firstField ?? $('#dialog-title')).focus();
-}
 
 function memoryEditor(memory) {
   const profileId = app.profileId;
@@ -787,9 +732,7 @@ function memoryEditor(memory) {
         ? await api(`${memoriesPath(profileId)}/${memory.id}`, 'PATCH', { ...values, version: memory.version })
         : await api(memoriesPath(profileId), 'POST', values);
       if (app.profileId !== profileId) return;
-      $('#search').value = '';
-      $('#kind-filter').value = '';
-      $('#status-filter').value = '';
+      resetFilters();
       await refreshList();
       if (app.profileId !== profileId || app.page !== 'memories') return;
       notice('Memory saved.');
@@ -832,25 +775,6 @@ function newProfile() {
   });
 }
 
-function copyField(label, value, multiline = false, action = 'Copy') {
-  const attrs = { readonly: '', autocomplete: 'off', spellcheck: 'false' };
-  const text = multiline ? element('textarea', attrs) : input(label, value, attrs);
-  text.value = value;
-  const copy = button(action, async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-      copy.textContent = 'Copied';
-    } catch {
-      text.focus();
-      text.select();
-      copy.textContent = 'Use your device’s Copy command';
-    }
-  }, action === 'Copy' ? 'secondary' : 'primary', { 'aria-label': action === 'Copy' ? `Copy ${label}` : action });
-  const fieldId = `copy-${crypto.randomUUID()}`;
-  return element('div', { class: 'dialog-field' }, element('label', { for: fieldId }, label),
-    element('div', { class: 'copy-field' }, Object.assign(text, { id: fieldId }), copy));
-}
-
 function inviteUser() {
   dialog({ title: 'Invite a user',
     description: app.hosted ? 'Email an invitation to their own workspace.' : 'Generate a link to share with the new user.',
@@ -864,414 +788,6 @@ function inviteUser() {
       const { url, expiresAt } = await api('/invitations', 'POST', data);
       dialog({ title: 'Invitation ready', description: `Share this link with the invited user. It expires ${dateLong.format(expiresAt)}.`,
         controls: [copyField('Invitation link', url)] });
-    },
-  });
-}
-
-async function refreshConnections() {
-  const request = ++connectionsRequest;
-  try {
-    if (app.desktop && !app.remote) {
-      const { profile } = await api('/desktop');
-      if (request !== connectionsRequest || app.page !== 'connections') return;
-      $('#connection-list').replaceChildren(
-        element('article', { class: 'connection-row' },
-          element('div', { class: 'connection-details' }, element('strong', {}, 'Local MCP'),
-            element('div', { class: 'connection-info' },
-              element('span', {}, profile ? profile.name : 'Access off'),
-              ...(profile ? [element('span', { class: 'connection-status' }, 'Read only'), element('span', {}, profile.lastSearchAt ? 'Last search ' + dateLong.format(profile.lastSearchAt) : 'No recorded search')] : []))),
-          ...(profile ? [button('Test memory', () => startMemoryTest({ id: 'desktop', profileId: profile.id, label: 'Desktop helper' }))] : [])),
-        element('p', { class: 'muted' }, 'After sharing, sign in through the memrize.ai MCP helper in your terminal.'));
-      return;
-    }
-    const [grants, { profiles }] = await Promise.all([api(app.remote ? '/remote-connections' : '/connections'), api('/profiles')]);
-    if (request !== connectionsRequest || app.page !== 'connections') return;
-    app.profiles = profiles;
-    const connections = grants.connections.filter(connection => connection.revokedAt == null);
-    const shares = profiles.filter(p => p.chatgptSharedAt).map(p => {
-      const connection = { id: 'chatgpt', label: 'ChatGPT', profileId: p.id };
-      return element('article', { class: 'connection-row' }, element('div', { class: 'connection-details' },
-        element('strong', {}, 'ChatGPT'), element('div', { class: 'connection-info' }, p.name + ' · Last shared ' + dateLong.format(p.chatgptSharedAt))),
-        button('Test memory', () => startMemoryTest(connection)));
-    });
-    $('#connection-list').replaceChildren(...shares, ...(connections.length ? connections.map(connection => {
-      const profileName = app.remote ? app.profiles.find(profile => profile.id === connection.profileId)?.name : connection.profileName;
-      const permission = connection.permission ?? 'read';
-      const active = connection.expiresAt > Date.now();
-      const renewable = connection.authentication === 'client_credentials';
-      const status = active ? 'Active' : 'Expired';
-      return element('article', { class: 'connection-row', id: 'connection-' + connection.id }, element('div', { class: 'connection-details' },
-        element('strong', {}, connection.label), element('div', { class: 'connection-info' },
-          element('span', {}, profileName ?? 'Profile'), element('span', {}, permission === 'edit' ? 'Read, add and edit' : permission === 'write' ? 'Read and add' : 'Read only'),
-          element('span', { class: active ? 'connection-status' : '' }, status),
-          element('span', {}, connection.lastSearchAt ? 'Last search ' + dateLong.format(connection.lastSearchAt) : 'No recorded search'),
-          ...(active ? [element('span', {}, (renewable ? 'Renews on use · idle limit ' : 'Expires ') + dateShort.format(connection.expiresAt))] : []),
-          ...(active && connection.renewedAt ? [element('span', {}, 'Last renewal ' + dateLong.format(connection.renewedAt))] : []),
-          ...(connection.legacyExpiresAt > Date.now() ? [element('span', {}, 'Original token expires ' + dateShort.format(connection.legacyExpiresAt))] : []))),
-      element('div', { class: 'connection-actions' },
-        ...(active && app.files ? [button('File access', () => files.settings(connection.profileId, connection.id),
-          'secondary', { 'aria-label': 'File access for ' + connection.label })] : []),
-        ...(active && permission !== 'read' ? [button('Auto-save ' + (connection.autoSave ? 'on' : 'off'), async event => {
-          const trigger = event.currentTarget;
-          trigger.disabled = true;
-          try {
-            await api((app.remote ? '/remote-connections/' : '/connections/') + connection.id, 'PATCH', { autoSave: !connection.autoSave });
-            await refreshConnections();
-            notice(connection.autoSave ? 'Auto-save turned off.' : 'Auto-save enabled for ' + profileName + '.');
-          } catch (err) { notice(err.message, true); }
-          finally { trigger.disabled = false; }
-        }, 'secondary', { 'aria-pressed': String(!!connection.autoSave), 'aria-label': 'Auto-save useful memories for ' + connection.label })] : []),
-        ...(active && app.remote && connection.canEnableRenewal ? [button('Enable renewal', () => enableRenewal(connection, profileName))] : []),
-        ...(active && app.remote && !renewable && !connection.project && connection.client !== 'agent' ? [button('Set up', () => reopenSetup(connection))] : []),
-        ...(active ? [button('Test memory', () => startMemoryTest(connection))] : []),
-        button('Revoke', () => revokeConnection(connection, profileName), 'secondary delete-button', { 'aria-label': `Revoke ${connection.label}` })));
-    }) : shares.length ? [] : [empty('No agent connections yet', 'Create a connection to give an agent access to one profile.')]));
-    if (app.remote && app.desktop) {
-      const helper = element('details', { class: 'setup-details helper-settings' }, element('summary', {}, 'Desktop helper settings'),
-        element('div', {}, button('Manage existing helper access', manageDesktopAccess)));
-      $('#connection-list').append(helper);
-    }
-  } catch (error) {
-    if (request === connectionsRequest) notice(error.message, true);
-  }
-}
-
-async function manageDesktopAccess() {
-  try {
-    const { profile } = await api('/desktop');
-    dialog({ title: 'Local agent access', description: 'All signed-in desktop helpers can read the profile you choose here.',
-      controls: [field('Shared profile', select('profileId', [['off', 'Access off'],
-        ...app.profiles.map(({ id, name }) => [id, name])], profile?.id ?? 'off'))],
-      submit: async ({ profileId }) => {
-        const selected = profileId === 'off' ? null : profileId;
-        await api('/desktop', 'PUT', { profileId: selected });
-        await refreshConnections();
-        notice(selected ? 'Profile shared with desktop agents.' : 'Desktop access turned off.');
-      },
-    });
-  } catch (error) {
-    notice(error.message, true);
-  }
-}
-
-const agents = [['codex', 'Codex'], ['claude', 'Claude Code'], ['token', 'Other MCP client / Stash']];
-const connectionTypes = [['project', 'Coding project · Codex or Claude Code'], ['chatgpt', 'ChatGPT desktop'], ...agents.map(([id, label]) => [id, id === 'token' ? label : label + ' · device-wide'])];
-
-function setupMethods(prompt, ...manualControls) {
-  const manual = element('div', { class: 'manual-instructions', hidden: '' }, ...manualControls);
-  const buttons = element('div', { class: 'setup-methods', role: 'group', 'aria-label': 'Setup method' });
-  const byPrompt = button('Use a prompt', () => choose(false), 'method');
-  const byHand = button('Manual setup', () => choose(true), 'method');
-  function choose(useManual) {
-    byPrompt.setAttribute('aria-pressed', String(!useManual));
-    byHand.setAttribute('aria-pressed', String(useManual));
-    prompt.hidden = useManual;
-    manual.hidden = !useManual;
-  }
-  buttons.append(byPrompt, byHand);
-  choose(false);
-  return element('div', { class: 'setup-instructions' }, buttons, prompt, manual);
-}
-
-function downloadJSON(filename, data) {
-  downloadFile(filename, JSON.stringify(data, null, 2), 'application/json');
-}
-
-function showServiceSetup({ connection, key, setup }) {
-  const save = button('Save private connection file', () => {
-    downloadJSON('memrize-' + connection.id + '.json', { ...setup, credential: key });
-  }, 'primary');
-  dialog({ title: 'Connect your service',
-    description: 'Import this file into your service’s secure settings. It contains a private credential and is available only here. Keep it out of chats and source control.',
-    controls: [save, element('p', { class: 'muted' },
-      'The service requests one-hour access tokens. Access ends after 30 days without renewal or when you revoke this connection.')] });
-}
-
-function enableRenewal(connection, profileName) {
-  dialog({ title: 'Enable automatic renewal?',
-    description: 'Give “' + connection.label + '” a private service credential with the same access to ' + profileName
-      + '. Import it into your service before the current token expires on ' + dateLong.format(connection.expiresAt)
-      + '. Each exchange extends service access for 30 days. You can revoke both credentials here.',
-    action: 'Enable renewal', submit: async () => {
-      showServiceSetup(await api('/remote-connections/' + connection.id + '/renewal', 'POST', {}));
-      await refreshConnections();
-    } });
-}
-
-function downloadFile(filename, content, type) {
-  const file = new Blob([content], { type });
-  const url = URL.createObjectURL(file);
-  const link = element('a', { href: url, download: filename });
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
-
-function showFileSetup(client, connection, url, token) {
-  const name = serverName(connection.id);
-  const filename = `memrize-${connection.id}.json`;
-  dialog({ title: 'Connect your agent',
-    description: 'Use your agent’s chat or configure its MCP settings yourself. Save the private connection details before closing this window.',
-    extra: [button('Test memory', () => startMemoryTest(connection))],
-    controls: [setupMethods(element('div', { class: 'setup-step' },
-      element('p', {}, 'Save the connection file to this computer, then paste the copied prompt into your agent. The token stays in the file.'),
-      promptControl(privateFilePrompt(client, name, filename), {
-      label: 'Save file & copy prompt', beforeCopy: () => downloadJSON(filename, { url, token }),
-    })), element('p', {}, 'Add a Streamable HTTP MCP server to your agent. Enter this URL and the Authorization header, then check its tools for search_memory.'),
-      copyField('MCP URL', url), copyField('Authorization header', `Bearer ${token}`),
-      ...(!app.hosted ? [copyField('REST URL', `${location.origin}/api/agent/memories`)] : []))] });
-}
-
-function showChatSetup(client, { connection }) {
-  const agent = agents.find(([id]) => id === client)[1];
-  const { command, prompt } = hostedSetup(client, connection.id, app.userId, location.origin);
-  const profile = app.profiles.find(p => p.id === connection.profileId)?.name;
-  const access = { read: 'Read only', write: 'Read and add', edit: 'Read, add and edit' }[connection.permission];
-  dialog({ title: 'Connect ' + agent, description: [profile, access].filter(Boolean).join(' · '),
-    extra: [button('Test memory', () => startMemoryTest(connection))],
-    controls: promptSetupControls(prompt, copyField('Terminal command', command, true, 'Copy terminal command')) });
-}
-
-async function checkPairing() {
-  const fragment = location.hash || sessionStorage.getItem('memeriz-pair') || '';
-  const onboarding = agentRequest(fragment);
-  const project = projectRequest(fragment);
-  const request = pairingRequest(fragment);
-  sessionStorage.removeItem('memeriz-pair');
-  if (onboarding) {
-    history.replaceState(null, '', location.pathname);
-    return approveAgent(onboarding, fragment);
-  }
-  if (project) {
-    history.replaceState(null, '', location.pathname);
-    return approveProject(project);
-  }
-  if (!request) return;
-  history.replaceState(null, '', location.pathname);
-  const { client, owner, id, hash, deadline } = request;
-  if (owner !== app.userId) return notice('This request belongs to another account. Sign in to the workspace that created the connection, then reopen the link from Terminal.', true);
-  if (deadline <= Date.now()) return notice('This request expired. Run the setup command again.', true);
-  try {
-    const { connection } = await api(`/remote-connections/${id}/setup`);
-    const agent = client === 'codex' ? 'Codex' : 'Claude Code';
-    const profile = app.profiles.find(p => p.id === connection.profileId)?.name ?? 'Profile';
-    const code = hash.slice(0, 4).toUpperCase() + '-' + hash.slice(4, 8).toUpperCase();
-    const permissions = { read: 'Read only', write: 'Read and add', edit: 'Read, add and edit' };
-    dialog({ title: 'Connect ' + agent + '?',
-      description: 'Approve only if this code matches the one in your terminal.',
-      controls: [element('strong', { class: 'pairing-code' }, code),
-        element('p', { class: 'muted' }, [connection.label, profile, permissions[connection.permission], 'Expires ' + dateShort.format(connection.expiresAt)].join(' · '))],
-      action: 'Approve connection', submit: async () => {
-        await api(`/remote-connections/${id}/devices`, 'POST', { hash, deadline });
-        connectionApproved(connection, 'Connection approved', 'Return to your agent to finish setup.');
-      } });
-  } catch (error) { notice(error.message, true); }
-}
-
-function approveAgent({ client, id, hash, deadline, profile, account, access, session }, fragment) {
-  const name = client === 'agent' ? 'your AI assistant' : agentClientNames[client];
-  if (deadline <= Date.now()) return notice('The setup link expired. Run setup again in your agent.', true);
-  const email = $('#account-email').textContent;
-  async function switchAccount() {
-    await api('/auth/logout', 'POST', {});
-    location.replace('/connect' + fragment);
-  }
-  const switchButton = button('Use another account', async () => {
-    const approve = $('#dialog-submit');
-    if (approve.disabled) return;
-    switchButton.disabled = approve.disabled = true;
-    try { await switchAccount(); }
-    catch (error) {
-      $('#dialog-error').textContent = error.message;
-      $('#dialog-error').hidden = false;
-      switchButton.disabled = approve.disabled = false;
-    }
-  });
-  if (account && account.toLowerCase() !== email.toLowerCase()) {
-    return dialog({ title: 'Choose the matching account', description: 'This request is for ' + account +
-      '. You are signed in as ' + email + '.', action: 'Use another account', submit: switchAccount });
-  }
-  const matchesProfile = p => p.name.toLowerCase() === profile?.toLowerCase();
-  const existing = app.profiles.find(matchesProfile);
-  const profiles = profile ? [existing ? [existing.id, existing.name] : ['create', 'Create profile “' + profile + '”']]
-    : app.profiles.map(p => [p.id, p.name]);
-  const permissions = [['read', 'Read only'], ['write', 'Read and add'], ['edit', 'Read, add and edit']];
-  const choices = permissions.slice(0, permissions.findIndex(([value]) => value === access) + 1);
-  dialog({ title: 'Connect ' + name + '?', description: 'Signed in as ' + email + '. Match this code with the one in your agent before approving.',
-    controls: [element('strong', { class: 'pairing-code' }, hash.slice(0, 8).toUpperCase()),
-      field('Shared profile', select('profileId', profiles, profile ? profiles[0][0] : app.profileId)),
-      field('Permission', select('permission', choices, access)),
-      element('p', { class: 'muted' }, session ? 'This temporary session can access the profile for one hour.' : 'This connection lasts 30 days.')],
-    extra: account ? [] : [switchButton],
-    action: 'Approve connection', submit: async values => {
-      let profileId = values.profileId;
-      if (profileId === 'create') {
-        const current = (await api('/profiles')).profiles.find(matchesProfile);
-        profileId = current?.id ?? (await api('/profiles', 'POST', { name: profile })).profile.id;
-      }
-      await api('/agent-setup/approve', 'POST', { client, id, hash, deadline, account, requestedProfile: profile, session,
-        profileId, permission: values.permission });
-      dialog({ title: 'Connection approved', description: 'Return to ' + name + ' to finish verification and use your memories.' });
-    } });
-}
-
-function promptSetupControls(prompt, alternative) {
-  const options = element('details', { class: 'onboarding-options' }, element('summary', {}, 'Other setup options'));
-  const actions = element('div', { class: 'onboarding-actions' }, promptControl(prompt, { previewIn: options }));
-  options.append(alternative);
-  return [actions, options];
-}
-
-function projectSetupControls(profileId) {
-  const { command, prompt } = projectSetup(app.userId, profileId, location.origin);
-  return promptSetupControls(prompt, copyField('Terminal command for this project', command, true, 'Copy terminal command'));
-}
-
-function renderFirstSetup() {
-  const picker = select('client', connectionTypes);
-  const content = element('div', {});
-  const skip = button('Skip for now', skipSetup, 'text-button');
-  function update() {
-    $('#page-description').textContent = {
-      project: 'Connect the coding agents you use in this project.',
-      chatgpt: 'Copy the setup prompt and paste it into ChatGPT desktop.',
-      codex: 'Choose which memories Codex can access on this computer.',
-      claude: 'Choose which memories Claude Code can access on this computer.',
-      token: 'Choose a memory profile for your remote MCP client.',
-    }[picker.value];
-    let controls;
-    if (picker.value === 'project') {
-      controls = projectSetupControls(app.profileId);
-    } else if (picker.value === 'chatgpt') {
-      controls = promptSetupControls(chatgptPrompt(location.origin),
-        element('a', { href: '/chatgpt', class: 'onboarding-link' }, 'Open ChatGPT setup'));
-    } else {
-      controls = [element('div', { class: 'onboarding-actions' },
-        button('Choose access', () => newConnection({ client: picker.value }), 'primary'))];
-    }
-    controls[0].append(skip);
-    content.replaceChildren(...controls);
-  }
-  picker.addEventListener('change', update);
-  update();
-  $('#setup-page').replaceChildren(field('Agent', picker), content);
-}
-
-function showProjectSetup(profileId = app.profileId) {
-  dialog({ title: 'Connect a Git project', description: 'Paste the setup prompt into your project chat.', controls: projectSetupControls(profileId) });
-}
-
-function approveProject({ owner, profileId, project, deadline, agents: detected }) {
-  if (owner !== app.userId || deadline <= Date.now()) return notice('Run setup again from the signed-in workspace.', true);
-  const choices = detected.map(({ client, hash }) => permissionField(
-    (client === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + hash.slice(0, 8).toUpperCase(), client, client + '-auto', true));
-  const details = ['Access lasts 30 days.'];
-  if (detected.some(agent => agent.client === 'claude')) details.push('Connecting Claude Code turns off its optional usage metrics and error reporting for this checkout.');
-  dialog({ title: 'Link ' + project, description: 'Match the codes shown during setup, then choose what each agent can do.',
-    controls: [field('Shared profile', select('profileId', app.profiles.map(p => [p.id, p.name]), profileId)), ...choices,
-      element('p', { class: 'muted' }, details.join(' '))],
-    action: 'Approve project', submit: async values => {
-      const agents = detected.filter(a => values[a.client] !== 'off').map(({ id, hash, client }) => ({ id, hash, client, permission: values[client], autoSave: !!values[client + '-auto'] }));
-      if (!agents.length) throw new Error('Choose at least one agent to connect.');
-      await api('/project-approval', 'POST', { owner, profileId: values.profileId, project, deadline, agents });
-      openConnections();
-      const reader = agents.find(agent => agent.permission === 'read') ?? agents[0];
-      const label = (reader.client === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + project;
-      connectionApproved({ id: reader.id, profileId: values.profileId, label }, 'Project approved',
-        'Let setup finish in your project, then open a fresh chat.' +
-        (reader.client === 'codex' ? ' In Codex, open /hooks and trust the memrize.ai hook.' : ''));
-    } });
-}
-
-async function reopenSetup(connection) {
-  try {
-    const details = await api(`/remote-connections/${connection.id}/setup`);
-    const client = connection.client ?? (/claude/iu.test(connection.label) ? 'claude' : /codex/iu.test(connection.label) ? 'codex' : null);
-    if (client === 'codex' || client === 'claude') return showChatSetup(client, details);
-    const picker = select('client', agents.slice(0, 2));
-    dialog({ title: 'Choose your agent', controls: [field('Agent', picker)],
-      action: 'Continue', submit: () => showChatSetup(picker.value, details) });
-  } catch (error) { notice(error.message, true); }
-}
-
-function permissionField(label, name, captureName, allowDisconnect = false) {
-  const permissions = [['write', 'Read and add'], ['read', 'Read only'], ['edit', 'Read, add and edit']];
-  if (allowDisconnect) permissions.push(['off', 'Leave disconnected']);
-  const permission = select(name, permissions);
-  const capture = element('input', { name: captureName, type: 'checkbox', checked: '' });
-  let preferred = true;
-  capture.addEventListener('change', () => { preferred = capture.checked; });
-  permission.addEventListener('change', () => {
-    capture.disabled = !['write', 'edit'].includes(permission.value);
-    capture.checked = preferred && !capture.disabled;
-  });
-  return element('div', {}, field(label, permission),
-    element('label', { class: 'capture-choice' }, capture, 'Auto-save useful memories'));
-}
-
-function accessFields() {
-  return [field('Profile', select('profileId', app.profiles.map(({ id, name }) => [id, name]), app.profileId)),
-    permissionField('Permission', 'permission', 'autoSave')];
-}
-
-async function createConnection({ client, profileId, permission, label, autoSave }) {
-  const data = { label: label?.trim() || (client === 'service' ? 'Background service' : agents.find(([id]) => id === client)[1]), permission, autoSave: !!autoSave };
-  if (app.remote) {
-    const authentication = client === 'service' ? 'client_credentials' : client === 'token' ? 'token' : 'oauth';
-    const result = await api('/remote-connections', 'POST', { ...data, profileId, client, authentication });
-    if (client === 'service') showServiceSetup(result);
-    else if (client === 'token') showFileSetup(client, result.connection, result.setup.url, result.key);
-    else showChatSetup(client, result);
-  } else {
-    const result = await api(`/profiles/${profileId}/connections`, 'POST', data);
-    showFileSetup(client, result.connection, result.mcpUrl, result.token);
-  }
-  openConnections();
-}
-
-function newConnection({ client } = {}) {
-  const types = app.remote ? [...connectionTypes, ['service', 'Background service · automatic renewal']] : connectionTypes;
-  const picker = select('client', types, client);
-  const label = input('label', '', { maxlength: '60', placeholder: 'e.g. Work laptop' });
-  label.required = false;
-  const [profile, permission] = accessFields();
-  const nameGroup = element('div', {});
-  const lifetime = element('p', { class: 'muted' });
-  const toggle = () => {
-    lifetime.textContent = picker.value === 'service'
-      ? 'For services that store secrets securely and support OAuth client credentials. Access renews for 30 days with each exchange. Revoke it here anytime.'
-      : 'Access lasts 30 days. You can revoke it in Agent connections.';
-    profile.hidden = picker.value === 'chatgpt';
-    permission.hidden = nameGroup.hidden = profile.hidden || picker.value === 'project';
-  };
-  picker.addEventListener('change', toggle);
-  toggle();
-  nameGroup.append(lifetime,
-      element('details', { class: 'setup-details' }, element('summary', {}, 'Name this connection'),
-        element('div', {}, field('Connection name (optional)', label))));
-  dialog({ title: client ? 'Connect ' + agents.find(([id]) => id === client)[1] : 'New agent connection',
-    controls: [...(client ? [] : [field('Agent', picker)]), profile, permission, nameGroup],
-    action: 'Continue', submit: values => {
-      values.client = picker.value;
-      if (values.client === 'project') return showProjectSetup(values.profileId);
-      if (values.client === 'chatgpt') return dialog({ title: 'Connect ChatGPT', description: 'Paste the prompt in ChatGPT desktop and choose a profile in its browser.',
-        controls: [promptControl(chatgptPrompt(location.origin)), element('a', { href: '/chatgpt' }, 'Open ChatGPT setup')] });
-      return createConnection(values);
-    },
-  });
-}
-
-function revokeConnection(connection, profileName) {
-  dialog({ title: 'Revoke this connection?',
-    description: `This removes “${connection.label}” from your connections and ends its access${profileName ? ` to ${profileName}` : ''}.`,
-    action: 'Revoke connection', danger: true,
-    submit: async () => {
-      const path = app.remote ? '/remote-connections' : '/connections';
-      await api(`${path}/${connection.id}`, 'DELETE');
-      document.getElementById('connection-' + connection.id)?.remove();
-      notice('Connection revoked.');
-      await refreshConnections();
     },
   });
 }
@@ -1299,8 +815,7 @@ $('#logout').addEventListener('click', async () => {
     const result = await api('/auth/logout', 'POST', {});
     if (app.hosted) return location.assign(result.logoutUrl);
     resetView();
-    connectionsRequest += 1;
-    $('#connection-list').replaceChildren();
+    agents.clear();
     $('#profiles').replaceChildren();
     setMenu(false);
     showAuth();
@@ -1496,9 +1011,7 @@ async function exportProfile(format) {
 async function publishSkill(profileId, bundle) {
   const saved = await api(`/profiles/${profileId}/skills`, 'POST', bundle);
   if (app.page === 'memories' && app.profileId === profileId) {
-    $('#search').value = '';
-    $('#kind-filter').value = 'Skill';
-    $('#status-filter').value = '';
+    resetFilters('Skill');
     await refreshList();
     notice(`Published ${saved.name} · ${saved.version.slice(0, 8)}.`);
   }
@@ -1579,7 +1092,7 @@ $('#invite-nav').addEventListener('click', inviteUser);
 $('#page-action').addEventListener('click', () => {
   if (app.page === 'memories' && app.view === 'files') return files.upload();
   if (app.page === 'memories') return memoryEditor();
-  return app.desktop && !app.remote ? manageDesktopAccess() : newConnection();
+  return agents.create();
 });
 function openConnections() {
   detailRequest += 1;
@@ -1588,8 +1101,8 @@ function openConnections() {
   notice('');
   showPage();
   $('#page-title').focus();
-  $('#connection-list').replaceChildren();
-  void refreshConnections();
+  agents.clear();
+  void agents.refresh();
 }
 $('#connections-nav').addEventListener('click', openConnections);
 $('#teams-nav').addEventListener('click', () => {
@@ -1613,28 +1126,52 @@ $('#sync-sources').addEventListener('click', () => {
   const cleanup = sourceDialog({ ...tools, openFile, refreshList });
   activeDialog.cleanup = cleanup;
 });
-$('#workspace-search').addEventListener('click', () => discover.search($('#search').value));
+$('#workspace-search kbd').textContent = /Mac|iPhone|iPad/u.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
+$('#workspace-search').addEventListener('click', () => {
+  if (app.page !== 'memories') changeProfile(app.profileId);
+  setMenu(false);
+  discover.search(['graph', 'list'].includes(app.view) ? $('#search').value : '');
+});
 $('#review-links').addEventListener('click', () => discover.review());
 document.addEventListener('keydown', event => {
-  if (app.page === 'memories' && app.files && !$('#workspace').hidden && !$('#dialog').open
+  if (!$('#workspace-search').hidden && !$('#workspace').hidden && !$('#dialog').open
       && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault();
-    discover.search($('#search').value);
+    $('#workspace-search').click();
   }
 });
-async function skipSetup(event) {
-  const skip = event.currentTarget;
-  skip.disabled = true;
-  try {
-    await api('/onboarding/dismiss', 'POST', {});
-    changeProfile(app.profileId);
-    $('#page-title').focus();
-  } catch (error) { notice(error.message, true); }
-  finally { skip.disabled = false; }
+function showFilters(open) {
+  $('#filter-toggle').setAttribute('aria-expanded', String(open));
+  $('#memory-filters').hidden = !open;
 }
+
+function hasFilters() {
+  return Boolean($('#search').value.trim() || $('#kind-filter').value || $('#status-filter').value);
+}
+
+function updateFilters() {
+  const count = [$('#kind-filter'), $('#status-filter')].filter(field => field.value).length;
+  $('#filter-toggle span').textContent = count ? 'Filters (' + count + ')' : 'Filters';
+  $('#clear-filters').hidden = !hasFilters();
+}
+
+function resetFilters(kind = '') {
+  clearTimeout(searchTimer);
+  $('#search').value = $('#status-filter').value = '';
+  $('#kind-filter').value = kind;
+  updateFilters();
+}
+
+$('#filter-toggle').addEventListener('click', () => showFilters($('#memory-filters').hidden));
+$('#memory-filters').addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    showFilters(false);
+    $('#filter-toggle').focus();
+  }
+});
 $('#search').addEventListener('input', () => {
   clearTimeout(searchTimer);
-  $('#clear-filters').hidden = !($('#search').value.trim() || $('#kind-filter').value || $('#status-filter').value);
+  updateFilters();
   searchTimer = setTimeout(() => void refreshList(), 170);
 });
 $('#kind-filter').addEventListener('change', () => {
@@ -1646,8 +1183,7 @@ $('#status-filter').addEventListener('change', () => {
   void refreshList();
 });
 $('#clear-filters').addEventListener('click', () => {
-  clearTimeout(searchTimer);
-  $('#search').value = $('#kind-filter').value = $('#status-filter').value = '';
+  resetFilters();
   $('#search').focus();
   void refreshList();
 });
@@ -1661,36 +1197,6 @@ $('#more').addEventListener('click', async () => {
   await refreshList({ append: true });
   $('#more').disabled = false;
 });
-for (const key of ['#dialog-close', '#dialog-cancel']) $(key).addEventListener('click', () => $('#dialog').close());
-$('#dialog').addEventListener('close', () => {
-  if ($('#dialog').open) return;
-  activeDialog?.cleanup?.();
-  activeDialog = null;
-  $('#dialog-content').replaceChildren();
-  $('#dialog-extra').replaceChildren();
-  if (document.activeElement === document.body && !$('#workspace').hidden) {
-    (document.getElementById($('#dialog').dataset.returnRow) ?? $('#page-title')).focus({ preventScroll: true });
-  }
-});
-$('#dialog-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const form = activeDialog;
-  if (!form?.submit || $('#dialog-submit').disabled) return;
-  $('#dialog-submit').disabled = true;
-  $('#dialog-error').hidden = true;
-  try {
-    await form.submit(Object.fromEntries(new FormData(event.currentTarget)));
-    if (activeDialog === form) $('#dialog').close();
-  } catch (error) {
-    if (activeDialog === form) {
-      $('#dialog-error').textContent = error.message;
-      $('#dialog-error').hidden = false;
-    }
-  } finally {
-    $('#dialog-submit').disabled = false;
-  }
-});
-
 async function initialize() {
   if (location.pathname === '/connect') {
     // Preserve the request on our origin before any redirect to sign-in.
@@ -1729,7 +1235,7 @@ async function initialize() {
 void initialize();
 
 window.addEventListener('hashchange', () => {
-  if (agentRequest(location.hash) || projectRequest(location.hash) || (app.remote && pairingRequest(location.hash))) { void checkPairing(); return; }
+  if (agentRequest(location.hash) || projectRequest(location.hash) || (app.remote && pairingRequest(location.hash))) { void agents.checkPairing(); return; }
   const nextInvite = new URLSearchParams(location.hash.slice(1)).get('invite');
   if (!app.hosted && nextInvite && nextInvite !== invitation) {
     invitation = nextInvite;

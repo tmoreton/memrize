@@ -55,7 +55,7 @@ In a **text-only chat**, open a memory in your workspace, choose **Copy for chat
 
 For an unattended service that can store a secret securely, choose **Agent connections → New connection → Background service · automatic renewal** in your hosted workspace. Give each installation its own connection. Select one profile and the least access it needs. Save the private connection file and import it into the service’s secret settings. Keep the file out of chats, logs and repositories. If it is lost or exposed, revoke the connection and create a new one.
 
-To move an existing **Other MCP client / Stash** connection to a compatible service, choose **Enable renewal** on its row. This requires an active, unpaired connection. Import the new file before the original bearer expires. Renewal preserves the connection ID, profile, permissions and auto-save preference. The original bearer retains its original deadline. Temporary chat sessions, project approvals, OAuth sign-ins and paired devices cannot be upgraded this way.
+To move an existing **Other MCP client / Stash** connection to a compatible service, choose **Manage → Enable renewal** on its row. This requires an active, unpaired connection. Import the new file before the original bearer expires. Renewal preserves the connection ID, profile, permissions and auto-save preference. The original bearer retains its original deadline. Temporary chat sessions, project approvals, OAuth sign-ins and paired devices cannot be upgraded this way.
 
 The service uses the [OAuth 2.0 client credentials grant](https://www.rfc-editor.org/rfc/rfc6749#section-4.4). The installation credential is shown once. Memrize stores only hashes of secrets and access tokens.
 
@@ -64,15 +64,15 @@ The service uses the [OAuth 2.0 client credentials grant](https://www.rfc-editor
 3. Verify `connection.id`, `connection.profileId`, `connection.permission` and `scope` in the response. Send only `access_token` as a bearer to `/mcp`. Cache it securely for slightly less than `expires_in` seconds (one hour). Repeat the exchange when the service next needs access. Each exchange starts a new 30-day window. The response includes its deadline in Unix milliseconds as `connection.expiresAt`.
 4. Reuse a cached token across workers when possible. Up to 64 unexpired tokens can overlap per installation. Back off on HTTP 429 or temporary failures. For an invalid client, check expiry or revocation and request fresh approval. Never automatically replay an unconfirmed memory write.
 
-**Revoke** ends the installation’s access, including any cached access tokens and the original bearer. An expired or revoked connection cannot be renewed. Changing profiles or increasing permissions requires a new approval.
+**Manage → Revoke** ends the installation’s access, including any cached access tokens and the original bearer. An expired or revoked connection cannot be renewed. Changing profiles or increasing permissions requires a new approval.
 
 ## Connect Codex or Claude Code from the dashboard
 
 1. Open **Agent connections → New connection**, choose **Codex** or **Claude Code**, then select the profile and permissions. **Read and add** with auto-save is the default for new connections.
-2. Open **Other setup options → Copy terminal command** and paste it into Terminal on the computer that runs your agent. Use Python 3.9+, curl, and the Codex or Claude Code CLI. To use chat, choose **Copy setup prompt**. Both use the same command.
+2. Choose **Create connection**. Open **Other setup options → Copy terminal command** and paste it into Terminal on the computer that runs your agent. Use Python 3.9+, curl, and the Codex or Claude Code CLI. To use chat, choose **Copy setup prompt**. Both use the same command.
 3. Match the code in Terminal to the one on memrize.ai, then choose **Approve connection**. If needed, sign in on the memrize.ai page first. Wait for **Verified search_memory** in Terminal and open a new chat. **Read only** offers search and get, **Read and add** includes `remember`, and **Read, add and edit** includes version-checked `edit_memory`.
 
-Choose **Set up** on an existing active connection to install it on this computer, including one previously configured with OAuth. The command contains public identifiers. The installer generates a private device token locally and the dashboard approves its fingerprint for that connection. Revoking the connection removes access for all paired devices. Connections expire 30 days after creation.
+Choose **Manage → Set up** on an existing active connection to install it on this computer, including one previously configured with OAuth. The command contains public identifiers. The installer generates a private device token locally and the dashboard approves its fingerprint for that connection. Revoking the connection removes access for all paired devices. Connections expire 30 days after creation.
 
 For native Strands Stash setup, select **Other MCP client / Stash** and download the private connection JSON. From the Memrize installation run the command below, using the downloaded file and the folder you want to attach. This works with both local and hosted profiles. Stash installs its own agent integration and keeps the bearer token outside the project. The Memrize tools provide immediate, permission-checked saves and edits. Stash caches tool results on the device, so revocation applies to future requests. Previously downloaded files stay with the device.
 

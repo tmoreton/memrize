@@ -1,7 +1,7 @@
 FROM node:24-bookworm-slim
 WORKDIR /workspace
 ENV NODE_ENV=production MEMORY_DB=/data/memory.sqlite MEMRIZE_CONTAINER=1
-COPY package.json package-lock.json ./
+COPY --chmod=644 package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
  && node -e "require.resolve('@strands-agents/stash-linux-' + process.arch + '-gnu/bin/stash')" \
  && mkdir /data && chown node:node /data

@@ -21,6 +21,24 @@ const sourceMessage = (data, note) => data.threads[note.thread].messages[note.me
 const needsReview = note => note.review || note.model || note.redacted || note.context ||
   note.conflict || note.similar || note.merge || note.edited;
 
+// Never interpolate profile names, credentials or text from history into shell commands.
+export function historyCommands(agent, mode, includeExisting) {
+  if (!['claude', 'codex', 'both'].includes(agent) || !modes.some(([value]) => mode === value)) {
+    throw new Error('Choose a supported agent and sync scope.');
+  }
+  const sources = [];
+  if (agent !== 'codex') sources.push('--source "$HOME/.claude/projects"');
+  if (agent !== 'claude') sources.push('--source "$HOME/.codex/sessions"');
+  const base = ['node scripts/history-sync.mjs', '--project "/path/to/project"', ...sources].join(' ');
+  const preview = [base, '--connection "/path/to/private.json"', '--mode ' + mode,
+    mode === 'files' && '--files docs', includeExisting && '--include-existing'].filter(Boolean).join(' ');
+  return {
+    preview,
+    watch: preview + ' --apply --watch',
+    review: base + ' --review "/absolute/private/review.json"',
+  };
+}
+
 function clearApprovals(data, note, merge) {
   for (const link of data.links) {
     if (data.notes[link.from] === note || data.notes[link.to] === note || merge && link.existing?.id === merge.id) link.selected = false;
@@ -77,6 +95,7 @@ export function stageEdit(data, note, text, kind, records, merge) {
 export function historyDialog({ profile, profileRecords, api, element: el, button, dialog, field, copyField, refresh, filesEnabled, hosted }) {
   const hint = text => el('p', { class: 'muted' }, text);
   const group = (...children) => el('div', { class: 'history-group' }, ...children);
+  const details = (label, ...children) => el('details', { class: 'history-local' }, el('summary', {}, label), group(...children));
   const picker = (id, choices) => el('select', { id }, ...choices.map(([value, label]) => el('option', { value }, label)));
   const enabled = typeof filesEnabled === 'function' ? filesEnabled() : filesEnabled;
   const choices = enabled ? modes : modes.slice(0, 1);
@@ -86,29 +105,29 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
   const importButton = button('Import history', () => switchPane(false));
   const syncButton = button('Continuous sync', () => switchPane(true));
   const status = el('p', { id: 'history-status', role: 'status' });
-  const limits = hint('Each profile allows 100 conversations and 2 MiB of messages. Large imports can stop partway. Use Sources to select a smaller set.');
+  const limits = hint('Profile limit of 100 conversations and 2 MiB of messages. Trim large imports in Sources to avoid a partial import.');
   limits.hidden = true;
   const progress = el('progress', { 'aria-label': 'Import progress', hidden: '' });
   const apply = button('Import selected', save, 'primary', { id: 'history-apply', hidden: '' });
   const mode = picker('history-mode', choices);
   const input = el('input', { type: 'file', multiple: '', id: 'history-input' });
-  const drop = group(field('History files', input), hint('Drop exports and any matching attachments here, or choose them together. Up to 128 MiB expanded and 3 MiB per attachment.'));
+  const drop = group(field('History files', input), hint('Drop a chat export, session log, project notes or a private review file here.'));
   drop.classList.add('history-drop');
-  const formats = group(
-    hint('Claude and ChatGPT · ZIP or JSON exports'),
-    hint('Claude Code and Codex · JSONL sessions'),
-    hint('Project notes · AGENTS.md, CLAUDE.md or MEMORY.md'),
-    hint('Local review · JSON suggestions from the sync helper'),
+  const formats = details('Supported files and limits',
+    hint('Claude or ChatGPT exports (ZIP or JSON), Claude Code or Codex sessions (JSONL), Markdown or plain text. Choose review JSON by itself.'),
+    hint('Up to 128 MiB after expansion.' + (enabled ? ' Choose matching attachments with the export, up to 3 MiB each.' : '')),
   );
-  const selection = group(drop, formats, field('Import scope', mode));
+  const scope = field('Import scope', mode);
+  scope.hidden = !enabled;
+  const selection = group(drop, scope, formats);
   const preview = group();
   function compact(n) {
     selection.classList.toggle('history-line', Boolean(n));
     drop.querySelector('label').textContent = n ? count(n, 'input file') : 'History files';
     drop.querySelector('p').hidden = formats.hidden = intro.hidden = Boolean(n);
-    mode.closest('.dialog-field').hidden = Boolean(n && plan?.bundle);
+    scope.hidden = !enabled || Boolean(n && plan?.bundle);
   }
-  const intro = hint('Review the suggestions on this device. Only the items you approve will be sent to this profile.');
+  const intro = hint('Preview on this device. Only your selections go to ' + profile.name + ' when you import.');
   const counts = el('p', { class: 'history-counts', 'aria-live': 'polite' });
   let plan, review, closed = false;
   const active = () => !closed && pane.isConnected && pane.closest('dialog')?.open;
@@ -127,39 +146,31 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
     const depth = picker('history-depth', choices);
     const existing = el('input', { type: 'checkbox' });
     const instructions = group();
-    const offline = group();
     const commands = () => {
-      const paths = [];
-      if (source.value !== 'codex') paths.push('--source "$HOME/.claude/projects"');
-      if (source.value !== 'claude') paths.push('--source "$HOME/.codex/sessions"');
-      const cmd = ['node scripts/history-sync.mjs', '--connection /path/to/private.json', '--project /path/to/project',
-        ...paths, '--mode ' + depth.value, ...(depth.value === 'files' ? ['--files docs'] : []),
-        ...(existing.checked ? ['--include-existing'] : [])].join(' ');
+      const { preview, watch, review } = historyCommands(source.value, depth.value, existing.checked);
       instructions.replaceChildren(
-        hint('Replace both paths and check your session folders. ' +
-          (depth.value === 'files' ? 'Replace docs with the approved folder for referenced TXT, MD and CSV files up to 64 KiB. ' : '') +
-          (depth.value === 'memories' ? '' : 'Enable Files → Access & retention. This grants access to all files and conversations in this profile.')),
-        copyField('Preview in Terminal', cmd, true),
-        copyField('Start continuous sync', cmd + ' --apply --watch', true),
-        hint('The helper sends eligible updates automatically while running. To avoid duplicates, turn off project chat capture for the same sessions. Stop sync with Ctrl+C or revoke the connection.'),
-      );
-      const preview = ['node scripts/history-sync.mjs', '--project /path/to/project', ...paths,
-        '--review /absolute/private/review.json'].join(' ');
-      offline.replaceChildren(
-        hint('Create a review file on your computer without a connection. Keep it private. Open the JSON file in Import history to choose individual memories.'),
-        copyField('Local review', preview, true),
-        hint('To include AI suggestions, replace NAME with an installed local model. Review each suggestion for accuracy.'),
-        copyField('Local AI review', preview + ' --model NAME --limit 64', true),
+        hint('Replace the project and connection paths. Check your session folders.' +
+          (depth.value === 'files' ? ' Replace docs with your approved folder for TXT, MD and CSV files up to 64 KiB.' : '') +
+          (depth.value === 'memories' ? '' : ' Enable Files → Access & retention for this connection. This grants access to every file and conversation in the profile.')),
+        copyField('Preview in Terminal', preview, true),
+        details('Start continuous sync',
+          hint('Check the preview first. Use the same paths below. Disable project chat capture for these sessions to avoid duplicates.'),
+          copyField('Start continuous sync', watch, true),
+          hint('This sends eligible changes automatically. Stop with Ctrl+C or revoke the connection.')),
+        details('Review offline or use a local model',
+          hint('No connection needed. Choose a new private JSON path outside your project and session folders. Open the result in Import history.'),
+          copyField('Local review', review, true),
+          details('Optional AI suggestions',
+            hint('Replace NAME with an installed Ollama model. Check each suggestion before importing.'),
+            copyField('Local AI review', review + ' --model NAME --limit 64', true))),
       );
     };
     sync.append(
-      el('strong', {}, 'Run a helper on your computer'),
-      hint('In Agent connections, create a private connection file with Read and add access for ' + profile.name + '. ' +
-        (hosted ? 'Use Background service for automatic renewal. ' : '') + 'Keep this file outside your project.'),
-      el('p', { class: 'muted' }, 'Use Node.js 22.13 or newer. Run these commands from your extracted ',
+      el('p', { class: 'muted' }, 'Sync uses local rules. Run the helper with Node.js 22.13+ from the extracted ',
         el('a', { href: hosted ? '/download/memeriz.zip' : 'https://memrize.ai/download/memeriz.zip' }, 'Memrize source download'), '.'),
-      el('div', { class: 'history-line' }, field('Agent', source), field('Sync scope', depth)),
-      el('details', { class: 'history-local' }, el('summary', {}, 'Review offline or use a local model'), offline),
+      hint('In Agent connections, create a Read and add connection for ' + profile.name + '. ' +
+        (hosted ? 'Choose Background service for automatic renewal. ' : '') + 'Save the private JSON outside your project.'),
+      el('div', { class: 'history-line' }, field('Agent', source), ...(enabled ? [field('Sync scope', depth)] : [])),
       el('label', { class: 'history-check' }, existing, 'Also sync existing history'),
       instructions,
     );
@@ -230,26 +241,23 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
     };
     const labels = { note: 'Memories', thread: 'Sources', message: 'Messages', file: 'Files', link: 'Links' };
     const guidance = {
-      thread: 'Clear a source to exclude its memories, messages and files.',
-      note: data.bundle ? 'Local review file. Select suggestions individually. No transcripts or attachments will be added.'
-        : 'Check the text before importing. Edit suggestions or compare them with saved memories.',
-      message: 'Clear messages you want to keep private. Privacy checks may miss sensitive content.',
-      file: 'Select files individually. Choose missing attachments together with your export by matching filename.',
-      link: 'Select the memories first. A contradiction flags both memories and a replacement moves the older one to historical recall.',
+      thread: 'Uncheck a source to exclude everything from it.',
+      note: data.bundle ? 'Select suggestions individually. This review contains no transcripts or files.'
+        : 'Check each selection for accuracy and private details.',
+      message: 'Uncheck private messages. Filters can miss sensitive content.',
+      file: 'Select files individually. For missing files, reopen the export and matching attachments together.',
+      link: 'Select both memories first. A contradiction flags both. A replacement moves the older memory to history.',
     };
     const reasons = Object.entries(data.analytics.reasons);
     const reasonsList = el('div', { class: 'history-reasons' });
     for (const [label, n] of reasons.sort((a, b) => b[1] - a[1])) {
       reasonsList.append(el('div', {}, el('span', {}, label), el('strong', {}, n.toLocaleString())));
     }
-    const privacy = el('details', { class: 'history-local' }, el('summary', {}, 'Why messages were withheld'),
-      hint('One message may match several checks. Flagged prompts and their replies stay on this device. Check redacted suggestions individually.'), reasonsList);
-    privacy.hidden = !reasons.length;
-    const metric = (value, name) => el('div', {}, el('strong', {}, value.toLocaleString()), el('span', {}, name));
-    const metrics = el('div', { class: 'history-metrics' },
-      metric(data.analytics.eligible, 'Eligible messages'),
-      metric(data.analytics.withheld, 'Withheld'),
-      metric(notes.length, 'Suggestions'), metric(links.length, 'Proposed links'));
+    const { eligible, withheld } = data.analytics;
+    const totals = meta('Message checks', eligible.toLocaleString() + ' eligible', withheld.toLocaleString() + ' withheld');
+    const metrics = reasons.length ? details(totals, reasonsList,
+      hint('One message can match several checks. Flagged prompts and replies stay on this device. Review redactions individually.')) : hint(totals);
+    metrics.classList.add('history-metrics');
     let tab = 'note', page = 0;
     const tabs = el('div', { class: 'history-tabs', role: 'group', 'aria-label': 'Review import' });
     const buttons = {};
@@ -260,16 +268,16 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
     let queues;
     function refreshQueues() {
       const value = queue.value;
-      queues = reviewQueues(data);
+      queues = reviewQueues(data).filter(q => q.total || q.key === 'all');
       queue.replaceChildren(...queues.map(({ key, label, total }) => el('option', { value: key }, label + ' (' + total + ')')));
-      queue.value = value || 'all';
+      queue.value = queues.some(q => q.key === value) ? value : 'all';
     }
     refreshQueues();
     const all = button('Select unflagged', () => setSelection(true), 'text-button');
-    const none = button('Clear', () => setSelection(false), 'text-button');
+    const none = button('Clear all', () => setSelection(false), 'text-button');
     const filter = el('div', { class: 'history-filter' }, queue, search, all, none);
     const list = el('div', { class: 'history-list' });
-    const filterHint = hint('Checked items outside this filter will also be imported.');
+    const filterHint = hint('Checked items outside this filter are included.');
     const pages = el('div', { class: 'history-pages' });
     const selectedNote = index => notes[index].selected && !notes[index].sensitive && threads[notes[index].thread].selected;
     const staged = new Map(), originals = new Map();
@@ -343,8 +351,8 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
       area.value = other + note.body;
       type.value = merge?.kind || note.kind;
       editor.replaceChildren(el('strong', {}, merge ? 'Merge with saved memory' : 'Edit suggestion'),
-        hint(merge ? 'Combine the two versions below. Import selected will update the existing memory in this profile.' :
-          'Check for private details. This edit stays on this device until you import.'),
+        hint(merge ? 'Combine the versions below. Importing updates the saved memory.' :
+          'This edit stays on your device until import.'),
         field(merge ? 'Final memory' : 'Memory', area), field('Type', type), error,
         el('div', { class: 'history-pages' }, button('Cancel edit', () => finish(false)),
           button(merge ? 'Stage merge' : 'Select edited memory', () => {
@@ -369,11 +377,7 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
         input.disabled = mode.disabled = syncButton.disabled = false;
         if (changed) {
           refreshQueues();
-          queue.value = 'edited';
-          search.value = '';
-          page = 0;
-          render();
-          queue.focus();
+          render(note);
         } else {
           filterHint.hidden = !search.value.trim() && queue.value === 'all';
           update();
@@ -385,7 +389,10 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
       const saved = compareTo(item);
       const info = el('div', { class: 'history-review' });
       if (item.confidence && !item.edited) info.append(el('span', { class: 'history-confidence', 'data-level': item.confidence }, item.confidence + ' confidence'));
-      if (item.reason && !item.edited) info.append(hint(item.reason));
+      // The caption already names a review file's source. Keep extra text for warnings.
+      if (item.review && item.reason && !item.edited && (!data.bundle || item.localConflict || item.conflict || item.similar)) {
+        info.append(hint(item.reason));
+      }
       const source = sourceMessage(data, item);
       if (source.text && !source.sensitive && !item.redacted && (source.text !== item.body || item.evidence)) {
         const messages = (item.evidence || [item.message]).map(i => threads[item.thread].messages[i]);
@@ -413,8 +420,7 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
           Object.assign(item, originals.get(item));
           originals.delete(item);
           refreshQueues();
-          choose('note');
-          queue.focus();
+          render(item);
         }, 'text-button'));
       }
       return info;
@@ -446,22 +452,33 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
       const filtered = tab === 'note' && category ? rows.note.filter(row => category.test(row.item)) : rows[tab];
       return term ? filtered.filter(row => description(row).some(value => value.toLowerCase().includes(term))) : filtered;
     }
+    function canSelectTogether(row) {
+      const { item } = row;
+      return tab !== 'link' && tab !== 'file' && !(data.bundle && tab === 'note') &&
+        !item.sensitive && !needsReview(item) && !item.duplicate && !restriction(row);
+    }
     function setSelection(on) {
-      for (const row of matches()) {
-        const { item } = row;
-        if (!on || (!item.sensitive && !needsReview(item) && !item.duplicate && !restriction(row))) item.selected = on;
-      }
+      for (const row of matches()) if (!on || canSelectTogether(row)) row.item.selected = on;
       render();
     }
-    function render() {
+    function render(focus) {
       const filtered = matches(), end = Math.ceil(filtered.length / 30);
+      page = Math.min(page, Math.max(0, end - 1));
+      const visible = filtered.slice(page * 30, (page + 1) * 30);
+      queue.hidden = tab !== 'note' || queues.length === 1;
+      all.hidden = !filtered.some(canSelectTogether);
       filterHint.hidden = !search.value.trim() && queue.value === 'all';
-      none.textContent = filterHint.hidden ? 'Clear' : 'Clear matching';
+      none.textContent = filterHint.hidden ? 'Clear all' : 'Clear matching';
+      filter.hidden = !rows[tab].length;
       update();
-      list.replaceChildren(...filtered.slice(page * 30, (page + 1) * 30).map(display));
+      list.replaceChildren(...visible.map(display));
       if (!filtered.length) list.append(hint(!filterHint.hidden ? 'No matching items.' :
         tab === 'note' ? 'No memories suggested.' + (enabled && !data.bundle ? ' Choose a mode with conversations to save messages.' : '') : 'No items here.'));
       list.scrollTop = 0;
+      if (focus) {
+        const index = visible.findIndex(row => row.item === focus);
+        (list.children[index]?.querySelector('input') ?? search).focus();
+      }
       pages.replaceChildren();
       if (end > 1) {
         const prev = button('Previous', () => { page--; render(); });
@@ -475,9 +492,7 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
       tab = key;
       for (const [name, control] of Object.entries(buttons)) control.setAttribute('aria-pressed', name === tab);
       guide.textContent = guidance[tab] + (tab === 'note' && data.mode !== 'memories'
-        ? ' Review Messages separately. Clearing a memory leaves its source message selected.' : '');
-      all.hidden = ['link', 'file'].includes(tab) || data.bundle && tab === 'note';
-      queue.hidden = tab !== 'note';
+        ? ' Unchecking a memory leaves its message selected. Review Messages separately.' : '');
       queue.value = 'all';
       search.value = '';
       page = 0;
@@ -489,7 +504,7 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
     }
     search.addEventListener('input', () => { page = 0; render(); });
     queue.addEventListener('change', () => { page = 0; render(); });
-    panel.replaceChildren(metrics, privacy, tabs, guide, filter, filterHint, list, pages, editor);
+    panel.replaceChildren(metrics, tabs, guide, filter, filterHint, list, pages, editor);
     return () => {
       limits.hidden = data.mode === 'memories';
       buttons.message.hidden = data.bundle || data.mode === 'memories';
@@ -522,7 +537,7 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
       status.textContent = 'Imported into ' + profile.name + ' · ' + summary(result) + ' · ' + result.skipped + ' skipped';
       preview.replaceChildren();
       compact(0);
-      counts.hidden = apply.hidden = true;
+      limits.hidden = counts.hidden = apply.hidden = true;
       plan = review = null;
     } catch (error) {
       if (!active()) return;

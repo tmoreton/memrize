@@ -34,12 +34,15 @@
     <aside id="sidebar" class="sidebar" aria-label="Workspace navigation">
       <a class="wordmark sidebar-brand" href="/"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
       <div class="sidebar-content">
+        <button type="button" id="workspace-search" aria-label="Search all" aria-keyshortcuts="Control+k Meta+k" aria-haspopup="dialog" hidden>
+          <span class="search-icon" aria-hidden="true"></span>Search all<kbd></kbd>
+        </button>
         <div class="section-label"><span>Profiles</span><button type="button" id="new-profile" class="icon-button" aria-label="New profile" title="New profile">+</button></div>
         <nav id="profiles" class="navigation" aria-label="Profiles"></nav>
         <nav class="navigation management" aria-label="Workspace settings">
-          <button type="button" id="teams-nav" class="nav-item">Teams</button>
-          <button type="button" id="connections-nav" class="nav-item">Agent connections</button>
-          <button type="button" id="invite-nav" class="nav-item" hidden>Invite a user</button>
+          <button type="button" id="teams-nav" class="nav-item"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7" cy="6" r="3"/><path d="M1.5 17v-1a5.5 5.5 0 0 1 11 0v1M13 3a3 3 0 0 1 0 6m1 2a5 5 0 0 1 4.5 5v1"/></svg>Teams</button>
+          <button type="button" id="connections-nav" class="nav-item"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 8 12 5m-4.5 7 4.5 3"/><circle cx="5" cy="10" r="3"/><circle cx="14.5" cy="4" r="2.5"/><circle cx="14.5" cy="16" r="2.5"/></svg>Agent connections</button>
+          <button type="button" id="invite-nav" class="nav-item" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7" cy="6" r="3"/><path d="M1.5 17v-1a5.5 5.5 0 0 1 11 0v1M16 6v6m-3-3h6"/></svg>Invite a user</button>
         </nav>
       </div>
       <div class="account">
@@ -67,20 +70,24 @@
             </div>
             <div class="toolbar">
               <label class="search-field"><span class="search-icon" aria-hidden="true"></span><input type="search" id="search" placeholder="Find memories" aria-label="Search memories" maxlength="200"></label>
-              <label class="select-field"><span class="sr-only">Memory type</span><select id="kind-filter"><option value="">All types</option></select></label>
-              <label class="select-field"><span class="sr-only">Memory status</span><select id="status-filter"><option value="">All statuses</option></select></label>
+              <button type="button" id="filter-toggle" aria-expanded="false" aria-controls="memory-filters">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6h4m4 0h8M2 14h9m4 0h3"/><circle cx="8" cy="6" r="2"/><circle cx="13" cy="14" r="2"/></svg><span>Filters</span>
+              </button>
             </div>
             <div class="json-actions" hidden>
               <button type="button" class="button secondary" id="copy-json">Copy JSON</button>
               <button type="button" class="button secondary" id="download-json">Download JSON</button>
             </div>
           </div>
+          <div id="memory-filters" role="group" aria-label="Memory filters" hidden>
+            <label>Type<select id="kind-filter" aria-label="Memory type"></select></label>
+            <label>Status<select id="status-filter" aria-label="Memory status"></select></label>
+          </div>
           <div class="list-meta">
             <div class="list-results"><div id="list-label" class="list-label" role="status"></div>
               <button id="clear-filters" type="button" class="text-button" hidden>Clear filters</button>
             </div>
             <div class="list-tools">
-              <button type="button" class="text-button" id="workspace-search" aria-haspopup="dialog" hidden>Search all</button>
               <button type="button" class="text-button" id="review-links" aria-haspopup="dialog">Review links</button>
               <input type="file" id="import-file" accept=".json,application/json" hidden>
               <details class="export-menu" id="file-menu">

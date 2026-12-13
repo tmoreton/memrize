@@ -1,0 +1,173 @@
+# Deploy to your AWS account
+
+Run commands from the project root. Choose the procedure for your installation before running the deploy script.
+
+- **Public signup** · The [standard script](#standard-deployment) sets `PublicSignup=true` and returns an AWS address. A domain is optional.
+- **Existing connections on an AWS address** · [Add a regional domain](#regional-domain-with-existing-agent-connections) while keeping the original endpoint active.
+- **Invitation only** · Use the [custom domain procedure](#optional-custom-domain-and-private-enrollment) to manage the stack parameters directly.
+
+For a stack already running the AgentCore publisher, [migrate its existing memories](storage.md#upgrading-an-agentcore-installation) before deploying this release.
+
+## Standard deployment
+
+Use macOS, Linux or AWS CloudShell with Node.js 22.13+, npm, AWS CLI v2 and zip. In CloudShell, omit `AWS_PROFILE` to use the signed-in console identity. Set `MEMERIZ_STACK` for a separate installation. AWS usage is billed to the deploying account.
+
+Run the command with AWS CLI credentials that can provision CloudFormation, Lambda, API Gateway, Cognito, IAM, Bedrock embeddings, DynamoDB, S3, KMS, and CloudWatch Logs.
+
+```sh
+AWS_PROFILE=default AWS_REGION=us-east-2 sh scripts/deploy.sh
+```
+
+The script installs the locked dependencies, runs the tests, packages the application, and creates or updates the **Memeriz** CloudFormation stack. It prints the AWS-generated HTTPS address after checking the landing page, download, account screens, and private API gates.
+
+### Email sign-in
+
+On the hosted service, enter your email and paste the emailed code into the sign-in tab. This keeps ChatGPT desktop in its built-in browser. You can also open **Sign in to memrize.ai** in the email. Clicking the link signs you in and opens your workspace automatically, including on a different browser or device. The same flow creates a new account or opens an existing one. Links last 15 minutes and work once. On the same browser, your session renews automatically for up to 30 days from sign-in. Signing out ends that browser’s session. DynamoDB holds memory text, grants, edit history, and a vector index scoped to each owner and profile. See the [backend and cost guide](storage.md) and [per-account usage report](usage.md).
+
+To enable email links on your own deployment, set `MEMRIZE_EMAIL_SENDER` to your sending email address and `MEMRIZE_SES_IDENTITY_ARN` to its verified SES identity ARN before running the deployment script. Set `MEMRIZE_EMAIL_CONFIGURATION_SET` to an SES configuration set with click and open tracking disabled for authentication mail. Use an SES region supported by your Cognito pool and request production sending access for public signup. With email links enabled, existing password recovery is administrator-managed. Users can request another email link themselves. Installations without these parameters use Cognito’s email-and-password screens. Local SQLite sign-in uses its own credentials. [Cognito email delivery regions](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-email.html)
+
+## Regional domain with existing agent connections
+
+The hosted workspace uses [memrize.ai](https://memrize.ai). The original AWS address keeps serving existing agent connections. Both use the same accounts and memories. Sign in once when you first visit the new address.
+
+To attach a domain to a generated-endpoint installation, issue a DNS-validated ACM certificate for the domain and its `www` name in the API's region. Deploy `infra/regional-domain.yaml` with the existing HTTP API ID, domain, and certificate ARN. Point the apex ALIAS and the `www` CNAME to the stack’s respective `ApexTarget` and `WwwTarget`. Keep the certificate validation records for renewal.
+
+Set `RegionalWorkspaceDomain` on the workspace stack. Set `RegionalCodexCallbackId` to the value from the command below and keep the original `CodexCallbackId` for installed clients. The public domain serves the app and new sign-in links. Its `www` alias redirects to the same path on the apex.
+
+```sh
+node --input-type=module -e 'import {codexCallbackId} from "./src/remote-connection.js"; console.log(codexCallbackId(process.argv[1]))' https://memory.example.com
+```
+
+### Redirect HTTP on the regional domain
+
+The regional API serves HTTPS directly. To accept plain HTTP links, enable the optional CloudFront distribution on the **workspace** stack. Keep both regional API mappings and their certificates. The distribution forwards the original host, cookies, credentials and query strings over HTTPS without caching workspace responses.
+
+1. Request an ACM certificate in `us-east-1` covering the apex and `www`. Leave the DNS validation records in place for renewal.
+2. Set `RegionalEdgeOrigin` to the regional domain stack’s `ApexTarget`, and `CloudFrontCertificateArn` to the issued certificate ARN. Supply the IDs of the CloudFront managed policies `Managed-CachingDisabled` and `Managed-SecurityHeadersPolicy` as `RegionalEdgeCachePolicyId` and `RegionalEdgeHeadersPolicyId`. Do not use the public site name as the origin because that would route back to CloudFront.
+3. Pass a fresh, cryptographically random 64-character alphanumeric value as the masked `RegionalEdgeToken` parameter through a secure deployment client. Keep it out of Git, command history and logs. Treat read access to the distribution configuration and Lambda environment as sensitive. CloudFront overwrites that origin header. Only requests with the matching value can supply a viewer address for sign-in rate limits. Retain existing parameters on subsequent releases.
+4. Once the distribution is deployed, use the `DistributionArn` and `AccessLogsBucketArn` outputs with `infra/serverless-edge-logs.yaml` in `us-east-1`, using the configured `EdgeLogSourceName` as the logging stack name. Standard logs omit cookies, addresses, paths and query strings.
+5. Before changing DNS, run `node scripts/check-redirects.mjs https://memory.example.com DIST.cloudfront.net` with the actual site and `DistributionDomain`. Point the apex ALIAS and the `www` CNAME to that distribution only after the checks pass. Repeat the check without the distribution argument after DNS propagation, then run `node scripts/check-public.mjs https://memory.example.com`.
+
+To roll back routing, restore the apex ALIAS to `ApexTarget` and the `www` CNAME to `WwwTarget`. Keep CloudFront active until cached DNS answers expire. The original generated API address and OAuth audience are unchanged.
+
+## Optional custom domain and private enrollment
+
+The following procedure uses two custom hostnames and an invitation-only Cognito pool. Use it for a separate private deployment. The stack retains existing enrollment settings on update unless you explicitly change `PublicSignup`.
+
+For guided setup from the repository, open this project folder in Codex and enter `$memory-workspace-aws` in chat. The [included skill](../.agents/skills/memory-workspace-aws/SKILL.md) walks through account checks, DNS, deployment, and the first sign-in.
+
+You’ll need AWS CLI v2 with permissions to deploy CloudFormation resources in your account, Node.js 22.13 or later, `zip`, `shasum`, and two DNS names on a domain you control. Issue and validate ACM certificates for the workspace in `us-east-1` and for the API origin in `us-west-2`. Keep [S3 Block Public Access](https://docs.aws.amazon.com/AmazonS3/latest/userguide/configuring-block-public-access-account.html) enabled.
+
+The stack creates its own Cognito user pool, DynamoDB table, API Gateway, Lambda functions, and private S3 buckets. CloudFront serves the workspace and its static assets. Cognito Plus enforces advanced security. AWS usage charges apply.
+
+### 1. Create the AWS resources
+
+Set these values for your account. Choose a globally unique S3 bucket name and a Cognito prefix available in `us-west-2`. Keep the same shell open through the administrator invitation so the variables and functions remain available.
+
+```sh
+region=us-west-2
+stack=MyMemoryWorkspace
+edge_stack="${stack}-EdgeLogs"
+workspace_domain=memory.example.com
+api_domain=api.memory.example.com
+assets_bucket=replace-with-a-unique-bucket-name
+cognito_prefix=replace-with-a-unique-login-prefix
+viewer_cert=arn:aws:acm:us-east-1:123456789012:certificate/REPLACE
+api_cert=arn:aws:acm:us-west-2:123456789012:certificate/REPLACE
+codex_callback_id=$(node --input-type=module -e \
+  'import { codexCallbackId } from "./src/remote-connection.js"; console.log(codexCallbackId(process.argv[1]));' \
+  "https://$workspace_domain")
+
+deploy_workspace() {
+  aws cloudformation deploy --region "$region" --stack-name "$stack" \
+    --template-file infra/serverless-stack.yaml --capabilities CAPABILITY_IAM \
+    --no-fail-on-empty-changeset \
+    --parameter-overrides "WorkspaceDomain=$workspace_domain" "GatewayDomain=$api_domain" \
+      "AssetsBucketName=$assets_bucket" "CognitoDomainPrefix=$cognito_prefix" \
+      "CloudFrontCertificateArn=$viewer_cert" "GatewayCertificateArn=$api_cert" \
+      "EdgeLogSourceName=$edge_stack" "CodexCallbackId=$codex_callback_id" "$@"
+}
+
+stack_output() {
+  aws cloudformation describe-stacks --region "$region" --stack-name "$stack" \
+    --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue | [0]" --output text
+}
+
+deploy_workspace
+stack_output GatewayTarget
+```
+
+In DNS, create a CNAME from `api_domain` to the printed gateway target. Wait for it to resolve before continuing.
+
+### 2. Publish the release
+
+```sh
+release_dir=$(mktemp -d)
+sh scripts/package-lambda.sh "$release_dir/workspace.zip"
+release_key="releases/$(shasum -a 256 "$release_dir/workspace.zip" | cut -d ' ' -f 1).zip"
+aws s3 cp "$release_dir/workspace.zip" "s3://$assets_bucket/$release_key" --region "$region"
+deploy_workspace "ReleaseKey=$release_key"
+stack_output DistributionDomain
+```
+
+Create a CNAME from `workspace_domain` to the printed CloudFront domain. Then attach CloudFront log delivery and check that the deployed API requires authentication.
+
+```sh
+aws cloudformation deploy --region us-east-1 --stack-name "$edge_stack" \
+  --template-file infra/serverless-edge-logs.yaml --no-fail-on-empty-changeset \
+  --parameter-overrides "DistributionArn=$(stack_output DistributionArn)" \
+    "AccessLogsBucketArn=$(stack_output AccessLogsBucketArn)"
+
+workspace_url=$(stack_output WorkspaceUrl)
+curl --fail --silent --show-error "$workspace_url/health"
+curl -si "$workspace_url/api/profiles"
+curl -si "$workspace_url/api/agent/profile"
+curl -si "$workspace_url/mcp"
+curl --fail --silent --show-error "$workspace_url/.well-known/oauth-protected-resource/mcp"
+```
+
+`/health` should return `{"status":"ok"}`. The profiles API should return `401` with a `Workspace` challenge. Both agent endpoints should return `401` with a `Bearer` challenge. The MCP challenge should point to the public metadata URL, which should return the workspace `/mcp` URL and the Cognito issuer. Once those checks pass, upload the browser assets.
+
+```sh
+aws s3 cp public/app.js "s3://$assets_bucket/site/app.js" --region "$region" \
+  --content-type 'text/javascript; charset=utf-8' --cache-control 'max-age=300'
+aws s3 cp public/styles.css "s3://$assets_bucket/site/styles.css" --region "$region" \
+  --content-type 'text/css; charset=utf-8' --cache-control 'max-age=300'
+```
+
+Repeat the release and asset uploads for updates. CloudFront may serve cached assets for up to five minutes. To refresh them immediately, use `aws cloudfront create-invalidation --distribution-id "$(stack_output DistributionId)" --paths /app.js /styles.css`.
+
+### 3. Invite your first administrator
+
+```sh
+admin_email=you@example.com
+pool_id=$(stack_output CognitoUserPoolId)
+aws cognito-idp admin-create-user --region "$region" --user-pool-id "$pool_id" \
+  --username "$admin_email" --desired-delivery-mediums EMAIL \
+  --user-attributes "Name=email,Value=$admin_email" Name=email_verified,Value=true
+aws cognito-idp admin-add-user-to-group --region "$region" --user-pool-id "$pool_id" \
+  --username "$admin_email" --group-name workspace-admins
+printf '%s\n' "$workspace_url"
+```
+
+Open the printed workspace URL and sign in using the temporary password in your invitation. Cognito prompts you to change it. Create a note, reload to verify it persists, then delete it. Invite additional users from **Invite a user** in the sidebar. Each user gets separate Work and Personal profiles.
+
+## Connect Codex or Claude Code to your AWS workspace
+
+Follow the [agent guide](agents.md#connect-codex-or-claude-code-from-the-dashboard) for the terminal command, connection approval, and Stash configuration.
+
+## Public pages and analytics
+
+The page catalog in `src/public-metadata.js` supplies public routes, titles, descriptions, breadcrumbs and sitemap entries. The public homepage includes Google Search Console verification for `https://memrize.ai/`. The sitemap is at [memrize.ai/sitemap.xml](https://memrize.ai/sitemap.xml).
+
+Analytics is off by default. On the official memrize.ai deployment, set `MEMRIZE_GA4_ID` to the GA4 web stream’s public measurement ID when running `scripts/deploy.sh`. This sets the CloudFormation parameter `AnalyticsMeasurementId`. Omit the variable to keep the existing setting or pass an empty value to disable tracking. A local workspace, a self-hosted domain or a private installation never receives the tag.
+
+Visitors can allow or decline Google Analytics cookies and change their choice through **Analytics settings** in the footer. The public pages honor Global Privacy Control and Do Not Track. After opt-in, GA4 receives page views, a referring origin when available, and optional campaign labels from `utm_source`, `utm_medium` and `utm_campaign`. Use short campaign names with letters, numbers, underscores or hyphens. Keep personal information out of campaign labels.
+
+Use the GA4 Realtime report to check `signup_click`, `setup_prompt_copy`, `chatgpt_setup_click`, `source_download_click` and `github_click`. A signup click measures interest. Account creation and workspace activity stay outside analytics. Turn off enhanced measurement on this stream to keep automatic form, search, download and outbound-link events out of the reports.
+
+## Verify and remove a deployment
+
+Run `npm test` for local tests covering memory operations, account isolation, MCP permissions, and API Gateway request handling.
+
+To retire your own deployment, delete the edge logging stack first, then the main stack, and remove both DNS records. CloudFormation retains the Cognito user pool, DynamoDB table, KMS key, S3 buckets, and function logs. Review those resources separately if you intend to erase data or stop their storage charges.

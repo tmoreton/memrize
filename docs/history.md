@@ -28,7 +28,7 @@ Imported notes, messages and files carry their provider and original date where 
 
 ## Review queues
 
-The browser loads the selected profile's saved notes for comparison. No candidate text is sent for this comparison. The preview shows eligible and withheld message counts. **Why messages were withheld** counts each matching rule, so one message may appear under several reasons.
+The browser compares suggestions with the selected profile's saved notes on your device. Open **Message checks** to see why messages were withheld. One message may match several rules. The filter shows only categories with results.
 
 - **Needs review** includes uncertain statements, assistant excerpts and inferred decisions. Confidence describes the strength of the evidence, not a measured probability. A short confirmation can suggest a decision when the preceding reply contains one clear proposal. Check the original exchange before accepting.
 - **Redacted** shows proposed excerpts with placeholders for removed details. The original flagged message and its replies remain blocked even when you select a redacted memory. Some messages, including likely credentials and private configuration, have no redacted suggestion.
@@ -48,4 +48,4 @@ A message over 8,000 characters is split. A long thread continues in another con
 
 Connect Claude Code and Codex to the same profile and ask the receiving agent to search for a specific saved decision. Enable **Files → Access & retention** for each connection that needs to search messages or files. This shares context through Memrize. The original chat providers' accounts and native memory settings stay unchanged.
 
-For new sessions, open **AI history → Continuous sync**. Review the commands and approved directories in the [sync guide](history-sync.md). The helper runs locally and only transfers eligible items while it is running. Connecting an agent alone never starts a background scan.
+For new sessions, open **AI history → Continuous sync**. Run **Preview in Terminal** and check your paths before expanding **Start continuous sync**. The helper runs locally and only transfers eligible items while it is running. Connecting an agent alone never starts a background scan. **Review offline or use a local model** creates a one-time review file. [Local AI suggestions](history-sync.md#local-review-with-optional-ollama) require a separate command.

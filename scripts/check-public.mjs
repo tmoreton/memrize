@@ -120,7 +120,7 @@ assert.ok((await (await check('/skill.py', 200)).text()).includes('ORIGIN = ' + 
 const projectInstaller = await (await check('/project.py', 200)).text();
 assert.ok(projectInstaller.includes('ORIGIN = ' + JSON.stringify(origin)) && projectInstaller.includes('UserPromptSubmit'));
 assert.match(await (await check('/chatgpt', 200)).text(), /Share in this tab/u);
-for (const path of ['/chatgpt.js', '/site-tools.js', '/handoff.js', '/memory-text.js', '/memory-graph.js', '/skill-bundle.js', '/app.js', '/styles.css', '/landing.css', '/guides.css', '/guide-handoff.js', '/landing.js', '/setup.js', '/account.css', '/account.js', '/account-client.js', '/email-link.js']) await check(path, 200);
+for (const path of ['/chatgpt.js', '/site-tools.js', '/handoff.js', '/memory-text.js', '/memory-graph.js', '/skill-bundle.js', '/app.js', '/ui.js', '/connections.js', '/history-ui.js', '/styles.css', '/history.css', '/landing.css', '/guides.css', '/guide-handoff.js', '/landing.js', '/setup.js', '/account.css', '/account.js', '/account-client.js', '/email-link.js']) await check(path, 200);
 for (const path of ['/login', '/signup', '/verify-email', '/forgot-password', '/reset-password']) {
   const page = await check(path, 200);
   const html = await page.text();
