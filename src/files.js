@@ -26,7 +26,7 @@ const fileInput = z.strictObject({
   ...fileFields,
   data: z.string().min(1).max(4 * 1024 * 1024),
 }).refine(versioned);
-const message = z.strictObject({
+export const message = z.strictObject({
   role: z.enum(['user', 'assistant', 'system', 'tool']), text: z.string().trim().min(1).max(8000),
   files: z.array(z.strictObject({ id, version, role: z.enum(['generated', 'referenced']) })).max(12).default([]),
   memoryIds: memoryIds.default([]),
@@ -129,7 +129,18 @@ export function library(store, profileId, source = 'Workspace', connection) {
     if (refresh) await db.commit(usage, [['file#' + prior.id, { ...latest, sync: { ...latest.sync, validator } }]]);
     return { id: prior.id, version: prior.version, name: prior.name, changed: false };
   }
-  async function saveBytes(request, bytes, upload, sync) {
+  async function importFile(input, marker, at) {
+    const request = parse(fileInput, input);
+    const entry = await db.read(marker);
+    if (entry) {
+      const previous = await db.read('file#' + entry.id);
+      return { added: 0, file: live(previous) ? { id: entry.id, version: 1 } : null };
+    }
+    const { data, ...fields } = request;
+    const { file } = await saveBytes(fields, Buffer.from(data, 'base64'), null, null, { marker, at });
+    return { added: 1, file: { id: file.id, version: file.version } };
+  }
+  async function saveBytes(request, bytes, upload, sync, imported) {
     requireWrite(Boolean(request.id));
     check(bytes.length && bytes.length <= maxFileBytes, 'Files can be up to 16 MiB.', 413);
     const previous = request.id && await current(request.id);
@@ -145,6 +156,7 @@ export function library(store, profileId, source = 'Workspace', connection) {
     // Take the generation after potentially slow extraction, then recheck
     // the expected version before allocating storage.
     const usage = await state();
+    if (imported) check(!await db.read(imported.marker), 'Attachment was imported concurrently. Retry to continue.', 409);
     if (sync && !previous) check(!(await db.list('file#')).some(f => live(f) && f.sync?.key === sync.key),
       'This source is already connected. Refresh and try again.', 409);
     const latest = previous && await current(request.id);
@@ -160,7 +172,7 @@ export function library(store, profileId, source = 'Workspace', connection) {
     const id = request.id ?? randomUUID();
     const expiresAt = previous ? previous.expiresAt : usage.retentionDays ? now + usage.retentionDays * 86400000 : null;
     const file = { id, version, name: request.name, mime, size: bytes.length, summary, truncated,
-      createdAt: previous?.createdAt ?? now, updatedAt: now, memoryIds, source, expiresAt };
+      createdAt: previous?.createdAt ?? imported?.at ?? now, updatedAt: imported?.at ?? now, memoryIds, source, expiresAt };
     const text = chunks.map(c => c.text).join('\n\n');
     const bounds = revisionBounds(file, bytes);
     const object = await db.upload(bytes, sha);
@@ -170,6 +182,7 @@ export function library(store, profileId, source = 'Workspace', connection) {
       [revisionKey(id, version), { file, sha, object, text, ...bounds }, bytes],
       ['file#' + id, latestFile], ['index#' + id, { id, version, name: file.name, chunks }],
     ];
+    if (imported) changes.push([imported.marker, { id }]);
     let cleanup;
     try {
       if (upload) cleanup = await releaseUpload(upload.id, changes);
@@ -313,6 +326,10 @@ export function library(store, profileId, source = 'Workspace', connection) {
       createdAt: prior?.createdAt ?? now, updatedAt: now, version: (prior?.version ?? 0) + 1,
       messages: [...(prior?.messages ?? []), ...messages],
     };
+    await commitConversation(usage, conversation, prior, messages);
+    return { conversation };
+  }
+  async function commitConversation(usage, conversation, prior, messages, extra = []) {
     const size = measure(conversation);
     check(conversation.messages.length <= 100 && size <= 180 * 1024, 'Start a new conversation after 100 messages or 180 KiB.', 413);
     usage.threadBytes += size - (prior ? measure(prior) : 0);
@@ -329,8 +346,63 @@ export function library(store, profileId, source = 'Workspace', connection) {
     }
     const { id, title, updatedAt } = conversation;
     const links = { id, title, updatedAt, messages: conversation.messages.map(({ id, files, memoryIds }) => ({ id, files, memoryIds })) };
-    await db.commit(usage, [['thread#' + id, conversation], ['links#' + id, links]], connection);
-    return { conversation };
+    await db.commit(usage, [['thread#' + id, conversation], ['links#' + id, links], ...extra], connection);
+  }
+
+  // Each receipt holds at most one page of opaque message IDs. Keep receipts
+  // after deletion so a retry or a watcher cannot restore discarded content.
+  async function importMessages(title, prefix, incoming) {
+    requireWrite();
+    const usage = await state();
+    const parts = await db.list(prefix);
+    const known = new Map(parts.flatMap(p => p.ids.map(id => [id, p.id])));
+    const fresh = [], upgrades = new Map();
+    for (const item of new Map(incoming.map(m => [m.id, m])).values()) {
+      if (!known.has(item.id)) fresh.push({ ...item, source });
+      else if (!connection && (item.files.length || item.memoryIds.length)) {
+        const id = known.get(item.id);
+        if (!upgrades.has(id)) upgrades.set(id, []);
+        upgrades.get(id).push(item);
+      }
+    }
+    // A dashboard owner can repeat an import with attachments enabled.
+    // Only merge new references, never replace a saved message or its text.
+    for (const [id, items] of upgrades) {
+      const prior = await db.read('thread#' + id);
+      if (!prior) continue;
+      const data = structuredClone(prior);
+      for (const m of items) {
+        const target = data.messages.find(old => old.id === m.id);
+        if (!target || target.text !== m.text || target.role !== m.role) continue;
+        target.memoryIds = [...new Set([...target.memoryIds, ...m.memoryIds])];
+        for (const f of m.files) {
+          if (!target.files.some(old => old.id === f.id && old.version === f.version && old.role === f.role)) target.files.push(f);
+        }
+        check(target.memoryIds.length <= 12 && target.files.length <= 12, 'Too many references on this message.', 409);
+      }
+      if (measure(data) === measure(prior)) continue;
+      data.version++;
+      await commitConversation(usage, data, prior, items);
+      return importMessages(title, prefix, incoming);
+    }
+    if (!fresh.length) return { added: 0 };
+    const last = parts.at(-1);
+    let prior = last && await db.read('thread#' + last.id);
+    const make = base => ({
+      id: base?.id ?? randomUUID(), title: base?.title ?? title, source: base?.source ?? source,
+      createdAt: Math.min(base?.createdAt ?? Infinity, ...fresh.map(m => m.createdAt)),
+      updatedAt: Math.max(base?.updatedAt ?? 0, ...fresh.map(m => m.createdAt)),
+      version: (base?.version ?? 0) + 1, messages: [...(base?.messages ?? []), ...fresh],
+    });
+    let data = make(prior);
+    if (prior && (data.messages.length > 100 || measure(data) > 180 * 1024)) {
+      prior = null;
+      data = make(null);
+    }
+    const part = prior ? last.part : (last?.part ?? 0) + 1;
+    const receipt = { id: data.id, part, ids: [...(prior ? last.ids : []), ...fresh.map(m => m.id)] };
+    await commitConversation(usage, data, prior, fresh, [[prefix + String(part).padStart(8, '0'), receipt]]);
+    return { added: fresh.length };
   }
   async function conversations(query = '') {
     const q = keyword(query);
@@ -380,7 +452,7 @@ export function library(store, profileId, source = 'Workspace', connection) {
       ({ id, label, permission, enabled: access.some(a => a.id === id && a.createdAt === createdAt && a.permission === permission) })) };
   }
   const { uploadChunk, assembleUpload, finishUpload, cancelUpload } = uploads;
-  return { files, saveFile, refreshSource, beginUpload, uploadChunk, assembleUpload, releaseUpload, finishUpload, cancelUpload,
+  return { files, saveFile, importFile, importMessages, refreshSource, beginUpload, uploadChunk, assembleUpload, releaseUpload, finishUpload, cancelUpload,
     history, download, downloadPart, filePage, reindex, link, removeFile, conversations, saveConversation,
     conversation: async threadId => ({ conversation: await thread(parse(id, threadId)) }), removeConversation, settings, graph };
 }

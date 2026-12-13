@@ -1,3 +1,4 @@
+import { historyDialog } from './history-ui.js';
 import { teamWorkspace } from './teams.js';
 import { backupDialog } from './backup.js';
 import { discovery } from './discovery.js';
@@ -1321,6 +1322,13 @@ $('#import').addEventListener('click', () => {
   $('#import-file').click();
 });
 
+$('#import-history').addEventListener('click', () => {
+  $('#file-menu').open = false;
+  const profile = currentProfile();
+  const cleanup = historyDialog({ ...tools, profile, hosted: app.hosted, filesEnabled: app.files,
+    refresh: () => { if (profile.id === app.profileId) return refreshList(); } });
+  activeDialog.cleanup = cleanup;
+});
 $('#import-stash').addEventListener('click', () => {
   $('#file-menu').open = false;
   const profile = currentProfile();

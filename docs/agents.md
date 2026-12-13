@@ -2,6 +2,8 @@
 
 Two agents connected to the same memrize.ai account and profile can read the same saved note across computers. For a new cloud workspace, copy the setup prompt from the [homepage](https://memrize.ai/) into your current chat. The [agent instructions](https://memrize.ai/agents.md) cover coding agents, temporary shell sessions, ChatGPT site tools, remote MCP clients and text-only chats. The dashboard also offers **Agent connections → New connection**.
 
+A connection can retrieve older memories that are already saved in the approved profile. To bring earlier chats into that profile, [review and import history](history.md). For ongoing transfers from specific projects on your computer, [set up continuous sync](history-sync.md).
+
 ## Verify the cloud installer
 
 The SHA-256 checksum of `https://memrize.ai/connect.py` is `cc843066676adfc81cc4c4847314ebc0e2df56ea2de4437f5707053368f8d292`. Save the download to a file and run `shasum -a 256 FILE` on macOS or `sha256sum FILE` on Linux. Compare the entire digest before running the file. Each self-hosted installer contains its workspace address, so this checksum applies only to the public cloud.

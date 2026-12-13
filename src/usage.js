@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 // Shared SDK clients and concurrent promises must never mix two accounts.
 // Only the gateway opens a scope. Background jobs and local mode have none.
 const requests = new AsyncLocalStorage();
-const collections = new Set(['search', 'review', 'files', 'file-uploads', 'conversations', 'graph',
+const collections = new Set(['history-import', 'search', 'review', 'files', 'file-uploads', 'conversations', 'graph',
   'file-graph', 'backup', 'sources', 'skills', 'project-context', 'memories', 'chatgpt-memories']);
 const tools = new Set(['search_memory', 'search_workspace', 'get_project_context', 'get_related_memories',
   'get_memory', 'remember', 'edit_memory', 'auto_save_memory', 'search_files', 'search_conversations',
@@ -15,7 +15,7 @@ function operation(path) {
   if (path === '/mcp' || path === '/mcp/device') return 'mcp';
   const [, api, area, , collection] = path.split('/', 5);
   if (api !== 'api') return;
-  if (area === 'teams' || area === 'agent') return area;
+  if (area === 'history-sync' || area === 'teams' || area === 'agent') return area;
   if (area === 'profiles') return collections.has(collection) ? collection : 'profiles';
   if (area === 'remote-connections') return 'connections';
 }

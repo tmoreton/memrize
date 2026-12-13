@@ -1,0 +1,39 @@
+# Bring earlier conversations into Memrize
+
+Choose the destination profile, then open **Import / export → AI history**. Start with a dedicated profile if you want to review imported material before connecting any agents. An agent can search notes in its approved profile regardless of when you saved them. File and conversation access is a separate setting.
+
+## Choose inputs
+
+| Source | Choose on your computer |
+| --- | --- |
+| Claude | Your [Claude data export](https://support.claude.com/en/articles/9450526-export-your-claude-data) ZIP or conversations.json. You can also save a [memory export](https://support.claude.com/en/articles/12123587-import-and-export-your-memory-from-claude) as MEMORY.md. |
+| ChatGPT | Your [account data export](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data) ZIP or conversations JSON files. The importer follows the active branch of a branched conversation. |
+| Claude Code | Select session JSONL files from your chosen project, commonly under `~/.claude/projects`. |
+| Codex | Select rollout JSONL files, commonly under `~/.codex/sessions`. |
+| Project guidance | Choose AGENTS.md, CLAUDE.md, MEMORY.md or your own Markdown and plain text notes. |
+
+Select files together to compare decisions across sessions. Standard ZIP exports with stored or deflated entries are read in memory. If an archive exceeds 128 MiB compressed or expanded, is encrypted or uses ZIP64, extract it locally and choose the relevant files in smaller groups. The importer needs readable message text. It skips hidden messages, reasoning, tool output and unsupported records it recognizes. Provider formats can change. Check the preview against your originals.
+
+## Review before importing
+
+1. Choose **Memories only** to transfer durable information. For a searchable transcript, choose **Memories and conversations**. To also store selected attachments, choose **Memories, conversations and files**.
+2. In **Sources**, clear conversations you want to leave out. Use the filter to narrow the list. Checked items outside the filter remain included.
+3. Review **Memories**. Local English-language rules extract excerpts for decisions, preferences, facts, requirements, workflows, tasks and file references. Assistant suggestions, uncertain text and possible conflicts need review. A question, a different language or an unusual phrasing can yield no suggestions. You can still import selected messages.
+4. Review **Messages** separately. Clearing a suggested memory leaves its source message selected unless you clear that too. Unchecking the entire source excludes both. Flagged material starts unchecked. Privacy checks can miss sensitive content. Keep private or untrusted content out of shared profiles.
+5. For **Files**, choose the matching originals together with the export. Each attachment requires approval, an available copy and a selected message. The importer matches a unique filename, so check the preview carefully. It never follows links or reads a path mentioned in a chat. When the export includes only an extracted text copy it is labeled `.extracted.txt`. An unavailable attachment requires an original copy before it can be transferred.
+6. In **Links**, approve individual relationships between selected notes. A contradiction marks both notes as conflicting. A replacement moves the earlier note to historical recall. Review dates and direction before accepting. You can change these relationships on the graph.
+7. Confirm the destination and choose **Import selected**. The local preview never sends the archive to a model. Hosted saves use the workspace's regular search embeddings. Check the graph, **Search all**, or **Files** after import.
+
+Imported notes, messages and files carry their provider and original date where available. Undated and future entries use the import time. Exact note text is compared after normalizing case and whitespace. Imported messages use their source identity and text. Attachment matching uses filename and content. Edits and deletions in Memrize take precedence over repeated copies. Missing source IDs may require a stable filename and message order across exports.
+
+## Limits and recovery
+
+Imports commit in batches. Closing the dialog stops future requests. If interrupted, reopen the same inputs and select the remaining material. Committed items stay saved. Repeating the same import skips existing records. You can add missing attachments later by selecting the messages again with their files. Removing a source from your computer leaves its saved records intact.
+
+A message over 8,000 characters is split. A long thread continues in another conversation when a page would exceed 100 messages or 180 KiB. A profile can store 100 conversations with 2 MiB of message records in total. History attachments are limited to 3 MiB each and count toward [file quotas](files.md#check-storage). For larger files, use the normal Files uploader. Use memories-only mode or smaller source selections when transcript space is limited.
+
+## Keep sharing
+
+Connect Claude Code and Codex to the same profile and ask the receiving agent to search for a specific saved decision. Enable **Files → Access & retention** for each connection that needs to search messages or files. This shares context through Memrize. The original chat providers' accounts and native memory settings stay unchanged.
+
+For new sessions, open **AI history → Continuous sync**. Review the commands and approved directories in the [sync guide](history-sync.md). The helper runs locally and only transfers eligible items while it is running. Connecting an agent alone never starts a background scan.

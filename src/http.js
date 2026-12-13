@@ -1,3 +1,4 @@
+import { historyImport } from './history-import.js';
 import { attributeUsage } from './usage.js';
 import { sources, syncSource } from './sources.js';
 import { reviewQueue, reviewInput, approveReview } from './review.js';
@@ -40,6 +41,9 @@ const assets = new Map([
   ['/chatgpt', ['chatgpt.html', 'text/html; charset=utf-8']],
   ['/chatgpt.js', ['chatgpt.js', 'text/javascript; charset=utf-8']],
   ['/memory-text.js', ['memory-text.js', 'text/javascript; charset=utf-8']],
+  ...['history-ui', 'history-plan', 'history-read', 'history-archive'].map(key =>
+    ['/' + key + '.js', [key + '.js', 'text/javascript; charset=utf-8']]),
+  ['/history.css', ['history.css', 'text/css; charset=utf-8']],
   ['/backup.js', ['backup.js', 'text/javascript; charset=utf-8']],
   ['/teams.js', ['teams.js', 'text/javascript; charset=utf-8']],
   ['/discovery.js', ['discovery.js', 'text/javascript; charset=utf-8']],
@@ -460,6 +464,21 @@ export function createApp(defaultStore, { hosted } = {}) {
           return response.end(method === 'HEAD' ? undefined : await readFile(new URL(asset[0], root)));
         }
       }
+      if (method === 'POST' && path === '/api/history-sync') {
+        assert(!request.headers.origin, 403, 'Use the local sync helper.');
+        let grant;
+        if (hosted) {
+          const bearer = /^Bearer (mz|mza)_([a-f0-9-]{36})\.([a-f0-9-]{36}\.[\w-]{43})$/u.exec(request.headers.authorization ?? '');
+          assert(hosted.remote && bearer, 401, 'Use a file or background connection.');
+          store = hosted.store(bearer[2]);
+          grant = await authorizedRemoteConnection(store, bearer[3], bearer[1] === 'mz' ? 'token' : 'access');
+          assert(grant, 403, 'Use an active connection.');
+          attributeUsage(bearer[2]);
+        } else ({ grant } = await requireAgentAccess(request, response, store));
+        const profile = await store.profile(store.userId ?? grant.userId, grant.profileId);
+        assert(profile, 403, 'Check the profile.');
+        return send(response, 200, await historyImport(store, profile, await readJson(request, uploadLimit), grant));
+      }
       if ((!hosted || hosted.remote) && method === 'POST' && path === '/api/agent-setup/status') {
         const { id: requestId, proof, account } = parse(z.strictObject({ id, proof: secret, account: email.optional() }), await readJson(request));
         let owner;
@@ -745,6 +764,10 @@ export function createApp(defaultStore, { hosted } = {}) {
         const profileId = parse(id, parts[2]);
         const profile = await store.profile(user.id, profileId, parts[3] === 'agent-access');
         assert(profile, 404, 'Profile not found.');
+        if (parts.length === 4 && parts[3] === 'history-import' && method === 'POST') {
+          assert(request.headers.origin === origin, 403, 'Import from your workspace.');
+          return send(response, 200, await historyImport(store, profile, await readJson(request, uploadLimit)));
+        }
         if (parts.length === 4 && parts[3] === 'sources') {
           if (method === 'GET') return send(response, 200, await sources(store, profileId));
           if (method === 'POST') {

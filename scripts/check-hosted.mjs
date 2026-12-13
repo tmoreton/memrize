@@ -1,6 +1,7 @@
 // Run with AWS credentials for the deployment. Creates an isolated, unmailed Cognito test account.
 import assert from 'node:assert/strict';
 import { checkBackup } from './check-backup.mjs';
+import { checkHistory } from './check-history.mjs';
 import { checkFiles } from './check-files.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AdminCreateUserCommand, AdminDeleteUserCommand, InitiateAuthCommand, RespondToAuthChallengeCommand,
@@ -98,10 +99,10 @@ try {
       requestInit: { headers: { Authorization: 'Bearer ' + access } },
     }));
     cleanup.push(() => client.close());
-    return { client, revoke, id: connection.id, exchange };
+    return { client, revoke, id: connection.id, exchange, access };
   }
   const { client: reader, revoke, id: readerId, exchange } = await agent('read', work.id, false, true);
-  const { client: writer, id: writerId } = await agent('edit');
+  const { client: writer, id: writerId, access: writerToken } = await agent('edit');
   const { profile: evaluation } = await api('/profiles', 'POST', { name: 'Recall evaluation' });
   const evaluationPath = '/profiles/' + evaluation.id + '/memories';
   const { client: evaluator } = await agent('read', evaluation.id);
@@ -133,6 +134,7 @@ try {
   if (config.files) {
     assert.match(markup, /id="files-view"/u);
     await checkFiles({ hosted: true, api, path, personal, writer, writerId, reader, readerId, memoryId: id });
+    await checkHistory({ api, path, origin, writerId, writerToken, reader });
     await checkBackup({ api, profile: personal, cleanup });
     console.log('Verified unified search, revocation, versioned source sync and profile backup.');
   }
