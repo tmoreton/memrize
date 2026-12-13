@@ -1,6 +1,9 @@
 name: Publish tested application
 on:
   workflow_call:
+    secrets:
+      AWS_DEPLOY_ROLE_ARN:
+        required: true
     inputs:
       artifact-id:
         required: true
