@@ -1,0 +1,60 @@
+name: Publish tested application
+on:
+  workflow_call:
+    inputs:
+      artifact-id:
+        required: true
+        type: string
+      release-sha256:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'tmoreton/memrize' &&
+      github.ref == 'refs/heads/main' &&
+      github.workflow_ref == 'tmoreton/memrize/.github/workflows/deploy.yml@refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://memrize.ai
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/github-release.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ inputs.artifact-id }}
+          path: ${{ runner.temp }}/bundle
+          merge-multiple: true
+      - name: Reject stale runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::error::main moved. Start a new deployment from its latest commit."
+            exit 1
+          fi
+      - name: Request temporary AWS credentials
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: memrize-${{ github.run_id }}-${{ github.run_attempt }}
+          role-duration-seconds: 1800
+          aws-region: us-east-2
+          mask-aws-account-id: true
+          retry-max-attempts: 3
+      - name: Release and verify both functions
+        env:
+          EXPECTED_SHA256: ${{ inputs.release-sha256 }}
+        run: node scripts/github-release.mjs "$RUNNER_TEMP/bundle/release.zip" "$EXPECTED_SHA256"

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 const origin = new URL(process.argv[2]).origin;
 async function check(path, status, method = 'GET') {
   const response = await fetch(origin + path, { method, redirect: 'manual', signal: AbortSignal.timeout(15000) });
@@ -139,6 +140,10 @@ assert.deepEqual(await privateGrant.json(), { error: 'invalid_client' });
 const metadata = await (await check('/.well-known/oauth-protected-resource/mcp', 200)).json();
 assert.equal(metadata.resource, origin + '/mcp');
 const source = Buffer.from(await (await check('/download/memeriz.zip', 200)).arrayBuffer());
+if (process.env.MEMRIZE_EXPECTED_SOURCE_SHA256 !== undefined) {
+  assert.equal(createHash('sha256').update(source).digest('hex'), process.env.MEMRIZE_EXPECTED_SOURCE_SHA256,
+    'Live source download differs from the packaged release');
+}
 for (const path of ['/email-wordmark.png', '/recall-receipt.png', '/social-preview.png']) {
   const image = await check(path, 200);
   assert.equal(image.headers.get('content-type'), 'image/png', path);

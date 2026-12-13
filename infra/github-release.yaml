@@ -1,0 +1,106 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GitHub OIDC release role for an existing regional Memrize workspace
+Parameters:
+  WorkspaceStackArn:
+    Type: String
+  WorkspaceFunction:
+    Type: String
+  SignInFunction:
+    Type: String
+  AssetsBucket:
+    Type: String
+  AssetsKeyArn:
+    Type: String
+  SubjectPrefix:
+    Type: String
+    AllowedPattern: 'repo:[a-zA-Z0-9_.-]+@[0-9]+/[a-zA-Z0-9_.-]+@[0-9]+'
+  Repository:
+    Type: String
+    AllowedPattern: '[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+'
+  RepositoryId:
+    Type: String
+    AllowedPattern: '[0-9]+'
+
+Resources:
+  ReleaseRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Publish Memrize application releases from the main branch
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRoleWithWebIdentity
+            Principal:
+              Federated: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub '${SubjectPrefix}:environment:production'
+                token.actions.githubusercontent.com:repository_id: !Ref RepositoryId
+                token.actions.githubusercontent.com:ref: refs/heads/main
+                token.actions.githubusercontent.com:job_workflow_ref: !Sub '${Repository}/.github/workflows/release-aws.yml@refs/heads/main'
+      Policies:
+        - PolicyName: PublishWorkspaceRelease
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: InspectWorkspace
+                Effect: Allow
+                Action:
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackResource
+                Resource: !Ref WorkspaceStackArn
+              - Sid: UpdateExistingWorkspace
+                Effect: Allow
+                Action: cloudformation:UpdateStack
+                Resource: !Ref WorkspaceStackArn
+                # The release script enforces UsePreviousTemplate and ReleaseKey-only updates.
+                Condition:
+                  'Null':
+                    cloudformation:RoleArn: 'true'
+                    cloudformation:TemplateUrl: 'true'
+                    cloudformation:StackPolicyUrl: 'true'
+              - Sid: CheckRelease
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${AssetsBucket}/releases/*.zip'
+              - Sid: PublishOnce
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${AssetsBucket}/releases/*.zip'
+                Condition:
+                  StringEquals:
+                    # The literal HTTP If-None-Match value prevents overwrites.
+                    s3:if-none-match: '*'
+              - Sid: ReleaseEncryption
+                Effect: Allow
+                Action: [kms:GenerateDataKey, kms:Decrypt]
+                Resource: !Ref AssetsKeyArn
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub 's3.${AWS::Region}.${AWS::URLSuffix}'
+                  StringLike:
+                    kms:EncryptionContext:aws:s3:arn: !Sub 'arn:${AWS::Partition}:s3:::${AssetsBucket}/releases/*.zip'
+              - Sid: VerifyFunctions
+                Effect: Allow
+                Action: lambda:GetFunctionConfiguration
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${WorkspaceFunction}'
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${SignInFunction}'
+              - Sid: DeployFunctionsThroughStack
+                Effect: Allow
+                Action:
+                  - lambda:GetFunction
+                  - lambda:ListTags
+                  - lambda:GetFunctionCodeSigningConfig
+                  - lambda:UpdateFunctionCode
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${WorkspaceFunction}'
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${SignInFunction}'
+                Condition:
+                  ForAnyValue:StringEquals:
+                    aws:CalledVia: cloudformation.amazonaws.com
+Outputs:
+  ReleaseRoleArn:
+    Value: !GetAtt ReleaseRole.Arn

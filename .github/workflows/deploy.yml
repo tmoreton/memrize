@@ -1,0 +1,77 @@
+name: Deploy to AWS
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: memrize-production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.repository == 'tmoreton/memrize' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/test.yml
+
+  package:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      release-sha256: ${{ steps.build.outputs.release }}
+      source-sha256: ${{ steps.build.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Build and fingerprint the release
+        id: build
+        shell: bash
+        run: |
+          zip="$RUNNER_TEMP/release.zip"
+          sh scripts/package-lambda.sh "$zip"
+          release=$(sha256sum "$zip" | cut -d' ' -f1)
+          source=$(unzip -p "$zip" public/memeriz.zip | sha256sum | cut -d' ' -f1)
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  deploy:
+    needs: package
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/release-aws.yml
+    with:
+      artifact-id: ${{ needs.package.outputs.artifact-id }}
+      release-sha256: ${{ needs.package.outputs.release-sha256 }}
+
+  verify:
+    needs: [package, deploy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Check memrize.ai and compare the live source ZIP
+        env:
+          MEMRIZE_EXPECTED_SOURCE_SHA256: ${{ needs.package.outputs.source-sha256 }}
+        run: node scripts/check-public.mjs https://memrize.ai

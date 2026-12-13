@@ -1,5 +1,7 @@
 # Deploy to your AWS account
 
+For routine **memrize.ai** application releases, use [GitHub Actions](#release-memrizeai-from-github). The provisioning procedures below are for administrators of AWS installations.
+
 Run commands from the project root. Choose the procedure for your installation before running the deploy script.
 
 - **Public signup** · The [standard script](#standard-deployment) sets `PublicSignup=true` and returns an AWS address. A domain is optional.
@@ -7,6 +9,24 @@ Run commands from the project root. Choose the procedure for your installation b
 - **Invitation only** · Use the [custom domain procedure](#optional-custom-domain-and-private-enrollment) to manage the stack parameters directly.
 
 For a stack already running the AgentCore publisher, [migrate its existing memories](storage.md#upgrading-an-agentcore-installation) before deploying this release.
+
+## Release memrize.ai from GitHub
+
+Open [Actions → Deploy to AWS](https://github.com/tmoreton/memrize/actions/workflows/deploy.yml), choose **Run workflow**, select **main** and run. From a GitHub-authenticated terminal in this repository, use `gh workflow run deploy.yml --ref main`. Pushes and pull requests run tests only. No local AWS session is needed for a release.
+
+1. GitHub runs the native tests and both Docker checks, then packages the tested commit on a separate runner without AWS credentials.
+2. The production job rejects stale commits, obtains temporary AWS credentials and verifies the current deployment. It uploads a checksum-verified ZIP and updates only `ReleaseKey` in the existing `Memeriz` stack in `us-east-2`. It reuses the deployed template and retains all other parameters, including masked settings.
+3. Check that **verify** passes. The workflow verifies both Lambda code hashes, then checks public pages, sign-in screens, private route access controls and the live source ZIP from a runner without AWS credentials.
+
+If the stack update fails, check CloudFormation events and wait for rollback to finish. A failed public check after a successful update leaves the new code live. To revert an application change, revert it on `main` and start a fresh deployment. For template changes, migrations or changes to sign-in settings, plan a separate administrator release.
+
+### One-time production setup
+
+The workflow targets `tmoreton/memrize` and the existing regional deployment. Anyone who can modify trusted code on `main` can affect production. Review changes to workflow files, release scripts and packaged code accordingly.
+
+1. In GitHub, create the `production` environment with a selected deployment **branch** rule for `main` only. Check the repository's immutable OIDC subject prefix with `gh api repos/tmoreton/memrize/actions/oidc/customization/sub --jq .sub_claim_prefix` and its numeric ID with `gh api repos/tmoreton/memrize --jq .id`.
+2. In the AWS account with the [GitHub OIDC provider](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws) and audience `sts.amazonaws.com`, deploy [infra/github-release.yaml](../infra/github-release.yaml) as a separate `MemrizeGitHubRelease` stack in `us-east-2` with `CAPABILITY_IAM`. Use the full workspace stack ARN, physical names of `Workspace` and `SignInMessage`, the `AssetsBucket` output and its KMS key ARN. Set `Repository` to `tmoreton/memrize`, `RepositoryId` to the numeric ID and `SubjectPrefix` to the prefix from GitHub. The role trusts the production environment on main through the reusable `release-aws.yml` workflow.
+3. Save the `ReleaseRoleArn` output as the `AWS_DEPLOY_ROLE_ARN` environment secret in `production`. Never store AWS access keys in GitHub. Run the workflow and confirm that the public checks pass.
 
 ## Standard deployment
 

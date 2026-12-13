@@ -38,4 +38,4 @@ Run `node --test test/NAME.test.js` with a test name below. Use `npm test` for t
 - Register new browser modules in `src/http.js`. Check source packaging in `scripts/package-source.sh`, Lambda packaging in `scripts/package-lambda.sh` and the Docker allowlist in `.dockerignore`. Test UI changes at desktop and mobile widths.
 - Keep account and profile boundaries, revocation, file permissions and version checks intact. Exercise both storage paths when changing shared behavior. Keep model-based history extraction opt-in.
 - For installer changes, verify the served `connect.py` digest in [docs/agents.md](docs/agents.md#verify-the-cloud-installer) with the gateway tests.
-- Report what you ran and what was skipped. Use [deployment instructions](docs/deployment.md) only for authorized releases. Hosted checks create temporary cloud records.
+- Report what you ran and what was skipped. For an authorized memrize.ai application release, [use GitHub Actions](docs/deployment.md#release-memrizeai-from-github) on `main` and check the final verification job. Hosted account checks create temporary cloud records.
