@@ -49,6 +49,11 @@ try {
   await accounts.newPassword(first.ChallengeParameters.USER_ID_FOR_SRP || account.Username, chosen, first.Session);
   const { AuthenticationResult } = await login(chosen);
   await accounts.session(AuthenticationResult.IdToken, AuthenticationResult.RefreshToken);
+  const dashboard = await fetch(origin + '/app', { headers: { Cookie: cookie }, redirect: 'error' });
+  assert.equal(dashboard.status, 200);
+  const markup = await dashboard.text();
+  assert.match(markup, /id="graph"[^>]*aria-pressed="true"/u);
+  for (const id of ['map', 'list-view', 'json-view']) assert.ok(markup.includes(`id="${id}"`));
   async function api(path, method = 'GET', body, headers = {}) {
     const response = await fetch(origin + '/api' + path, { method, redirect: 'error',
       headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json', ...headers },
@@ -58,7 +63,8 @@ try {
   }
   const { profiles } = await api('/profiles');
   const work = profiles.find(p => p.name === 'Work');
-  assert.ok(work && profiles.some(p => p.name === 'Personal'));
+  const personal = profiles.find(p => p.name === 'Personal');
+  assert.ok(work && personal);
   const path = '/profiles/' + work.id;
   async function agent(permission, profileId = work.id, autoSave, upgrade = false) {
     const { key, connection } = await api('/remote-connections', 'POST', {
@@ -115,7 +121,7 @@ try {
   const search = (client, query) => client.callTool({ name: 'search_memory', arguments: { query } });
   const found = await search(reader, 'What’s my dog’s name?');
   assert.equal(found.structuredContent.results[0].id, id);
-  const { client: other } = await agent('read', profiles.find(p => p.name === 'Personal').id);
+  const { client: other } = await agent('read', personal.id);
   const handoff = (await writer.callTool({ name: 'prepare_handoff', arguments: { id } })).structuredContent;
   assert.equal(handoff.profile.id, work.id);
   assert.equal(handoff.workspace, origin);
@@ -152,8 +158,21 @@ try {
   assert.equal(page.items.find(m => m.id === id).body, 'Dashboard edit.');
   const graphPath = path + '/memories/' + id + '/related';
   const edge = { from: id, to: sample.id, type: 'depends_on' };
+  // Compare the complete dashboard payload so body, editor and revision fields cannot leak.
+  async function checkMap(links, status = 'active') {
+    const map = await api(path + '/graph');
+    const items = page.items.map(({ id: nodeId, title, kind, updatedAt }) => ({
+      id: nodeId, title, kind, updatedAt, status: nodeId === id ? status : 'active', links,
+    }));
+    assert.deepEqual(map, { items, next: null });
+    return items;
+  }
   const linkResult = await writer.callTool({ name: 'link_memories', arguments: edge });
   assert.ok(linkResult.structuredContent?.ok, 'Edit grant can link two notes');
+  const nodes = await checkMap([edge]);
+  assert.equal(nodes.length, 2);
+  assert.deepEqual(await api(path + '/graph?after=' + nodes[0].id), { items: nodes.slice(1), next: null });
+  assert.deepEqual(await api('/profiles/' + personal.id + '/graph'), { items: [], next: null });
   const related = await reader.callTool({ name: 'get_related_memories', arguments: { id: sample.id } });
   assert.equal(related.structuredContent.links[0].memory.id, id);
   assert.equal((await other.callTool({ name: 'get_related_memories', arguments: { id } })).isError, true);
@@ -162,16 +181,19 @@ try {
   assert.deepEqual((await api(path + '/export')).items.find(m => m.id === id).links, [edge]);
   await api(graphPath, 'POST', { action: 'unlink', ...edge });
   await api(graphPath, 'POST', { action: 'status', status: 'archived' });
+  await checkMap([], 'archived');
   assert.ok(!(await search(reader, input.title)).structuredContent.results.some(row => row.id === id));
   await api(graphPath, 'POST', { action: 'status', status: 'active' });
   const superseded = await writer.callTool({ name: 'supersede_memory', arguments: { previousId: id, replacementId: sample.id } });
   assert.ok(superseded.structuredContent?.ok);
+  await checkMap([{ from: sample.id, to: id, type: 'supersedes' }], 'superseded');
   assert.equal((await api(graphPath)).status, 'superseded');
   assert.ok(!(await search(reader, input.title)).structuredContent.results.some(row => row.id === id));
   assert.equal((await search(reader, 'Previous ' + input.title)).structuredContent.results[0]?.id, id);
   await api(graphPath, 'POST', { action: 'unlink', type: 'supersedes', from: sample.id, to: id });
   assert.equal((await api(graphPath)).status, 'active');
-  console.log('Verified graph links, backlinks, permission boundaries, archive, historical recall and restoration.');
+  await checkMap([]);
+  console.log('Verified dashboard graph metadata, cursor, profile isolation, backlinks, archive, historical recall and restoration.');
   const { user } = await api('/session');
   const clients = ['claude', 'codex'].map(client => {
     const secret = randomBytes(32).toString('base64url');
@@ -235,7 +257,6 @@ try {
   assert.ok((await capture('I prefer light mode.')).isError);
   console.log('Live default auto-save, explicit opt-out, simultaneous capture, deduplication, conflict protection, scope, source, undo and disable passed.');
   // The same question should return different answers when both profiles have a matching fact.
-  const personal = profiles.find(p => p.name === 'Personal');
   async function share(profile) {
     const controller = new AbortController();
     const tools = new Map();

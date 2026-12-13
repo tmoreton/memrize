@@ -55,16 +55,27 @@
         <p id="notice" role="status" hidden></p>
         <section id="setup-page" aria-label="First agent setup" hidden></section>
         <section id="memories-page" aria-label="Memories">
-          <div class="toolbar">
-            <label class="search-field"><span class="search-icon" aria-hidden="true"></span><input type="search" id="search" placeholder="Find memories" aria-label="Search memories" maxlength="200"></label>
-            <label class="select-field"><span class="sr-only">Memory type</span><select id="kind-filter"><option value="">All types</option></select></label>
-            <label class="select-field"><span class="sr-only">Memory status</span><select id="status-filter"><option value="">All statuses</option></select></label>
+          <div class="view-bar">
+            <div class="view-switch" role="group" aria-label="Memory view">
+              <button type="button" id="graph" data-view="graph" aria-pressed="true" aria-controls="map"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 12 3-7m3 0 3 7M7 14h6"/><circle cx="10.5" cy="4.5" r="2.5"/><circle cx="5" cy="14" r="2.5"/><circle cx="15.5" cy="14" r="2.5"/></svg>Graph</button>
+              <button type="button" id="list-view" data-view="list" aria-pressed="false" aria-controls="memory-list"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5"/></svg>List</button>
+              <button type="button" id="json-view" data-view="json" aria-pressed="false" aria-controls="json-panel"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 3C3 3 8 10 3 10c5 0 0 7 5 7m4-14c5 0 0 7 5 7-5 0 0 7-5 7"/></svg>JSON</button>
+            </div>
+            <div class="toolbar">
+              <label class="search-field"><span class="search-icon" aria-hidden="true"></span><input type="search" id="search" placeholder="Find memories" aria-label="Search memories" maxlength="200"></label>
+              <label class="select-field"><span class="sr-only">Memory type</span><select id="kind-filter"><option value="">All types</option></select></label>
+              <label class="select-field"><span class="sr-only">Memory status</span><select id="status-filter"><option value="">All statuses</option></select></label>
+            </div>
+            <div class="json-actions" hidden>
+              <button type="button" class="button secondary" id="copy-json">Copy JSON</button>
+              <button type="button" class="button secondary" id="download-json">Download JSON</button>
+            </div>
           </div>
           <div class="list-meta">
             <div class="list-results"><div id="list-label" class="list-label" role="status"></div>
               <button id="clear-filters" type="button" class="text-button" hidden>Clear filters</button>
             </div>
-            <div class="list-tools"><button type="button" id="graph" class="text-button" aria-haspopup="dialog">Memory graph</button>
+            <div class="list-tools">
               <input type="file" id="import-file" accept=".json,application/json" hidden>
               <details class="export-menu" id="file-menu">
                 <summary class="text-button">Import / export</summary>
@@ -74,7 +85,24 @@
                 </div>
               </details></div>
           </div>
-          <div id="memory-list" class="memory-list"></div>
+          <section id="map" aria-label="Memory graph" hidden>
+            <div class="map-stage" aria-describedby="map-hint" role="group" aria-label="Memories">
+              <canvas aria-hidden="true"></canvas>
+              <div id="map-nodes"></div>
+            </div>
+            <div class="map-footer">
+              <div class="map-key" aria-label="Memory types"></div>
+              <div class="map-tools" role="group" aria-label="Graph controls">
+                <button type="button" id="map-motion" aria-label="Pause animation" title="Pause animation"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5v10m6-10v10"/><path d="m6 4 10 6-10 6Z"/></svg></button>
+                <button type="button" id="map-out" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12"/></svg></button>
+                <button type="button" id="map-fit" aria-label="Fit graph" title="Fit graph"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7V3h4m6 0h4v4m0 6v4h-4m-6 0H3v-4"/><circle cx="10" cy="10" r="2"/></svg></button>
+                <button type="button" id="map-in" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M10 4v12"/></svg></button>
+              </div>
+            </div>
+          </section>
+          <p id="map-hint" class="muted" hidden>Open a memory to edit or link it. Drag to move around. Larger points reflect pins, connections and recent edits.</p>
+          <section id="json-panel" aria-label="Profile JSON" hidden><pre id="json-data" tabindex="0"></pre></section>
+          <div id="memory-list" class="memory-list" hidden></div>
           <button id="more" type="button" class="button secondary load-more" hidden>Load more</button>
         </section>
         <section id="connections-page" aria-label="Agent connections" hidden>

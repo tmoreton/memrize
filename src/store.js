@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, candidateTerms, searchTerms, rankMemories } from './workspace-records.js';
-import { detachNeighbor, graphFields, neighborIds, validGraphChanges } from './graph-storage.js';
+import { detachNeighbor, graphFields, graphNode, graphPageSize, neighborIds, validGraphChanges } from './graph-storage.js';
 
 const memoryColumns = `m.id, m.title, memory_body(m.profile_id, m.stash_ref, m.body) AS body, m.kind, m.source, m.source_label AS sourceLabel,
   m.created_at AS createdAt, m.updated_at AS updatedAt, m.version, m.graph`;
@@ -57,6 +57,7 @@ export class Store {
         created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 1
       ) STRICT;
       CREATE INDEX IF NOT EXISTS memories_by_profile ON memories(profile_id, updated_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS memories_by_profile_id ON memories(profile_id, id);
       CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(title, body, content='memories', content_rowid='rowid');
       CREATE TRIGGER IF NOT EXISTS memory_insert AFTER INSERT ON memories BEGIN
         INSERT INTO memory_fts(rowid, title, body) VALUES (new.rowid, new.title, new.body);
@@ -264,7 +265,7 @@ export class Store {
     return result.changes ? { id, name } : null;
   }
 
-  listMemories(profileId, { query, kind, limit, offset, includeEditor = false }) {
+  listMemories(profileId, { query, kind, limit, offset, includeEditor = false, includeLinks = false }) {
     const parameters = [profileId];
     let where = 'WHERE m.profile_id = ?';
     if (kind) {
@@ -282,9 +283,10 @@ export class Store {
       rows = rankMemories(candidates.map(row => readMemory(row, true)), terms, query).slice(offset, offset + limit + 1);
     } else {
       rows = this.db.prepare(`SELECT ${columns} FROM memories m ${where}
-        ORDER BY m.updated_at DESC, m.id DESC LIMIT ? OFFSET ?`).all(...parameters, limit + 1, offset).map(row => readMemory(row));
+        ORDER BY m.updated_at DESC, m.id DESC LIMIT ? OFFSET ?`).all(...parameters, limit + 1, offset).map(row => readMemory(row, includeLinks));
     }
-    return { items: rows.slice(0, limit).map(summarizeMemory), nextOffset: rows.length > limit ? offset + limit : null };
+    const items = rows.slice(0, limit).map(row => summarizeMemory(row, { includeLinks }));
+    return { items, nextOffset: rows.length > limit ? offset + limit : null };
   }
 
   memory(profileId, id, includeEditor = false) {
@@ -331,6 +333,13 @@ export class Store {
       return this.memory(profileId, id);
     };
     return this.inTransaction ? save() : this.transaction(save);
+  }
+
+  graphPage(profileId, after) {
+    const rows = this.db.prepare(`SELECT id, title, kind, updated_at AS updatedAt, graph FROM memories
+      WHERE profile_id = ? AND id > ? ORDER BY id LIMIT ?`).all(profileId, after || '', graphPageSize + 1);
+    const items = rows.slice(0, graphPageSize).map(row => graphNode(readMemory(row, true)));
+    return { items, next: rows.length > items.length ? items.at(-1).id : null };
   }
 
   exportPage(profileId, after) {

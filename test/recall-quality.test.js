@@ -45,6 +45,20 @@ test('hosted search widens the candidate pool, filters weak hits and keeps stron
   assert.equal(first.nextOffset, null);
 });
 
+test('hosted dashboard searches can include confirmed edges without disclosing graph revisions', async () => {
+  const edge = { from: 'a', to: 'b', type: 'part_of' };
+  const match = note('a', 'Atlas', 0.7, { status: 'pinned', links: [edge], graphVersion: 3 });
+  const { client } = hosted([match], [match]);
+  const store = new DynamoStore(client, 'qa', 'test', async () => [1, 0]);
+  for (const query of ['Atlas', '']) {
+    const options = { query, offset: 0, limit: 5, includeEditor: true };
+    const normal = (await store.listMemories('work', options)).items[0];
+    assert.ok(!('links' in normal || 'graphVersion' in normal));
+    const graph = (await store.listMemories('work', { ...options, includeLinks: true })).items[0];
+    assert.deepEqual(graph, { ...normal, links: [edge] });
+  }
+});
+
 test('a window of weak matches cannot hide an exact match or end pagination early', async () => {
   const misses = Array.from({ length: 25 }, (_, i) => note(String(i), 'Other', 0.09));
   const exact = note('exact', 'Atlas release window', 0.08);

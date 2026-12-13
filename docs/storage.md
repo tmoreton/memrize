@@ -16,6 +16,8 @@ Both versions rank matching words, phrases and common variants such as “sign o
 
 ## Links, status and upgrades
 
+The dashboard graph reads up to 150 memory records per page from the selected profile, using only IDs, titles, types, statuses, update times and links. SQLite reads metadata without opening Stash notes. DynamoDB projects these fields from the current rows. The initial graph requests up to four pages. If more remain, it also includes the latest 16 summaries so recent writes stay visible. **Load more** expands that range. Text search uses the normal recall results. The graph draws an edge only when both displayed endpoints have matching links.
+
 Existing notes start active with no links. SQLite adds a metadata column on startup. DynamoDB stores the new fields on existing memory items when needed. No separate graph database or backfill is required. Each link is stored at both ends in the same profile. A conditional transaction checks the content and graph revisions before updating both notes. Graph edits leave the text, edit history, timestamps and embedding intact. Deleting a note removes its links from neighbors.
 
 Opening a note or reviewing a save can suggest up to five links using similar notes and recent entries. Hosted suggestions reuse the note's embedding. Shared terms and recognized facts or preferences with different values help identify candidates. These rules can miss conflicts. Suggestions have no effect on status or recall until accepted.

@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { GetCommand, PutCommand, QueryCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
 import { stableId, decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, contentKey } from './workspace-records.js';
-import { detachNeighbor, graphFields, neighborIds, validGraphChanges } from './graph-storage.js';
+import { detachNeighbor, graphFields, graphNode, graphPageSize, neighborIds, validGraphChanges } from './graph-storage.js';
 
 function fields(row) {
   if (!row) return null;
@@ -12,11 +12,11 @@ function fields(row) {
   return record;
 }
 
-export function visibleMemory(record, includeEditor = false) {
+export function visibleMemory(record, includeEditor = false, includeLinks = includeEditor) {
   if (!record) return null;
   const { pk, sk, embedding, memoryScope, history, editor, autoReceipt, publicationId, agentCoreId, publishedAt,
     contentDigest, captureSubject, status, links, graphVersion, ...memory } = record;
-  return { ...memory, ...graphFields(record, includeEditor, includeEditor),
+  return { ...memory, ...graphFields(record, includeLinks, includeEditor),
     ...(includeEditor && { ...(autoReceipt && { autoReceipt }), lastEditor: editor ?? null }) };
 }
 
@@ -404,11 +404,24 @@ export class DynamoStore {
 
   async listMemories(profileId, options) {
     const { rows, nextOffset } = await listVectorMemories(this, profileId, options);
-    return { items: rows.map(row => summarizeMemory(visibleMemory(row, options.includeEditor))), nextOffset };
+    const items = rows.map(row => summarizeMemory(visibleMemory(row, options.includeEditor, options.includeLinks), options));
+    return { items, nextOffset };
   }
 
   suggestMemories(profileId, id) {
     return suggestVectorMemories(this, profileId, id);
+  }
+
+  async graphPage(profileId, after) {
+    const { Items, LastEvaluatedKey } = await this.client.send(new QueryCommand({
+      TableName: this.table, ConsistentRead: true, Limit: graphPageSize,
+      KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
+      ExpressionAttributeValues: { ':pk': this.pk, ':prefix': memoryPrefix(profileId) },
+      ProjectionExpression: '#id, #title, #kind, #updatedAt, #status, #links',
+      ExpressionAttributeNames: { '#id': 'id', '#title': 'title', '#kind': 'kind', '#updatedAt': 'updatedAt', '#status': 'status', '#links': 'links' },
+      ...(after ? { ExclusiveStartKey: this.key(memoryKey(profileId, after)) } : {}),
+    }));
+    return { items: (Items ?? []).map(graphNode), next: LastEvaluatedKey?.sk.slice(memoryPrefix(profileId).length) ?? null };
   }
 
   async exportPage(profileId, after) {

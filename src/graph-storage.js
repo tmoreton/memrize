@@ -8,6 +8,17 @@ export function graphFields({ status, links, graphVersion }, includeLinks = fals
   };
 }
 
+// The profile map needs only the node labels, ranking signals and edges.
+// Keep full note bodies, history and internal revisions out of this payload.
+export const graphPageSize = 150;
+export function graphLinks(links = []) {
+  return links.map(({ from, to, type }) => ({ from, to, type }));
+}
+
+export function graphNode({ id, title, kind, updatedAt, status = 'active', links }) {
+  return { id, title, kind, status, updatedAt, links: graphLinks(links) };
+}
+
 function other(id, edge) {
   return edge.from === id ? edge.to : edge.to === id ? edge.from : null;
 }

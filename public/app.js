@@ -1,11 +1,13 @@
 import { skillRows, skillFromText, skillFromFolder, encodeSkillText, decodeSkillFile } from './skill-bundle.js';
 import { sameCaption, splitSources, titleFromBody } from './memory-text.js';
 import { statuses, memoryGraph, profileExport, planImport, importRelationships } from './memory-graph.js';
+import { memoryMap } from './memory-map.js';
 import { agentClientNames, agentRequest, chatgptPrompt, projectSetup, projectRequest, hostedSetup, pairingRequest, privateFilePrompt, promptControl, recallTestPrompt, serverName } from './setup.js';
 
 const $ = selector => document.querySelector(selector);
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
-const app = { profiles: [], profileId: null, page: 'memories', items: [], skillPins: [], visibleCount: 16, nextOffset: null, hosted: false, desktop: false, remote: false };
+const app = { profiles: [], profileId: null, page: 'memories', view: 'graph', items: [], skillPins: [], visibleCount: 16, nextOffset: null, hosted: false, desktop: false, remote: false };
+const map = memoryMap($('#map'), row => row.kind === 'Skill' ? void loadSkill(row.versions, row.selected) : void loadMemory(row.id));
 let invitation = new URLSearchParams(location.hash.slice(1)).get('invite');
 let activeDialog;
 let searchTimer;
@@ -80,6 +82,7 @@ async function openWorkspace(user) {
   }
   const data = await api('/profiles');
   app.userId = user.id;
+  app.view = sessionStorage.getItem('memrize-view-' + user.id) === 'list' ? 'list' : 'graph';
   app.profiles = data.profiles;
   const previousProfile = sessionStorage.getItem('memrize-profile-' + user.id);
   app.profileId = app.profiles.find(p => p.id === previousProfile)?.id ?? lastChatGPTProfile(app.profiles)?.id ?? app.profiles[0]?.id;
@@ -91,9 +94,6 @@ async function openWorkspace(user) {
     app.profileId = targetProfile;
     app.page = 'memories';
   }
-  app.items = [];
-  app.skillPins = [];
-  app.nextOffset = null;
   $('#search').value = '';
   $('#kind-filter').replaceChildren(...options([['', 'All types'], ...profileKinds().map(kind => [kind, kind])]));
   $('#status-filter').replaceChildren(...options([['', 'All statuses'], ...statuses]));
@@ -154,8 +154,49 @@ function showPage() {
   $('#page-action-label').textContent = memories ? 'New memory' : helperOnly ? 'Manage access' : 'New connection';
   $('#memories-page').hidden = !memories;
   $('#connections-page').hidden = app.page !== 'connections';
+  resetView();
   renderNavigation();
   if (memories) void renderProfileAccess();
+}
+
+function resetView() {
+  listRequest++;
+  detailRequest++;
+  clearTimeout(searchTimer);
+  app.items = [];
+  app.skillPins = [];
+  app.nextOffset = null;
+  app.listKey = null;
+  app.graphPages = 4;
+  app.statusEnd = 0;
+  map.clear();
+  $('#map').hidden = $('#map-hint').hidden = $('#memory-list').hidden = $('#more').hidden = true;
+  $('#memory-list').replaceChildren();
+  $('#json-data').textContent = '';
+  const json = app.view === 'json';
+  $('#json-panel').hidden = $('.json-actions').hidden = !json;
+  $('#copy-json').disabled = $('#download-json').disabled = true;
+  $('.view-bar .toolbar').hidden = json;
+  $('#clear-filters').hidden = true;
+  $('#memories-page').classList.remove('empty-profile');
+  // Keep pagination within reach even when the graph fills the screen.
+  const more = $('#more');
+  if (app.view === 'graph') $('.list-results').append(more);
+  else $('#memories-page').append(more);
+  more.className = app.view === 'graph' ? 'text-button' : 'button secondary load-more';
+  for (const tab of document.querySelectorAll('.view-switch button')) {
+    tab.setAttribute('aria-pressed', String(tab.dataset.view === app.view));
+  }
+  $('#list-label').textContent = 'Loading…';
+}
+
+function changeView(view) {
+  if (app.view === view) return;
+  app.view = view;
+  // Show full JSON only after an explicit choice, never on a new visit.
+  if (view !== 'json') sessionStorage.setItem('memrize-view-' + app.userId, view);
+  resetView();
+  void refreshList();
 }
 
 async function renderProfileAccess() {
@@ -181,22 +222,17 @@ function setMenu(open) {
 }
 
 function changeProfile(profileId) {
-  clearTimeout(searchTimer);
   app.profileId = profileId;
   sessionStorage.setItem('memrize-profile-' + app.userId, profileId);
   app.page = 'memories';
-  app.items = [];
-  app.skillPins = [];
-  app.nextOffset = null;
+  if (app.view === 'json') app.view = 'graph';
   setMenu(false);
-  detailRequest += 1;
   $('#search').value = '';
   $('#kind-filter').value = '';
   $('#status-filter').value = '';
   notice('');
   showPage();
   $('#page-title').focus();
-  renderList(true);
   void refreshList();
 }
 
@@ -227,7 +263,7 @@ function editStamp(memory) {
   return [who ? (memory.version === 1 ? 'Saved by ' : 'Updated by ') + who : 'Updated', when].join(' · ');
 }
 
-function renderList(loading = false, complete = true) {
+function renderList(complete = true) {
   const list = $('#memory-list');
   const focusedRow = document.activeElement.closest('.memory-row')?.id;
   const query = $('#search').value.trim();
@@ -235,15 +271,34 @@ function renderList(loading = false, complete = true) {
   const skills = skillRows(app.skillPins, query);
   const rows = [...skills, ...app.items];
   if (!query && skills.length) rows.sort((a, b) => b.updatedAt - a.updatedAt);
-  const visible = rows.slice(0, app.visibleCount);
-  $('#memories-page').classList.toggle('empty-profile', complete && !loading && !filtered && !rows.length);
+  const graph = app.view === 'graph';
+  const visible = graph ? rows : rows.slice(0, app.visibleCount);
+  $('#memories-page').classList.toggle('empty-profile', complete && !filtered && !rows.length);
   const more = rows.length > visible.length || app.nextOffset !== null;
-  const unit = app.skills ? (visible.length === 1 ? 'item' : 'items') : (visible.length === 1 ? 'memory' : 'memories');
-  $('#list-label').textContent = loading ? 'Loading…' : `${visible.length}${more ? '+' : ''} ${unit}`;
-  $('#more').hidden = loading || !more;
+  const unit = skills.length ? (visible.length === 1 ? 'item' : 'items') : (visible.length === 1 ? 'memory' : 'memories');
+  $('#list-label').textContent = `${visible.length}${more ? '+' : ''} ${unit}`;
+  $('#more').hidden = !more;
+  const draw = graph && rows.length > 0;
+  $('#map').hidden = $('#map-hint').hidden = !draw;
+  list.hidden = draw;
+  if (draw) {
+    map.show(rows.map(row => row.kind === 'Skill' ? { ...row, id: 'skill-' + row.title } : row), app.listKey);
+    $('#list-label').textContent += ' · ' + map.links + (map.links === 1 ? ' link' : ' links');
+    $('#map-hint').textContent = rows.length > 80
+      ? 'Zoom in to see more titles. Larger points reflect pins, connections and recent edits.'
+      : map.links
+      ? 'Larger points reflect pins, connections and recent edits. Select a memory to view or edit it.'
+      : 'Select a memory to review suggested links or connect it to another memory.';
+    return;
+  }
+  map.clear();
   if (!rows.length) {
-    if (loading) { list.replaceChildren(); return; }
-    const blank = more ? empty('No matches yet', 'Load more to check older memories.')
+    if (!complete) {
+      $('#list-label').textContent = 'Unable to load memories';
+      list.replaceChildren(button('Try again', () => void refreshList()));
+      return;
+    }
+    const blank = more ? empty('No matches yet', 'Load more to check the remaining memories.')
       : empty(filtered ? 'No matches' : 'No memories yet',
         filtered ? 'Try a different search or clear your filters.' : 'Start with something your agent should remember, like how to run your project’s tests.');
     list.replaceChildren(blank);
@@ -456,9 +511,11 @@ async function loadMemory(memoryId, reviewSuggestions = false) {
 
 async function refreshList({ append = false, preserveCount = false } = {}) {
   const request = ++listRequest;
-  const target = preserveCount ? Math.max(16, app.items.length) : 16;
+  const graph = app.view === 'graph';
+  const target = Math.max(graph ? 50 : 16, preserveCount ? app.items.length : 0);
   const params = new URLSearchParams();
   const profileId = app.profileId;
+  if (app.view === 'json') return showJSON(() => request === listRequest && app.page === 'memories' && app.profileId === profileId);
   const query = $('#search').value.trim();
   const kind = $('#kind-filter').value;
   const status = $('#status-filter').value;
@@ -467,6 +524,7 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
   $('#clear-filters').hidden = !(query || kind || status);
   if (query && !historical) params.set('q', query);
   if (kind) params.set('kind', kind);
+  if (graph) params.set('links', '1');
   const listKey = JSON.stringify([profileId, query, kind, status]);
   append = append && listKey === app.listKey;
   const isCurrent = () => request === listRequest && app.page === 'memories' && app.profileId === profileId
@@ -476,6 +534,26 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
     if (kind === 'Skill') return { items, offset: null };
     let offset = append ? app.nextOffset : 0;
     if (offset === null) return { items, offset };
+    if (graph && !query) {
+      // Browse metadata in bounded pages. Filter matches across the whole
+      // loaded range, including archived and superseded notes.
+      const stop = append ? 4 : app.graphPages;
+      const matches = row => (!kind || row.kind === kind) && (!status || (row.status ?? 'active') === status);
+      let pages = 0;
+      do {
+        const page = await api(`/profiles/${profileId}/graph${offset ? '?after=' + offset : ''}`);
+        items.push(...page.items.filter(matches));
+        offset = page.next;
+        pages++;
+      } while (isCurrent() && offset && pages < stop);
+      // Metadata pages use ID order. Keep recent additions and edits in
+      // view even if their IDs fall beyond the last loaded page.
+      if (offset && isCurrent()) {
+        const recent = await api(memoriesPath(profileId) + '?limit=16&links=1');
+        items.push(...recent.items.filter(matches));
+      }
+      return { items, offset, graphPages: pages + (append ? app.graphPages : 0) };
+    }
     // Sparse status filters should never read an entire large profile in one interaction.
     const stop = Math.max(offset + 250, preserveCount && listKey === app.listKey ? app.statusEnd ?? 0 : 0);
     do {
@@ -506,14 +584,15 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
     const rows = append ? [...app.items, ...items] : items;
     app.items = [...new Map(rows.map(row => [row.id, row])).values()];
     app.nextOffset = offset;
-    app.statusEnd = memories.value.stop;
+    if (memories.value.graphPages) app.graphPages = Math.max(app.graphPages, memories.value.graphPages);
+    app.statusEnd = memories.value.stop ?? 0;
   } else if (!sameList) {
     app.items = [];
     app.nextOffset = null;
   }
   if (pins.status === 'fulfilled') app.skillPins = pins.value.skills;
   else if (!sameList) app.skillPins = [];
-  renderList(false, memories.status === 'fulfilled' && pins.status === 'fulfilled');
+  renderList(memories.status === 'fulfilled' && pins.status === 'fulfilled');
   if (memories.status === 'rejected' || pins.status === 'rejected') {
     const errors = [memories.status === 'rejected' && 'Memories: ' + memories.reason.message,
       pins.status === 'rejected' && 'Skills: ' + pins.reason.message];
@@ -595,7 +674,7 @@ function dialog({ title, description = '', controls = [], extra = [], action = '
   confirm.hidden = !submit;
   $('#dialog-cancel').textContent = submit ? 'Cancel' : 'Done';
   if (!modal.open) {
-    modal.dataset.returnRow = document.activeElement.closest('.memory-row')?.id ?? '';
+    modal.dataset.returnRow = document.activeElement.closest('.memory-row, .map-node')?.id ?? '';
     modal.showModal();
   }
   const firstField = $('#dialog-content .prompt-control button') ?? $('#dialog-content input:not([readonly]), #dialog-content textarea, #dialog-content select');
@@ -1158,11 +1237,8 @@ $('#logout').addEventListener('click', async () => {
   try {
     const result = await api('/auth/logout', 'POST', {});
     if (app.hosted) return location.assign(result.logoutUrl);
-    app.items = [];
-    listRequest += 1;
-    detailRequest += 1;
+    resetView();
     connectionsRequest += 1;
-    $('#memory-list').replaceChildren();
     $('#connection-list').replaceChildren();
     $('#profiles').replaceChildren();
     setMenu(false);
@@ -1286,20 +1362,60 @@ $('#import-file').addEventListener('change', async event => {
     notice(error instanceof SyntaxError ? 'The file could not be read as JSON.' : error.message, true);
   }
 });
+async function profileRecords(profile, current = () => true) {
+  const memories = [];
+  let after = null;
+  do {
+    const page = await api(`/profiles/${profile.id}/export${after ? '?after=' + after : ''}`);
+    if (!current()) return null;
+    memories.push(...page.items);
+    after = page.next;
+  } while (after);
+  return memories;
+}
+
+const exportName = profile => 'memrize-' + profile.name.replace(/[^\p{L}\p{N}_-]/gu, '-');
+
+async function showJSON(current) {
+  const profile = currentProfile();
+  try {
+    const memories = await profileRecords(profile, current);
+    if (!memories || !current()) return;
+    const data = JSON.stringify(profileExport(profile, memories), null, 2);
+    if ($('#json-data').textContent !== data) $('#json-data').textContent = data;
+    $('#list-label').textContent = `Full profile · ${memories.length} ${memories.length === 1 ? 'memory' : 'memories'}`;
+    $('#copy-json').disabled = $('#download-json').disabled = false;
+  } catch (error) {
+    if (!current()) return;
+    $('#list-label').textContent = 'Could not load profile JSON';
+    $('#json-data').textContent = '';
+    $('#copy-json').disabled = $('#download-json').disabled = true;
+    notice(error.message, true);
+  }
+}
+
+$('#copy-json').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('#json-data').textContent);
+    notice('Profile JSON copied.');
+  } catch {
+    $('#json-data').focus();
+    getSelection().selectAllChildren($('#json-data'));
+    notice('JSON selected. Use your browser’s Copy command.');
+  }
+});
+$('#download-json').addEventListener('click', () => {
+  downloadFile(exportName(currentProfile()) + '.json', $('#json-data').textContent, 'application/json;charset=utf-8');
+});
+
 async function exportProfile(format) {
   const profile = currentProfile();
   $('#file-menu').open = false;
   if (app.exporting) return;
   app.exporting = true;
   try {
-    const memories = [];
-    let after = null;
-    do {
-      const page = await api(`/profiles/${profile.id}/export${after ? '?after=' + encodeURIComponent(after) : ''}`);
-      memories.push(...page.items);
-      after = page.next;
-    } while (after);
-    const filename = 'memrize-' + profile.name.replace(/[^\p{L}\p{N}_-]/gu, '-');
+    const memories = await profileRecords(profile);
+    const filename = exportName(profile);
     if (format === 'markdown') {
       const heading = value => value.replace(/\s+/gu, ' ').trim().replace(/[\\`*_#[\]<>]/gu, '\\$&');
       const sections = memories.map(m => `## ${heading(m.title)}\n\n${m.body}`);
@@ -1377,7 +1493,9 @@ function showSkillInstall(profile, { name, version }) {
 }
 $('#export-json').addEventListener('click', () => exportProfile('json'));
 $('#export-markdown').addEventListener('click', () => exportProfile('markdown'));
-$('#graph').addEventListener('click', () => profileGraph().pick());
+for (const tab of document.querySelectorAll('.view-switch button')) {
+  tab.addEventListener('click', () => changeView(tab.dataset.view));
+}
 document.addEventListener('click', event => {
   if (!event.target.closest('#file-menu')) $('#file-menu').open = false;
 });
@@ -1435,7 +1553,7 @@ $('#clear-filters').addEventListener('click', () => {
   void refreshList();
 });
 $('#more').addEventListener('click', async () => {
-  if (app.items.length >= app.visibleCount + 16) {
+  if (app.view === 'list' && app.items.length >= app.visibleCount + 16) {
     app.visibleCount += 16;
     renderList();
     return;

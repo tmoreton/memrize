@@ -56,7 +56,11 @@ Choose **Test memory** on a connection and paste the question into a fresh agent
 
 ## Your memories
 
-Open a profile to search, edit, or review previous versions of a memory. Choose **Memory graph** to explore connections, or open a note and use **Related memories → + Link**. Follow a neighbor to explore its links. Suggested links and possible conflicts need confirmation. Each memory can have up to 24 links within its profile.
+Profiles open in **Graph**. Each point represents a saved memory or skill. Color identifies its type. Pins, confirmed connections and recent edits increase the size of a memory. Archived and superseded memories appear as hollow points. Lines show confirmed links between visible memories, and a dashed line marks a contradiction.
+
+Select a point to read or edit a note, review its history or choose **Related memories → + Link**. Hover or focus a point to highlight its neighbors. Drag a point to move it, drag the background to pan, or use the zoom and fit controls. Moving points changes only the display. Suggested links and possible conflicts need confirmation. Each memory can have up to 24 links within its profile.
+
+Use **List** for the searchable timeline or **JSON** to inspect, copy or download all memories and confirmed links in the current profile. Search and filters apply to Graph and List. JSON always shows the whole profile. Graph and List remember your choice in the current browser tab.
 
 Pin a note to favor it among relevant results. Archive it to remove it from recall and use the status filter to find it again. If two instructions disagree, link them with **Contradicts**. When one replaces the other, choose **Supersedes** on the new note and select the old one. Search for “previous package manager” to include earlier decisions. Removing the replacement link brings the old decision back into ordinary recall.
 

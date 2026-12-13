@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
+import { graphLinks } from './graph-storage.js';
 
 export const DEFAULT_PROFILES = Object.freeze(['Work', 'Personal']);
 
-export function summarizeMemory({ body, links, graphVersion, status, ...record }) {
+export function summarizeMemory({ body, links, graphVersion, status, ...record }, { includeLinks = false } = {}) {
   const characters = Array.from(body.replace(/\s+/gu, ' '));
   const preview = characters.length > 150 ? `${characters.slice(0, 150).join('')}…` : characters.join('');
-  return { ...record, ...(status && status !== 'active' && { status }), preview };
+  return { ...record, ...(status && status !== 'active' && { status }), ...(includeLinks && { links: graphLinks(links) }), preview };
 }
 
 export function snapshot(memory, editor) {

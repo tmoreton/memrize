@@ -144,7 +144,9 @@ for (const path of ['/email-wordmark.png', '/recall-receipt.png', '/social-previ
   assert.equal(image.headers.get('content-type'), 'image/png', path);
   assert.equal(Buffer.from(await image.arrayBuffer()).subarray(0, 8).toString('hex'), '89504e470d0a1a0a', path);
 }
-await check('/memory-network.js', 200);
+for (const path of ['/memory-network.js', '/memory-map.js', '/map-layout.js']) {
+  assert.match((await check(path, 200)).headers.get('content-type'), /^text\/javascript\b/u, path);
+}
 assert.match((await check('/analytics.js', 200)).headers.get('content-type'), /^text\/javascript\b/u);
 assert.match((await check('/public-site.css', 200)).headers.get('content-type'), /^text\/css\b/u);
 assert.equal(source.readUInt32LE(0), 0x04034b50);

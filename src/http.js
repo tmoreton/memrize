@@ -33,6 +33,8 @@ const assets = new Map([
   ['/chatgpt.js', ['chatgpt.js', 'text/javascript; charset=utf-8']],
   ['/memory-text.js', ['memory-text.js', 'text/javascript; charset=utf-8']],
   ['/memory-graph.js', ['memory-graph.js', 'text/javascript; charset=utf-8']],
+  ['/memory-map.js', ['memory-map.js', 'text/javascript; charset=utf-8']],
+  ['/map-layout.js', ['map-layout.js', 'text/javascript; charset=utf-8']],
   ['/skill-bundle.js', ['skill-bundle.js', 'text/javascript; charset=utf-8']],
   ['/site-tools.js', ['site-tools.js', 'text/javascript; charset=utf-8']],
   ['/setup.js', ['setup.js', 'text/javascript; charset=utf-8']],
@@ -769,6 +771,10 @@ export function createApp(defaultStore, { hosted } = {}) {
             return send(response, 200, { memory });
           }
         }
+        if (parts[3] === 'graph' && parts.length === 4 && method === 'GET') {
+          const cursor = url.searchParams.get('after');
+          return send(response, 200, await store.graphPage(profileId, cursor && parse(id, cursor)));
+        }
         if (parts[3] === 'export' && parts.length === 4 && method === 'GET') {
           const cursor = url.searchParams.get('after');
           return send(response, 200, await store.exportPage(profileId, cursor && parse(id, cursor)));
@@ -783,7 +789,8 @@ export function createApp(defaultStore, { hosted } = {}) {
         if ((parts[3] === 'memories' || siteRead) && parts.length === 4) {
           if (method === 'GET') {
             const options = queryOptions(url);
-            const page = await store.listMemories(profileId, { ...options, includeEditor: true });
+            const includeLinks = !siteRead && url.searchParams.get('links') === '1';
+            const page = await store.listMemories(profileId, { ...options, includeEditor: true, includeLinks });
             const found = siteRead && options.query && sampleResult(page.items);
             if (found) await store.recordRead('chatgpt', profileId, null, found);
             return send(response, 200, page);
