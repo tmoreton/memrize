@@ -107,7 +107,7 @@ test('HTTP API forwards authenticated cookies and decodes JSON bodies', async ()
 test('public search pages are discoverable on the official host and keep session routes separate', async () => {
   const official = 'https://memrize.ai';
   const serve = createGatewayHandler({ apiId, apiDomain: 'memrize.ai', hosted: {
-    ...auth, origin: official, publicSignup: true, emailLinks: {}, remote: {}, agentSetup: {},
+    ...auth, origin: official, publicSignup: true, emailLinks: {}, remote: {}, agentSetup: {}, ga4Id: 'G-0123456789',
     user: request => request.headers.cookie?.split('; ').includes(session) ? user : null,
   } });
   function get(path, options) {
@@ -136,12 +136,29 @@ test('public search pages are discoverable on the official host and keep session
     const page = await get(path + '?utm_source=example');
     assert.equal(page.statusCode, 200, path);
     assert.match(page.headers['content-type'], /^text\/html\b/u);
+    assert.equal(page.headers['cache-control'], 'no-store');
     assert.doesNotMatch(page.headers['x-robots-tag'] ?? '', /noindex/iu);
     assert.doesNotMatch(page.body, /\{\{|<meta\b[^>]*\bnoindex\b/iu);
     assert.deepEqual([...page.body.matchAll(/<link\b[^>]*rel="canonical"[^>]*href="([^"]+)"/gu)].map(m => m[1]), [official + path]);
     const title = page.body.match(/<title>([^<]+)<\/title>/u)?.[1];
     const description = page.body.match(/<meta\b[^>]*name="description"[^>]*content="([^"]+)"/u)?.[1];
     assert.ok(title && description, path);
+    assert.equal(page.body.match(/<h1\b/gu)?.length, 1, path);
+    assert.equal(page.body.match(/<meta property="og:url" content="([^"]+)"/u)?.[1], official + path);
+    assert.equal(page.body.match(/<meta property="og:description" content="([^"]+)"/u)?.[1], description);
+    assert.ok(page.body.includes('property="og:image" content="' + official + '/social-preview.png"'), path);
+    assert.match(page.body, /name="twitter:card" content="summary_large_image"/u);
+    assert.equal(page.body.includes('name="google-site-verification"'), path === '/', path);
+    assert.equal(page.body.match(/src="\/analytics.js" data-measurement-id="G-0123456789"/gu)?.length, 1, path);
+    assert.match(page.body, /id="analytics-settings"/u);
+    assert.match(page.body, /href="\/privacy\/analytics"/u);
+    assert.match(page.body, /id="analytics-choice"[^>]+hidden/u);
+    assert.doesNotMatch(page.body, /googletagmanager|google-analytics\.com|utm_source=example/u);
+    const policy = page.headers['content-security-policy'];
+    assert.match(policy, /script-src 'self' https:\/\/www\.googletagmanager\.com;/u);
+    assert.match(policy, /connect-src [^;]*https:\/\/\*\.google-analytics\.com/u);
+    assert.doesNotMatch(policy, /unsafe-inline|unsafe-eval|doubleclick/u);
+    assert.equal(page.headers['referrer-policy'], 'no-referrer');
     titles.add(title);
     descriptions.add(description);
     const pageHeader = header(page.body);
@@ -159,6 +176,11 @@ test('public search pages are discoverable on the official host and keep session
     } else if (path !== '/') {
       assert.match(page.body, /<article class="[^"]*\bguide-layout\b/u, path);
       assert.match(page.body, /<nav class="related-reading"/u, path);
+      const article = [...page.body.matchAll(/<script type="application\/ld\+json">([^<]+)<\/script>/gu)]
+        .map(match => JSON.parse(match[1])).find(item => item['@type'] === 'Article');
+      assert.equal(article?.mainEntityOfPage, official + path);
+      assert.equal(article?.headline + ' · memrize.ai', title);
+      assert.equal(article?.description, description);
     }
     assert.match(page.body, /href="\/guides"/u);
     assert.match(page.body, /<footer class="public-footer">/u);
@@ -183,6 +205,16 @@ test('public search pages are discoverable on the official host and keep session
   }
   assert.equal(titles.size, pages.length);
   assert.equal(descriptions.size, pages.length);
+  for (const route of pages.slice(1)) assert.ok(home.body.includes('href="' + route), route);
+  const social = await get('/social-preview.png');
+  assert.equal(social.headers['content-type'], 'image/png');
+  const preview = Buffer.from(social.body, 'base64');
+  assert.equal(preview.readUInt32BE(16), 1200);
+  assert.equal(preview.readUInt32BE(20), 630);
+  assert.match((await get('/analytics.js')).headers['content-type'], /^text\/javascript\b/u);
+  for (const asset of ['/public-site.css', '/guides.css', '/landing.js', '/social-preview.png']) {
+    assert.equal((await get(asset)).headers['cache-control'], 'public, max-age=300');
+  }
 
   const siteData = home.body.match(/<script type="application\/ld\+json">([^<]+)<\/script>/u);
   assert.ok(siteData, 'Site name must be visible in the homepage HTML');
@@ -225,11 +257,22 @@ test('public search pages are discoverable on the official host and keep session
     assert.equal(head.headers['content-type'], resource.headers['content-type']);
     assert.equal(head.body ?? '', '');
   }
-  for (const path of ['/signed-out', '/connect', '/chatgpt', '/login', '/signup', '/email-link']) {
+  for (const path of ['/signed-out', '/connect', '/chatgpt', '/login', '/signup', '/email-link', '/verify-email', '/forgot-password', '/reset-password', '/privacy/analytics']) {
     const screen = await get(path);
     assert.equal(screen.statusCode, 200, path);
     assert.match(screen.headers['x-robots-tag'], /\bnoindex\b/iu, path);
+    assert.equal(screen.headers['cache-control'], 'no-store', path);
     assert.doesNotMatch(screen.body, /"@type":"WebSite"/u);
+    assert.doesNotMatch(screen.body, /analytics\.js|analytics-choice|google-site-verification|G-0123456789/u);
+    assert.doesNotMatch(screen.headers['content-security-policy'], /googletagmanager|google-analytics/u);
+  }
+  const privacy = await get('/privacy/analytics');
+  assert.match(privacy.body, /policies\.google\.com\/technologies\/partner-sites/u);
+  assert.doesNotMatch(privacy.body, /\{\{|data-measurement-id|<script/u);
+  for (const path of ['/welcome', '/guides/missing', '/integrations/missing', '/app', '/api/profiles', '/agents.md', '/llms.txt']) {
+    const result = await get(path);
+    assert.doesNotMatch(result.body, /analytics\.js|analytics-choice|google-site-verification|G-0123456789/u);
+    assert.doesNotMatch(result.headers['content-security-policy'], /googletagmanager|google-analytics/u);
   }
   assert.match((await get('/welcome')).body, /rel="canonical"[^>]*href="https:\/\/memrize\.ai\/"/u);
   for (const path of ['/welcome', '/signed-out']) {
@@ -253,6 +296,24 @@ test('public search pages are discoverable on the official host and keep session
     assert.equal(slash.headers.location, '/integrations/codex?from=agent');
   }
   assert.equal((await get('/api/profiles')).statusCode, 401);
+});
+
+test('a valid GA4 ID is required and cannot opt other hosts or private workspaces into tracking', async () => {
+  for (const [host, publicSignup, ga4Id] of [
+    ['memrize.ai', true, undefined], ['memrize.ai', true, ''], ['memrize.ai', true, 'G-0123456789" onload="bad'],
+    ['memrize.ai', false, 'G-0123456789'], ['other.example.test', true, 'G-0123456789'],
+  ]) {
+    const serve = createGatewayHandler({ apiId, apiDomain: host, hosted: {
+      ...auth, origin: 'https://' + host, publicSignup, ga4Id, user: () => null,
+    } });
+    const request = event('/?utm_source=example');
+    request.requestContext.domainName = host;
+    const page = await serve(request);
+    assert.equal(page.statusCode, 200);
+    assert.doesNotMatch(page.body, /analytics\.js|analytics-settings|analytics-choice|G-0123456789/u);
+    assert.doesNotMatch(page.headers['content-security-policy'], /googletagmanager|google-analytics/u);
+    assert.equal(page.body.includes('name="google-site-verification"'), host === 'memrize.ai' && publicSignup);
+  }
 });
 
 test('self-hosted workspaces can read guides without advertising their installation to crawlers', async () => {

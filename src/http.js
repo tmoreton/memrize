@@ -2,6 +2,7 @@ import { skillName, skillVersion, publishableSkill } from './skills.js';
 import { agentScript } from './agent-scripts.js';
 import { agentClientNames, validSessionMode } from '../public/setup.js';
 import { servePublicPage } from './public-pages.js';
+import { siteOrigin } from './public-metadata.js';
 import { importStashNote, stashNoteInput } from './stash-import.js';
 import { EmailLinkError } from './email-links.js';
 import { createServer } from 'node:http';
@@ -18,6 +19,11 @@ import { installation, issueAccessToken } from './service-connection.js';
 import { activeRemoteConnection, authorizedRemoteConnection, setupReference, publicConnection, remoteMcpPath, remoteMetadataPath } from './remote-connection.js';
 
 const root = new URL('../public/', import.meta.url);
+// Only static files shared across public page visits. Keep HTML and session responses uncached.
+const publicAssets = new Set([
+  '/styles.css', '/public-site.css', '/guides.css', '/landing.css', '/landing.js', '/analytics.js',
+  '/memory-network.js', '/guide-handoff.js', '/setup.js', '/favicon.ico', '/social-preview.png', '/recall-receipt.png',
+]);
 const assets = new Map([
   ['/app', ['index.html', 'text/html; charset=utf-8']],
   ['/connect', ['index.html', 'text/html; charset=utf-8']],
@@ -28,9 +34,11 @@ const assets = new Map([
   ['/site-tools.js', ['site-tools.js', 'text/javascript; charset=utf-8']],
   ['/setup.js', ['setup.js', 'text/javascript; charset=utf-8']],
   ['/landing.js', ['landing.js', 'text/javascript; charset=utf-8']],
+  ['/analytics.js', ['analytics.js', 'text/javascript; charset=utf-8']],
   ['/memory-network.js', ['memory-network.js', 'text/javascript; charset=utf-8']],
   ['/email-wordmark.png', ['email-wordmark.png', 'image/png']],
   ['/recall-receipt.png', ['recall-receipt.png', 'image/png']],
+  ['/social-preview.png', ['social-preview.png', 'image/png']],
   ['/favicon.ico', ['favicon.ico', 'image/vnd.microsoft.icon']],
   ['/landing.css', ['landing.css', 'text/css; charset=utf-8']],
   ['/public-site.css', ['public-site.css', 'text/css; charset=utf-8']],
@@ -353,6 +361,9 @@ export function createApp(defaultStore, { hosted } = {}) {
       if (method === 'GET' || method === 'HEAD') {
         const asset = assets.get(!hosted && path === '/' ? '/app' : path);
         if (asset && (!hosted || path !== '/app')) {
+          if (hosted?.origin === siteOrigin && hosted.publicSignup && publicAssets.has(path)) {
+            response.setHeader('Cache-Control', 'public, max-age=300');
+          }
           response.setHeader('Content-Type', asset[1]);
           return response.end(method === 'HEAD' ? undefined : await readFile(new URL(asset[0], root)));
         }

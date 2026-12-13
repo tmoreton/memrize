@@ -4,11 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="Connect your AI assistant to a memrize.ai cloud workspace. Copy a setup prompt to start sharing project decisions, preferences and briefs across chats.">
-  <title>Shared memory for Codex, Claude Code and ChatGPT · memrize.ai</title>
-  <link rel="canonical" href="{{canonical}}">
+  {{pageMetadata}}
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
-  {{websiteMetadata}}
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/public-site.css">
   <link rel="stylesheet" href="/landing.css">
@@ -21,8 +18,8 @@
     <section class="public-wrap hero" aria-labelledby="headline">
       <div class="hero-copy">
         <h1 id="headline">Share memory <em>between AI agents.</em></h1>
-        <p>Keep project decisions, preferences and briefs in your memrize.ai cloud workspace. Paste the setup prompt into your AI assistant to get started.</p>
-        <div class="hero-actions">
+        <p>Save a decision in <a href="/integrations/claude-code">Claude Code</a>, recall it in <a href="/integrations/codex">Codex</a> and reuse the brief in <a href="/integrations/chatgpt">ChatGPT</a>. You choose which notes to share through your memrize.ai workspace.</p>
+        <div class="hero-actions" data-nosnippet>
           <details class="cloud-prompt" id="cloud-prompt-fallback">
             <summary class="button primary">View and copy setup prompt</summary>
             <textarea id="cloud-setup-prompt" readonly spellcheck="false" aria-label="Cloud setup prompt">{{cloudPrompt}}</textarea>
@@ -115,8 +112,9 @@
         <h2 class="section-title" id="guides-title">Setup guides</h2>
         <ul>
           <li><a href="/integrations">Choose your agent integration</a></li>
-          <li><a href="/guides/share-memory-claude-code-codex">Transfer a note between coding agents</a></li>
+          <li><a href="/guides/share-memory-claude-code-codex">Share memory between Codex and Claude Code</a></li>
           <li><a href="/guides/agents-md-claude-md-handoff-shared-memory">Compare shared memory, AGENTS.md and CLAUDE.md</a></li>
+          <li><a href="/guides/run-ai-memory-locally">Run AI memory locally on macOS or Linux</a></li>
           <li><a href="/guides">Browse all guides</a></li>
         </ul>
       </section>

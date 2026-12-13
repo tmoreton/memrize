@@ -21,7 +21,7 @@ mkdir "$staging/public"
 cp "$project"/public/*.html "$project"/public/*.css "$project"/public/*.js "$staging/public/"
 cp "$project/public/agents.md" "$staging/public/"
 cp "$project"/public/*.py "$staging/public/"
-cp "$project/public/email-wordmark.png" "$project/public/recall-receipt.png" "$project/public/favicon.ico" "$staging/public/"
+cp "$project/public/email-wordmark.png" "$project/public/recall-receipt.png" "$project/public/social-preview.png" "$project/public/favicon.ico" "$staging/public/"
 sh "$project/scripts/package-source.sh" "$staging/public/memeriz.zip"
 
 (

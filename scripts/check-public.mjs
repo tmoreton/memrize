@@ -6,6 +6,7 @@ async function check(path, status, method = 'GET') {
   return response;
 }
 const home = await (await check('/', 200)).text();
+const publicPages = new Map([['/', home]]);
 function headerLayout(markup) {
   const header = markup.match(/<header class="site-header">[\s\S]*?<\/header>/u)?.[0];
   assert.ok(header?.includes('href="/signup"') && header.includes('href="/app"'), 'Public navigation needs workspace access');
@@ -38,11 +39,14 @@ const guides = [
 ];
 const integrations = ['/integrations/codex', '/integrations/claude-code', '/integrations/chatgpt'];
 const integrationIndex = await (await check('/integrations', 200)).text();
+publicPages.set('/guides', index);
+publicPages.set('/integrations', integrationIndex);
 assert.equal(headerLayout(integrationIndex), expectedHeader, '/integrations');
 assert.equal(headerLayout(index), expectedHeader, '/guides');
 for (const path of integrations) {
   assert.ok(integrationIndex.includes('href="' + path + '"'), path);
   const page = await (await check(path, 200)).text();
+  publicPages.set(path, page);
   assert.equal(headerLayout(page), expectedHeader, path);
   assert.match(page, /<h1\b[^>]*>.+?<\/h1>/u);
   assert.match(page, /href="\/agents\.md"/u);
@@ -53,6 +57,7 @@ for (const path of guides) {
   assert.ok(index.includes('href="' + path + '"'), path);
   const guide = await check(path, 200);
   const html = await guide.text();
+  publicPages.set(path, html);
   assert.equal(headerLayout(html), expectedHeader, path);
   assert.match(guide.headers.get('content-type'), /^text\/html\b/u);
   assert.match(html, /<h1\b[^>]*>[^?]+\?\s*<\/h1>/u);
@@ -78,6 +83,21 @@ await check('/llms.txt', 200, 'HEAD');
 const robots = await check('/robots.txt', 200);
 assert.match(robots.headers.get('content-type'), /^text\/plain\b/u);
 if (origin === 'https://memrize.ai') {
+  const id = home.match(/data-measurement-id="(G-[A-Z0-9]{10})"/u)?.[1];
+  if (process.env.MEMRIZE_GA4_ID !== undefined) assert.equal(id ?? '', process.env.MEMRIZE_GA4_ID);
+  for (const [path, html] of publicPages) {
+    assert.ok(html.includes('rel="canonical" href="' + origin + path + '"'), path);
+    assert.ok(html.includes('property="og:url" content="' + origin + path + '"'), path);
+    assert.ok(html.includes('property="og:image" content="' + origin + '/social-preview.png"'), path);
+    assert.equal(html.includes('name="google-site-verification"'), path === '/', path);
+    assert.equal(html.includes('src="/analytics.js"'), Boolean(id), path);
+    assert.equal(html.match(/data-measurement-id="([^"]+)"/u)?.[1], id, path);
+    assert.doesNotMatch(html, /src="https:\/\/www\.googletagmanager\.com/u);
+  }
+  console.log('Public pages checked. GA4 consent controls ' + (id ? 'enabled for ' + id : 'disabled') + '.');
+  const privacy = await check('/privacy/analytics', 200);
+  assert.match(privacy.headers.get('x-robots-tag'), /\bnoindex\b/iu);
+  assert.doesNotMatch(await privacy.text(), /analytics\.js|googletagmanager|\{\{/u);
   const siteData = home.match(/<script type="application\/ld\+json">([^<]+)<\/script>/u);
   assert.ok(siteData, 'Expected site-name metadata on the public homepage');
   const website = JSON.parse(siteData[1]);
@@ -90,7 +110,7 @@ if (origin === 'https://memrize.ai') {
   const locations = [...(await sitemap.text()).matchAll(/<loc>([^<]+)<\/loc>/gu)].map(match => match[1]).sort();
   assert.deepEqual(locations, ['/', '/guides', ...guides, '/integrations', ...integrations].map(path => origin + path).sort());
 } else {
-  assert.doesNotMatch(home, /application\/ld\+json/u);
+  for (const html of publicPages.values()) assert.doesNotMatch(html, /application\/ld\+json|analytics\.js|google-site-verification/u);
   assert.match(await robots.text(), /^Disallow:\s*\/\s*$/imu);
   await check('/sitemap.xml', 404);
 }
@@ -103,7 +123,9 @@ assert.match(await (await check('/chatgpt', 200)).text(), /Share in this tab/u);
 for (const path of ['/chatgpt.js', '/site-tools.js', '/handoff.js', '/memory-text.js', '/skill-bundle.js', '/app.js', '/styles.css', '/landing.css', '/guides.css', '/guide-handoff.js', '/landing.js', '/setup.js', '/account.css', '/account.js', '/account-client.js', '/email-link.js']) await check(path, 200);
 for (const path of ['/login', '/signup', '/verify-email', '/forgot-password', '/reset-password']) {
   const page = await check(path, 200);
-  assert.match(await page.text(), /id="account-form"/u);
+  const html = await page.text();
+  assert.match(html, /id="account-form"/u);
+  assert.doesNotMatch(html, /analytics\.js|googletagmanager/u);
   assert.match(page.headers.get('x-robots-tag'), /\bnoindex\b/iu);
 }
 assert.equal((await check('/app', 303)).headers.get('location'), '/login');
@@ -117,12 +139,13 @@ assert.deepEqual(await privateGrant.json(), { error: 'invalid_client' });
 const metadata = await (await check('/.well-known/oauth-protected-resource/mcp', 200)).json();
 assert.equal(metadata.resource, origin + '/mcp');
 const source = Buffer.from(await (await check('/download/memeriz.zip', 200)).arrayBuffer());
-for (const path of ['/email-wordmark.png', '/recall-receipt.png']) {
+for (const path of ['/email-wordmark.png', '/recall-receipt.png', '/social-preview.png']) {
   const image = await check(path, 200);
   assert.equal(image.headers.get('content-type'), 'image/png', path);
   assert.equal(Buffer.from(await image.arrayBuffer()).subarray(0, 8).toString('hex'), '89504e470d0a1a0a', path);
 }
 await check('/memory-network.js', 200);
+assert.match((await check('/analytics.js', 200)).headers.get('content-type'), /^text\/javascript\b/u);
 assert.match((await check('/public-site.css', 200)).headers.get('content-type'), /^text\/css\b/u);
 assert.equal(source.readUInt32LE(0), 0x04034b50);
 console.log('Homepage, guides, integrations, agent instructions, search discovery, account screens, private routes, assets and ZIP passed.');

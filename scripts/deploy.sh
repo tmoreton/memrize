@@ -8,6 +8,7 @@ prefix=$(printf '%s-%s-%s' "$stack" "$account" "$region" | tr '[:upper:]' '[:low
 bucket=$prefix
 export AWS_PAGER=''
 deploy() {
+  if [ "${MEMRIZE_GA4_ID+x}" = x ]; then set -- "$@" "AnalyticsMeasurementId=$MEMRIZE_GA4_ID"; fi
   if [ -n "${MEMRIZE_EMAIL_SENDER:-}${MEMRIZE_SES_IDENTITY_ARN:-}" ]; then
     : "${MEMRIZE_EMAIL_SENDER:?Set the sender address}" "${MEMRIZE_SES_IDENTITY_ARN:?Set the verified identity ARN}"
     if [ -n "${MEMRIZE_EMAIL_CONFIGURATION_SET:-}" ]; then set -- "$@" "EmailConfigurationSet=$MEMRIZE_EMAIL_CONFIGURATION_SET"; fi

@@ -77,6 +77,7 @@ export function promptControl(value, { label = 'Copy setup prompt', beforeCopy, 
         status.className = 'sr-only';
       }
       status.textContent = 'Copied. Paste it into your agent chat.';
+      button.dispatchEvent(new Event('prompt-copied', { bubbles: true }));
     } catch {
       if (previewIn) previewIn.open = true;
       button.textContent = label;

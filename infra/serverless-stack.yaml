@@ -50,6 +50,11 @@ Parameters:
     Type: String
     AllowedValues: ['true', 'false']
     Default: 'false'
+  AnalyticsMeasurementId:
+    Type: String
+    Description: Optional public GA4 web stream ID for the memrize.ai landing pages only.
+    Default: ''
+    AllowedPattern: '(|G-[A-Z0-9]{10})'
   CodexCallbackId:
     Type: String
     Default: ''
@@ -702,6 +707,8 @@ Resources:
           MEMORY_PUBLIC_ORIGIN: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
           MEMORY_REGIONAL_DOMAIN: !If [RegionalDomain, !Ref RegionalWorkspaceDomain, !Ref 'AWS::NoValue']
           MEMORY_PUBLIC_SIGNUP: !Ref PublicSignup
+          # Leave tracking off by default. Only the official public site renders the consent controls.
+          MEMRIZE_GA4_ID: !Ref AnalyticsMeasurementId
           MEMORY_GATEWAY_ID: !Ref Api
           MEMORY_GATEWAY_DOMAIN: !If [CustomDomain, !Ref GatewayDomain, !Sub '${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}']
           MEMORY_COGNITO_POOL: !Ref CognitoPool

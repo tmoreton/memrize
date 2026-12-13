@@ -1,20 +1,8 @@
 import { readFile } from 'node:fs/promises';
+import { pages, publicMetadata, siteOrigin } from './public-metadata.js';
 
 const publicRoot = new URL('../public/', import.meta.url);
-const siteOrigin = 'https://memrize.ai';
-const pages = new Map([
-  ['/', ['landing.html', 'memrize.ai']],
-  ['/integrations', ['integrations.html', 'Integrations']],
-  ['/integrations/codex', ['integration-codex.html', 'Shared memory in Codex']],
-  ['/integrations/claude-code', ['integration-claude-code.html', 'Shared memory in Claude Code']],
-  ['/integrations/chatgpt', ['integration-chatgpt.html', 'Shared memory in ChatGPT']],
-  ['/guides', ['guides.html', 'Guides']],
-  ['/guides/share-memory-claude-code-codex', ['guide-share-memory-claude-code-codex.html', 'Transfer a saved note between Codex and Claude Code']],
-  ['/guides/separate-project-memories', ['guide-separate-project-memories.html', 'Keep memories separate for different clients']],
-  ['/guides/run-ai-memory-locally', ['guide-run-ai-memory-locally.html', 'Run a local AI memory workspace']],
-  ['/guides/share-project-brief-chatgpt-claude-code-codex', ['guide-share-project-brief-chatgpt-claude-code-codex.html', 'Reuse a project brief across ChatGPT, Claude Code and Codex']],
-  ['/guides/agents-md-claude-md-handoff-shared-memory', ['guide-agents-md-claude-md-handoff-shared-memory.html', 'Choose between AGENTS.md, CLAUDE.md, a handoff note and shared memory']],
-]);
+
 function publicHeader(path) {
   function sectionLink(url, label) {
     const current = path === url ? ' aria-current="page"' : path.startsWith(url + '/') ? ' aria-current="location"' : '';
@@ -34,20 +22,27 @@ function publicHeader(path) {
   </header>`;
 }
 const publicFooter = `<footer class="public-footer">
-  <div class="public-wrap public-footer-inner">
+  <div class="public-wrap public-footer-inner" data-nosnippet>
     <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
     <nav aria-label="Explore memrize.ai"><h2>Explore</h2>
       <a href="/integrations">Integrations</a><a href="/guides">Guides</a><a href="/agents.md">Agent instructions</a></nav>
-    <nav aria-label="Project resources"><h2>Resources</h2>
-      <a href="/llms.txt">Documentation index</a><a href="https://github.com/tmoreton/memrize">Source on GitHub</a><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache 2.0 license</a></nav>
+    <nav id="public-resources" aria-label="Project resources"><h2>Resources</h2>
+      <a href="/llms.txt">Documentation index</a><a href="https://github.com/tmoreton/memrize">Source on GitHub</a><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache 2.0 license</a>
+      {{analyticsSettings}}</nav>
   </div>
 </footer>`;
-const websiteMetadata = JSON.stringify({
-  '@context': 'https://schema.org',
-  '@type': 'WebSite',
-  name: 'memrize.ai',
-  url: siteOrigin + '/',
-});
+
+const analyticsSettings = `<a href="/privacy/analytics">Public website privacy</a>
+      <button type="button" id="analytics-settings" aria-controls="analytics-choice" hidden>Analytics settings</button>`;
+const analyticsChoice = `<aside id="analytics-choice" aria-label="Analytics cookies" hidden>
+  <div class="public-wrap" data-nosnippet>
+    <p>Allow Google Analytics cookies to measure visits, setup clicks and downloads on public pages? You can change your choice in the footer. <a href="/privacy/analytics" target="_blank" rel="noopener noreferrer">Privacy policy</a></p>
+    <div class="analytics-actions">
+      <button type="button" class="button secondary" id="analytics-decline">Decline</button>
+      <button type="button" class="button secondary" id="analytics-allow">Allow</button>
+    </div>
+  </div>
+</aside>`;
 
 export async function servePublicPage(request, response, path, hosted, origin) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return false;
@@ -84,9 +79,9 @@ export async function servePublicPage(request, response, path, hosted, origin) {
       const sections = ['# memrize.ai', '> A shared memory workspace for selected notes, preferences and project decisions.',
         '## Start here', '- [Agent setup and MCP tools](' + origin + '/agents.md)'];
       for (const hub of ['/integrations', '/guides']) {
-        sections.push('## ' + pages.get(hub)[1]);
+        sections.push('## ' + pages.get(hub).label);
         sections.push(Array.from(pages).filter(([url]) => url.startsWith(hub + '/'))
-          .map(([url, [, title]]) => '- [' + title + '](' + origin + url + ')').join('\n'));
+          .map(([url, { label }]) => '- [' + label + '](' + origin + url + ')').join('\n'));
       }
       return finish('text/plain', sections.join('\n\n') + '\n');
     }
@@ -109,7 +104,8 @@ export async function servePublicPage(request, response, path, hosted, origin) {
   }
   const canonicalPath = path === '/welcome' || path === '/signed-out' ? '/' : path;
   const page = pages.get(canonicalPath);
-  if (!page && !path.startsWith('/guides/') && !path.startsWith('/integrations/')) return false;
+  const privacy = indexableSite && path === '/privacy/analytics';
+  if (!page && !privacy && !path.startsWith('/guides/') && !path.startsWith('/integrations/')) return false;
   // The local homepage opens the workspace. A hosted session opens its dashboard.
   if (path === '/') {
     if (!hosted) return false;
@@ -119,7 +115,17 @@ export async function servePublicPage(request, response, path, hosted, origin) {
       return true;
     }
   }
-  const file = page?.[0] ?? 'page-not-found.html';
+  const file = privacy ? 'analytics-privacy.html' : page?.file ?? 'page-not-found.html';
+  const publicPage = indexableSite && page && path === canonicalPath;
+  const analytics = publicPage && /^G-[A-Z0-9]{10}$/u.test(hosted.ga4Id ?? '');
+  if (analytics) {
+    // Keep the default first-party policy on every other response, including auth and errors.
+    const policy = response.getHeader('Content-Security-Policy');
+    const tag = 'https://www.googletagmanager.com';
+    const collection = 'https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com';
+    response.setHeader('Content-Security-Policy',
+      `${policy}; script-src 'self' ${tag}; connect-src 'self' ${tag} ${collection}; img-src 'self' ${tag} https://*.google-analytics.com`);
+  }
   if (!page || !indexableSite || path === '/signed-out') response.setHeader('X-Robots-Tag', 'noindex');
   let markup = await readFile(new URL(file, publicRoot), 'utf8');
   if (file === 'landing.html') {
@@ -152,23 +158,15 @@ If I’m using ChatGPT desktop with site tools, open ${cloud}/chatgpt. If you ca
       markup = markup.replace(/<!-- direct agent setup -->[\s\S]*?<!-- end direct agent setup -->/u, '<p>' + fallback + '</p>');
     }
   }
-  let breadcrumbs = '';
-  if (page && indexableSite && canonicalPath !== '/') {
-    const hub = '/' + canonicalPath.split('/')[1];
-    const trail = hub === canonicalPath ? ['/', hub] : ['/', hub, canonicalPath];
-    const data = { '@context': 'https://schema.org', '@type': 'BreadcrumbList',
-      itemListElement: trail.map((url, i) => ({ '@type': 'ListItem', position: i + 1, name: pages.get(url)[1], item: siteOrigin + url })) };
-    breadcrumbs = '<script type="application/ld+json">' + JSON.stringify(data) + '</script>';
-  }
-  return finish('text/html', markup.replace('</head>', '<link rel="help" type="text/markdown" href="/agents.md">' + breadcrumbs + '</head>')
+  const script = analytics ? `  <script type="module" src="/analytics.js" data-measurement-id="${hosted.ga4Id}"></script>\n` : '';
+  return finish('text/html', markup.replace('</head>', '  <link rel="help" type="text/markdown" href="/agents.md">\n' + script + '</head>')
     .replace('{{publicHeader}}', publicHeader(page ? canonicalPath : ''))
-    .replace('{{publicFooter}}', publicFooter)
+    .replace('{{publicFooter}}', publicFooter + (analytics ? '\n  ' + analyticsChoice : ''))
+    .replace('{{analyticsSettings}}', analytics ? analyticsSettings : '')
     .replaceAll('{{workspaceOrigin}}', () => origin)
-    .replaceAll('{{canonical}}', siteOrigin + canonicalPath)
-    .replace('{{websiteMetadata}}', indexableSite && path !== '/signed-out'
-      ? '<script type="application/ld+json">' + websiteMetadata + '</script>' : '')
+    .replace('{{pageMetadata}}', () => publicMetadata(canonicalPath, publicPage))
     .replaceAll('{{homeUrl}}', hosted ? '/' : '/welcome')
     .replaceAll('{{startUrl}}', hosted?.publicSignup ? '/signup' : '/app')
     .replaceAll('{{startLabel}}', hosted?.publicSignup ? 'Create free workspace' : 'Open workspace')
-    .replaceAll('{{downloadUrl}}', hosted ? '/download/memeriz.zip' : siteOrigin + '/download/memeriz.zip'), page ? 200 : 404);
+    .replaceAll('{{downloadUrl}}', hosted ? '/download/memeriz.zip' : siteOrigin + '/download/memeriz.zip'), page || privacy ? 200 : 404);
 }

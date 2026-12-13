@@ -70,6 +70,16 @@ Run `npm ci` and `npm test` from the repository root. The project-hook tests use
 
 To contribute, open an issue or a pull request with a description of the change and how you tested it. Use example data in reports and test fixtures.
 
+### Public pages and analytics
+
+The page catalog in `src/public-metadata.js` supplies public routes, titles, descriptions, breadcrumbs and sitemap entries. The public homepage includes Google Search Console verification for `https://memrize.ai/`. The sitemap is at [memrize.ai/sitemap.xml](https://memrize.ai/sitemap.xml).
+
+Analytics is off by default. On the official memrize.ai deployment, set `MEMRIZE_GA4_ID` to the GA4 web stream’s public measurement ID when running `scripts/deploy.sh`. This sets the CloudFormation parameter `AnalyticsMeasurementId`. Omit the variable to keep the existing setting or pass an empty value to disable tracking. A local workspace, a self-hosted domain or a private installation never receives the tag.
+
+Visitors can allow or decline Google Analytics cookies and change their choice through **Analytics settings** in the footer. The public pages honor Global Privacy Control and Do Not Track. After opt-in, GA4 receives page views, a referring origin when available, and optional campaign labels from `utm_source`, `utm_medium` and `utm_campaign`. Use short campaign names with letters, numbers, underscores or hyphens. Keep personal information out of campaign labels.
+
+Use the GA4 Realtime report to check `signup_click`, `setup_prompt_copy`, `chatgpt_setup_click`, `source_download_click` and `github_click`. A signup click measures interest. Account creation and workspace activity stay outside analytics. Turn off enhanced measurement on this stream to keep automatic form, search, download and outbound-link events out of the reports.
+
 ## License
 
 [Apache License 2.0](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.txt)

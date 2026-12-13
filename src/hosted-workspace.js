@@ -52,6 +52,7 @@ export function createHostedWorkspace(origin = process.env.MEMORY_PUBLIC_ORIGIN)
   return {
     ...auth,
     publicSignup,
+    ga4Id: process.env.MEMRIZE_GA4_ID,
     agentSetup: linkTable && agentSetupReceipts(client, linkTable),
     emailLinks: linkTable && emailLinks({ db: client, table: linkTable, cognito, userPoolId, clientId, publicSignup, sessionCookieFor: auth.sessionCookieFor }),
     store(userId) {
