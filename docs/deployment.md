@@ -25,8 +25,18 @@ If the stack update fails, check CloudFormation events and wait for rollback to 
 The workflow targets `tmoreton/memrize` and the existing regional deployment. Anyone who can modify trusted code on `main` can affect production. Review changes to workflow files, release scripts and packaged code accordingly.
 
 1. In GitHub, create the `production` environment with a selected deployment **branch** rule for `main` only. Check the repository's immutable OIDC subject prefix with `gh api repos/tmoreton/memrize/actions/oidc/customization/sub --jq .sub_claim_prefix` and its numeric ID with `gh api repos/tmoreton/memrize --jq .id`.
-2. In the AWS account with the [GitHub OIDC provider](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws) and audience `sts.amazonaws.com`, deploy [infra/github-release.yaml](../infra/github-release.yaml) as a separate `MemrizeGitHubRelease` stack in `us-east-2` with `CAPABILITY_IAM`. Use the full workspace stack ARN, physical names of `Workspace` and `SignInMessage`, their execution role ARNs (`RuntimeRole` and `SignInMessageRole`), the physical IDs of `Api` and `CognitoPool`, the `AssetsBucket` output and its KMS key ARN. Set `Repository` to `tmoreton/memrize`, `RepositoryId` to the numeric ID and `SubjectPrefix` to the prefix from GitHub. The role trusts the production environment on main through the reusable `release-aws.yml` workflow.
+2. In the AWS account with the [GitHub OIDC provider](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws) and audience `sts.amazonaws.com`, deploy [infra/github-release.yaml](../infra/github-release.yaml) as a separate `MemrizeGitHubRelease` stack in `us-east-2` with `CAPABILITY_IAM`. Supply the parameters in the table below. The role trusts the production environment on main through the reusable `release-aws.yml` workflow.
 3. Save the `ReleaseRoleArn` output as the `AWS_DEPLOY_ROLE_ARN` environment secret in `production`. Never store AWS access keys in GitHub. Run the workflow and confirm that the public checks pass.
+
+| Release role parameter | Value |
+| --- | --- |
+| `Repository`, `RepositoryId`, `SubjectPrefix` | `tmoreton/memrize`, the numeric ID and the immutable prefix from GitHub |
+| `WorkspaceStackArn` | Full ARN of the `Memeriz` stack |
+| `WorkspaceFunction`, `SignInFunction` | Physical names of `Workspace` and `SignInMessage` |
+| `WorkspaceRoleArn`, `SignInRoleArn` | Execution role ARNs for `RuntimeRole` and `SignInMessageRole` |
+| `ApiId`, `UserPoolId` | Physical IDs of `Api` and `CognitoPool` |
+| `DistributionArn`, `AssetsBucket` | Corresponding workspace stack outputs |
+| `AssetsKeyArn` | KMS key ARN from the assets bucket encryption settings |
 
 ## Standard deployment
 
