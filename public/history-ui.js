@@ -1,5 +1,8 @@
 import { applyHistory, planHistory, readHistoryFiles } from './history-plan.js';
+import { sensitive } from './history-read.js';
+import { compareHistory } from './history-review.js';
 import { relationshipLabel } from './memory-graph.js';
+import { sameCaption, titleFromBody } from './memory-text.js';
 
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const when = at => Number.isFinite(at) && Number.isFinite(new Date(at).getTime()) ? date.format(at) : '';
@@ -7,13 +10,71 @@ const meta = (...values) => values.filter(Boolean).join(' · ');
 const modes = [['memories', 'Memories only'], ['conversations', 'Memories and conversations'],
   ['files', 'Memories, conversations and files']];
 const count = (n, singular, plural = singular + 's') => n + ' ' + (n === 1 ? singular : plural);
-const summary = ({ notes, messages, files, links }) => [
-  count(notes, 'memory', 'memories'), count(messages, 'message'), count(files, 'file'), count(links, 'link'),
-].join(' · ');
+const summary = ({ notes, messages, files, links, merged, reused }) => [
+  count(notes, 'memory', 'memories'), merged && count(merged, 'merge'), reused && reused + ' reused',
+  messages && count(messages, 'message'), files && count(files, 'file'), links && count(links, 'link'),
+].filter(Boolean).join(' · ');
+const kinds = ['Note', 'Fact', 'Preference', 'Workflow'];
+const normalize = text => text.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase();
+const compareTo = note => note.merge || note.duplicate || note.conflict || note.similar;
+const sourceMessage = (data, note) => data.threads[note.thread].messages[note.message];
+const needsReview = note => note.review || note.model || note.redacted || note.context ||
+  note.conflict || note.similar || note.merge || note.edited;
+
+function clearApprovals(data, note, merge) {
+  for (const link of data.links) {
+    if (data.notes[link.from] === note || data.notes[link.to] === note || merge && link.existing?.id === merge.id) link.selected = false;
+  }
+}
+
+// Build all queues from the same objects the importer will use. Existing
+// profile records stay in memory and never become imported source messages.
+export function reviewQueues(data) {
+  const conflicts = new Set();
+  for (const link of data.links) {
+    if (link.type !== 'contradicts' && link.type !== 'supersedes') continue;
+    conflicts.add(data.notes[link.from]);
+    if (!link.existing) conflicts.add(data.notes[link.to]);
+  }
+  const queues = [
+    ['all', 'All suggestions', () => true],
+    ['review', 'Needs review', n => !n.sensitive && !n.duplicate && (data.bundle || needsReview(n) || conflicts.has(n))],
+    ['duplicate', 'Duplicates', n => n.duplicate || n.similar || n.merge],
+    ['conflict', 'Conflicts', n => n.conflict || conflicts.has(n)],
+    ['privacy', 'Redacted', n => n.redacted],
+    ['model', 'Local AI', n => n.model],
+    ['context', 'From context', n => n.context],
+    ['edited', 'Edited', n => n.edited],
+  ];
+  return queues.map(([key, label, test]) => ({ key, label, test, total: data.notes.filter(test).length }));
+}
+
+// Edits and merges are staged until Import selected. Changing either end
+// invalidates approval of a suggested relationship.
+export function stageEdit(data, note, text, kind, records, merge) {
+  const body = text.normalize('NFC').trim();
+  if (!body || body.length > 4000 || !kinds.includes(kind)) throw new Error('Enter a memory of up to 4,000 characters.');
+  const title = merge && !sameCaption(merge.title, titleFromBody(merge.body)) ? merge.title : titleFromBody(body);
+  if (note.sensitive || sensitive(body) || sensitive(title)) throw new Error('Remove sensitive details before selecting this memory.');
+  const key = normalize(body);
+  if (data.notes.some(n => n !== note && !n.sensitive && normalize(n.body) === key)) {
+    throw new Error('Another suggestion has this text. Select that memory instead.');
+  }
+  if (records.some(record => normalize(record.body) === key)) throw new Error('This text is already saved in the profile.');
+  if (note.committed || merge && (!records.some(r => r.id === merge.id && r.version === merge.version) || !merge.version ||
+      data.notes.some(n => n !== note && n.merge?.id === merge.id))) {
+    throw new Error('This saved memory is unavailable or has another merge pending.');
+  }
+  Object.assign(note, { title, body, kind, merge, edited: true, selected: true, review: true });
+  delete note.duplicate;
+  delete note.similar;
+  delete note.conflict;
+  clearApprovals(data, note, merge);
+}
 
 // History stays in this dialog until the user approves the selection. The
 // command examples use literal placeholders, never values from an export.
-export function historyDialog({ profile, api, element: el, button, dialog, field, copyField, refresh, filesEnabled, hosted }) {
+export function historyDialog({ profile, profileRecords, api, element: el, button, dialog, field, copyField, refresh, filesEnabled, hosted }) {
   const hint = text => el('p', { class: 'muted' }, text);
   const group = (...children) => el('div', { class: 'history-group' }, ...children);
   const picker = (id, choices) => el('select', { id }, ...choices.map(([value, label]) => el('option', { value }, label)));
@@ -37,6 +98,7 @@ export function historyDialog({ profile, api, element: el, button, dialog, field
     hint('Claude and ChatGPT · ZIP or JSON exports'),
     hint('Claude Code and Codex · JSONL sessions'),
     hint('Project notes · AGENTS.md, CLAUDE.md or MEMORY.md'),
+    hint('Local review · JSON suggestions from the sync helper'),
   );
   const selection = group(drop, formats, field('Import scope', mode));
   const preview = group();
@@ -44,6 +106,7 @@ export function historyDialog({ profile, api, element: el, button, dialog, field
     selection.classList.toggle('history-line', Boolean(n));
     drop.querySelector('label').textContent = n ? count(n, 'input file') : 'History files';
     drop.querySelector('p').hidden = formats.hidden = intro.hidden = Boolean(n);
+    mode.closest('.dialog-field').hidden = Boolean(n && plan?.bundle);
   }
   const intro = hint('Review the suggestions on this device. Only the items you approve will be sent to this profile.');
   const counts = el('p', { class: 'history-counts', 'aria-live': 'polite' });
@@ -64,6 +127,7 @@ export function historyDialog({ profile, api, element: el, button, dialog, field
     const depth = picker('history-depth', choices);
     const existing = el('input', { type: 'checkbox' });
     const instructions = group();
+    const offline = group();
     const commands = () => {
       const paths = [];
       if (source.value !== 'codex') paths.push('--source "$HOME/.claude/projects"');
@@ -79,6 +143,14 @@ export function historyDialog({ profile, api, element: el, button, dialog, field
         copyField('Start continuous sync', cmd + ' --apply --watch', true),
         hint('The helper sends eligible updates automatically while running. To avoid duplicates, turn off project chat capture for the same sessions. Stop sync with Ctrl+C or revoke the connection.'),
       );
+      const preview = ['node scripts/history-sync.mjs', '--project /path/to/project', ...paths,
+        '--review /absolute/private/review.json'].join(' ');
+      offline.replaceChildren(
+        hint('Create a review file on your computer without a connection. Keep it private. Open the JSON file in Import history to choose individual memories.'),
+        copyField('Local review', preview, true),
+        hint('To include AI suggestions, replace NAME with an installed local model. Review each suggestion for accuracy.'),
+        copyField('Local AI review', preview + ' --model NAME --limit 64', true),
+      );
     };
     sync.append(
       el('strong', {}, 'Run a helper on your computer'),
@@ -87,6 +159,7 @@ export function historyDialog({ profile, api, element: el, button, dialog, field
       el('p', { class: 'muted' }, 'Use Node.js 22.13 or newer. Run these commands from your extracted ',
         el('a', { href: hosted ? '/download/memeriz.zip' : 'https://memrize.ai/download/memeriz.zip' }, 'Memrize source download'), '.'),
       el('div', { class: 'history-line' }, field('Agent', source), field('Sync scope', depth)),
+      el('details', { class: 'history-local' }, el('summary', {}, 'Review offline or use a local model'), offline),
       el('label', { class: 'history-check' }, existing, 'Also sync existing history'),
       instructions,
     );
@@ -94,7 +167,7 @@ export function historyDialog({ profile, api, element: el, button, dialog, field
     commands();
   }
   async function read(files) {
-    if (pane.disabled || !files.length) return;
+    if (pane.disabled || input.disabled || !files.length) return;
     pane.disabled = true;
     counts.hidden = apply.hidden = true;
     counts.textContent = '';
@@ -105,14 +178,18 @@ export function historyDialog({ profile, api, element: el, button, dialog, field
     try {
       const threads = await readHistoryFiles(Array.from(files));
       if (!active()) return;
-      if (!threads.length) throw new Error('No supported history found. Choose another export.');
       plan = planHistory(threads, mode.value);
-      review = buildReview(plan, preview);
+      status.textContent = 'Checking saved memories for duplicates and conflicts…';
+      const records = plan.notes.length ? await profileRecords(profile, active) : [];
+      if (!active()) return;
+      compareHistory(plan, records);
+      review = buildReview(plan, preview, records);
       review();
       compact(files.length);
       status.textContent = '';
       counts.hidden = apply.hidden = false;
       apply.textContent = 'Import selected';
+      if (matchMedia('(max-width: 540px)').matches) preview.scrollIntoView({ block: 'start' });
     } catch (error) {
       plan = review = null;
       compact(0);
@@ -131,12 +208,12 @@ export function historyDialog({ profile, api, element: el, button, dialog, field
     void read(event.dataTransfer.files);
   });
   mode.addEventListener('change', () => {
-    if (!plan) return;
+    if (!plan || plan.bundle) return;
     plan.mode = mode.value;
     review();
   });
 
-  function buildReview(data, panel) {
+  function buildReview(data, panel, records) {
     const { threads, notes, links } = data;
     const messages = [], files = [];
     const sourceNumbers = new Map(threads.map((thread, i) => [thread, i + 1]));
@@ -147,35 +224,66 @@ export function historyDialog({ profile, api, element: el, button, dialog, field
       }
     }
     const rows = {
-      thread: threads.map(item => ({ item })),
       note: notes.map(item => ({ item, thread: threads[item.thread] })),
-      message: messages, file: files,
+      thread: threads.map(item => ({ item })), message: messages, file: files,
       link: links.map(item => ({ item })),
     };
-    const labels = { thread: 'Sources', note: 'Memories', message: 'Messages', file: 'Files', link: 'Links' };
+    const labels = { note: 'Memories', thread: 'Sources', message: 'Messages', file: 'Files', link: 'Links' };
     const guidance = {
       thread: 'Clear a source to exclude its memories, messages and files.',
-      note: 'Check the suggestions before saving. Sensitive or uncertain memories start unchecked.',
-      message: 'Review private details before importing. Files can store up to 100 conversations and 2 MiB of messages per profile.',
-      file: 'Approve individual files linked to selected messages. Choose missing attachments together with your export by matching filename.',
-      link: 'Each link needs your approval and both memories selected. A replacement moves the older memory to historical recall.',
+      note: data.bundle ? 'Local review file. Select suggestions individually. No transcripts or attachments will be added.'
+        : 'Check the text before importing. Edit suggestions or compare them with saved memories.',
+      message: 'Clear messages you want to keep private. Privacy checks may miss sensitive content.',
+      file: 'Select files individually. Choose missing attachments together with your export by matching filename.',
+      link: 'Select the memories first. A contradiction flags both memories and a replacement moves the older one to historical recall.',
     };
+    const reasons = Object.entries(data.analytics.reasons);
+    const reasonsList = el('div', { class: 'history-reasons' });
+    for (const [label, n] of reasons.sort((a, b) => b[1] - a[1])) {
+      reasonsList.append(el('div', {}, el('span', {}, label), el('strong', {}, n.toLocaleString())));
+    }
+    const privacy = el('details', { class: 'history-local' }, el('summary', {}, 'Why messages were withheld'),
+      hint('One message may match several checks. Flagged prompts and their replies stay on this device. Check redacted suggestions individually.'), reasonsList);
+    privacy.hidden = !reasons.length;
+    const metric = (value, name) => el('div', {}, el('strong', {}, value.toLocaleString()), el('span', {}, name));
+    const metrics = el('div', { class: 'history-metrics' },
+      metric(data.analytics.eligible, 'Eligible messages'),
+      metric(data.analytics.withheld, 'Withheld'),
+      metric(notes.length, 'Suggestions'), metric(links.length, 'Proposed links'));
     let tab = 'note', page = 0;
     const tabs = el('div', { class: 'history-tabs', role: 'group', 'aria-label': 'Review import' });
     const buttons = {};
     const guide = hint('');
     const search = el('input', { type: 'search', placeholder: 'Filter preview', 'aria-label': 'Filter preview', autocomplete: 'off' });
+    const queue = picker('history-queue', []);
+    queue.setAttribute('aria-label', 'Review queue');
+    let queues;
+    function refreshQueues() {
+      const value = queue.value;
+      queues = reviewQueues(data);
+      queue.replaceChildren(...queues.map(({ key, label, total }) => el('option', { value: key }, label + ' (' + total + ')')));
+      queue.value = value || 'all';
+    }
+    refreshQueues();
     const all = button('Select unflagged', () => setSelection(true), 'text-button');
     const none = button('Clear', () => setSelection(false), 'text-button');
+    const filter = el('div', { class: 'history-filter' }, queue, search, all, none);
     const list = el('div', { class: 'history-list' });
-    const filterHint = hint('Filtering changes the preview. Checked items outside the filter will also be imported.');
+    const filterHint = hint('Checked items outside this filter will also be imported.');
     const pages = el('div', { class: 'history-pages' });
-    const selectedNote = index => notes[index].selected && threads[notes[index].thread].selected;
+    const selectedNote = index => notes[index].selected && !notes[index].sensitive && threads[notes[index].thread].selected;
+    const staged = new Map(), originals = new Map();
     function restriction({ item, message, thread }) {
       if (thread && !thread.selected) return 'Source excluded';
       if (message && !message.selected) return 'Message excluded';
       if (message && !item.available) return 'File unavailable';
-      if (item.from != null && (!selectedNote(item.from) || !selectedNote(item.to))) return 'Select both memories first';
+      if (item.sensitive && !(message && item.text == null && !sensitive(item.name))) return 'Withheld';
+      if (item.from != null) {
+        if (!selectedNote(item.from) || (!item.existing && !selectedNote(item.to))) return 'Select linked memories first';
+        const target = item.existing || notes[item.to].merge || notes[item.to].duplicate;
+        const origin = notes[item.from].merge || notes[item.from].duplicate;
+        if (target?.id && target.id === origin?.id) return 'Same memory';
+      }
       return '';
     }
     function update() {
@@ -190,24 +298,126 @@ export function historyDialog({ profile, api, element: el, button, dialog, field
         total[key] = buttons[key].hidden ? 0 : checked;
         buttons[key].textContent = labels[key] + ' ' + checked + '/' + items.length;
       }
-      counts.textContent = summary({ notes: total.note, messages: total.message, files: total.file, links: total.link });
-      apply.disabled = !total.note && !total.message;
+      staged.clear();
+      notes.forEach((n, i) => { if (n.merge && selectedNote(i)) staged.set(n.merge.id, n); });
+      const merged = staged.size;
+      const reused = notes.filter((n, i) => n.duplicate && selectedNote(i)).length;
+      counts.textContent = meta(profile.name, summary({ notes: total.note - merged - reused, merged, reused,
+        messages: total.message, files: total.file, links: total.link }));
+      apply.disabled = total.note === reused && !total.message && !total.link;
     }
     function description({ item, thread, message }) {
       if (tab === 'link') {
-        const from = notes[item.from], to = notes[item.to];
-        return [relationshipLabel(item, item.from), from.body + '\n→ ' + to.body];
+        const from = notes[item.from];
+        const to = item.existing ? staged.get(item.existing.id) || item.existing : notes[item.to];
+        return [meta(relationshipLabel(item, item.from), item.existing && 'Saved memory'),
+          item.sensitive || from.sensitive || to.sensitive ? 'Private content withheld' : from.body + '\n→ ' + to.body];
       }
       const origin = thread ?? item;
       const title = origin.sensitive ? 'Sensitive source' : origin.title;
-      const by = meta(origin.provider + ' #' + sourceNumbers.get(origin), title);
-      if (tab === 'thread') return [meta(origin.provider + ' #' + sourceNumbers.get(origin), count(item.messages.length, 'message'), when(item.messages[0]?.at)), item.title];
-      if (tab === 'note') return [meta(item.category, thread.messages[item.message].role === 'assistant' && 'Assistant', when(thread.messages[item.message].at), by), item.body];
-      if (tab === 'message') return [meta(item.role === 'user' ? 'User' : 'Assistant', when(item.at), by), item.text];
+      const by = data.bundle ? title : meta(origin.provider + ' #' + sourceNumbers.get(origin), title);
+      if (tab === 'thread') return [meta(origin.provider + ' #' + sourceNumbers.get(origin),
+        !data.bundle && count(item.messages.length, 'message'), when(item.messages[0]?.at)), title];
+      if (tab === 'note') {
+        const source = sourceMessage(data, item);
+        const number = data.bundle ? source.key + 1 : item.message + 1;
+        return [meta(item.category, item.model && 'Local AI', item.context && 'Context', item.redacted && 'Redacted',
+          source.role === 'assistant' && 'Assistant', when(source.at), by, 'Message ' + number), item.sensitive ? 'Private content withheld' : item.body];
+      }
+      if (tab === 'message') return [meta(item.role === 'user' ? 'User' : 'Assistant', when(item.at), by),
+        item.sensitive ? 'Private content withheld' : item.text];
       const size = item.available && Math.ceil(item.size / 1024) + ' KiB';
       const excerpt = item.text?.slice(0, 16000) || (item.available ? 'No text preview available.' : '');
       const clipped = item.text?.length > 16000 ? '\n… Preview limited to 16,000 characters' : '';
-      return [meta(item.role, size, when(message.at), by), [item.name, excerpt].filter(Boolean).join('\n') + clipped];
+      const hidden = message.sensitive || origin.sensitive || item.sensitive && (item.text != null || sensitive(item.name));
+      return [meta(item.role, size, when(message.at), by), hidden ? 'Private file withheld' : [item.name, excerpt].filter(Boolean).join('\n') + clipped];
+    }
+    const editor = group();
+    editor.classList.add('history-editor');
+    editor.hidden = true;
+    function edit(note, merge, trigger) {
+      const area = el('textarea', { autocomplete: 'off', spellcheck: 'false', dir: 'auto' });
+      const type = picker('history-note-kind', kinds.map(value => [value, value]));
+      const error = el('p', { role: 'alert' });
+      const other = merge && !note.merge ? merge.body + '\n' : '';
+      area.value = other + note.body;
+      type.value = merge?.kind || note.kind;
+      editor.replaceChildren(el('strong', {}, merge ? 'Merge with saved memory' : 'Edit suggestion'),
+        hint(merge ? 'Combine the two versions below. Import selected will update the existing memory in this profile.' :
+          'Check for private details. This edit stays on this device until you import.'),
+        field(merge ? 'Final memory' : 'Memory', area), field('Type', type), error,
+        el('div', { class: 'history-pages' }, button('Cancel edit', () => finish(false)),
+          button(merge ? 'Stage merge' : 'Select edited memory', () => {
+            try {
+              const original = originals.get(note) ?? { ...note };
+              stageEdit(data, note, area.value, type.value, records, merge);
+              originals.set(note, original);
+              finish(true);
+            } catch (e) {
+              error.textContent = e.message;
+              area.focus();
+            }
+          }, 'primary')));
+      filter.hidden = tabs.hidden = list.hidden = guide.hidden = pages.hidden = filterHint.hidden = true;
+      input.disabled = mode.disabled = apply.disabled = syncButton.disabled = true;
+      editor.hidden = false;
+      area.focus();
+      function finish(changed) {
+        editor.hidden = true;
+        editor.replaceChildren();
+        filter.hidden = tabs.hidden = list.hidden = guide.hidden = pages.hidden = false;
+        input.disabled = mode.disabled = syncButton.disabled = false;
+        if (changed) {
+          refreshQueues();
+          queue.value = 'edited';
+          search.value = '';
+          page = 0;
+          render();
+          queue.focus();
+        } else {
+          filterHint.hidden = !search.value.trim() && queue.value === 'all';
+          update();
+          trigger.focus();
+        }
+      }
+    }
+    function noteActions(item, disabled) {
+      const saved = compareTo(item);
+      const info = el('div', { class: 'history-review' });
+      if (item.confidence && !item.edited) info.append(el('span', { class: 'history-confidence', 'data-level': item.confidence }, item.confidence + ' confidence'));
+      if (item.reason && !item.edited) info.append(hint(item.reason));
+      const source = sourceMessage(data, item);
+      if (source.text && !source.sensitive && !item.redacted && (source.text !== item.body || item.evidence)) {
+        const messages = (item.evidence || [item.message]).map(i => threads[item.thread].messages[i]);
+        if (messages.every(m => m && !m.sensitive && !sensitive(m.text))) {
+          info.append(el('details', {}, el('summary', {}, messages.length > 1 ? 'Source exchange' : 'Source message'),
+            ...messages.map(m => el('p', { dir: 'auto' }, el('strong', {}, m.role === 'user' ? 'User' : 'Assistant'), '\n', m.text))));
+        }
+      }
+      if (saved) {
+        const why = item.merge ? 'Merge staged' : item.duplicate ? 'Already saved' : item.conflict ? 'Possible conflict' : 'Similar memory';
+        info.append(el('div', { class: 'history-compare' }, el('strong', {}, why),
+          el('p', { dir: 'auto' }, saved.body),
+          hint(item.merge ? 'Importing will update this memory.' : item.duplicate ? 'Select to reuse for a message or link.' :
+            'Leave unchecked to keep the saved version. Select to add a separate memory.')));
+      }
+      if (!disabled && !item.duplicate && !item.committed) {
+        info.append(button(item.merge ? 'Edit merge' : 'Edit', event => edit(item, item.merge, event.currentTarget), 'text-button'));
+        if (saved?.version && !item.merge) {
+          info.append(button('Merge…', event => edit(item, saved, event.currentTarget), 'text-button'));
+        }
+        if (originals.has(item)) info.append(button('Undo edit', () => {
+          clearApprovals(data, item, item.merge);
+          delete item.merge;
+          delete item.edited;
+          Object.assign(item, originals.get(item));
+          originals.delete(item);
+          refreshQueues();
+          choose('note');
+          queue.focus();
+        }, 'text-button'));
+      }
+      return info;
     }
     function display(row, i) {
       const { item } = row;
@@ -217,36 +427,40 @@ export function historyDialog({ profile, api, element: el, button, dialog, field
       check.disabled = Boolean(reason);
       check.checked = item.selected && !reason;
       check.addEventListener('change', () => { item.selected = check.checked; update(); });
-      const flag = item.sensitive ? 'Sensitive' : item.review ? 'Review' : '';
+      const flag = item.duplicate ? 'Reuse' : item.merge ? 'Merge' : item.edited ? 'Edited' :
+        item.sensitive ? 'Sensitive' : needsReview(item) || data.bundle && tab === 'note' ? 'Review' : '';
       const label = el('label', { class: 'history-check' }, check, el('span', {},
         ...(flag ? [el('strong', { class: 'history-flag' }, flag)] : []), meta(reason, caption)));
       const text = el('div', { id: 'history-row-' + i, class: 'history-text', dir: 'auto' });
       check.setAttribute('aria-describedby', text.id);
-      if (item.sensitive || body.length > 320) {
-        text.append(el('details', {}, el('summary', {}, item.sensitive ? 'Show flagged content' : body.slice(0, 210) + '…'),
-          el('p', {}, body)));
+      if (body.length > 320) {
+        text.append(el('details', {}, el('summary', {}, body.slice(0, 210) + '…'), el('p', {}, body)));
       } else text.textContent = body;
-      return el('div', { class: 'history-item' }, label, text);
+      const box = el('div', { class: 'history-item' }, label, text);
+      if (tab === 'note' && !item.sensitive) box.append(noteActions(item, reason));
+      return box;
     }
     function matches() {
       const term = search.value.trim().toLowerCase();
-      return term ? rows[tab].filter(row => description(row).some(value => value.toLowerCase().includes(term))) : rows[tab];
+      const category = queues.find(q => q.key === queue.value);
+      const filtered = tab === 'note' && category ? rows.note.filter(row => category.test(row.item)) : rows[tab];
+      return term ? filtered.filter(row => description(row).some(value => value.toLowerCase().includes(term))) : filtered;
     }
     function setSelection(on) {
       for (const row of matches()) {
         const { item } = row;
-        if (!on || (!item.sensitive && !item.review && !restriction(row))) item.selected = on;
+        if (!on || (!item.sensitive && !needsReview(item) && !item.duplicate && !restriction(row))) item.selected = on;
       }
       render();
     }
     function render() {
       const filtered = matches(), end = Math.ceil(filtered.length / 30);
-      filterHint.hidden = !search.value.trim();
+      filterHint.hidden = !search.value.trim() && queue.value === 'all';
       none.textContent = filterHint.hidden ? 'Clear' : 'Clear matching';
       update();
       list.replaceChildren(...filtered.slice(page * 30, (page + 1) * 30).map(display));
-      if (!filtered.length) list.append(hint(search.value ? 'No matching items.' :
-        tab === 'note' ? 'No memories suggested.' + (enabled ? ' Choose a mode with conversations to save messages.' : '') : 'No items here.'));
+      if (!filtered.length) list.append(hint(!filterHint.hidden ? 'No matching items.' :
+        tab === 'note' ? 'No memories suggested.' + (enabled && !data.bundle ? ' Choose a mode with conversations to save messages.' : '') : 'No items here.'));
       list.scrollTop = 0;
       pages.replaceChildren();
       if (end > 1) {
@@ -261,8 +475,10 @@ export function historyDialog({ profile, api, element: el, button, dialog, field
       tab = key;
       for (const [name, control] of Object.entries(buttons)) control.setAttribute('aria-pressed', name === tab);
       guide.textContent = guidance[tab] + (tab === 'note' && data.mode !== 'memories'
-        ? ' Review Messages separately. Unflagged messages start selected even if you clear a memory.' : '');
-      all.hidden = ['link', 'file'].includes(tab);
+        ? ' Review Messages separately. Clearing a memory leaves its source message selected.' : '');
+      all.hidden = ['link', 'file'].includes(tab) || data.bundle && tab === 'note';
+      queue.hidden = tab !== 'note';
+      queue.value = 'all';
       search.value = '';
       page = 0;
       render();
@@ -272,11 +488,12 @@ export function historyDialog({ profile, api, element: el, button, dialog, field
       tabs.append(buttons[key]);
     }
     search.addEventListener('input', () => { page = 0; render(); });
-    panel.replaceChildren(tabs, guide, el('div', { class: 'history-filter' }, search, all, none), filterHint, list, pages);
+    queue.addEventListener('change', () => { page = 0; render(); });
+    panel.replaceChildren(metrics, privacy, tabs, guide, filter, filterHint, list, pages, editor);
     return () => {
       limits.hidden = data.mode === 'memories';
-      buttons.message.hidden = data.mode === 'memories';
-      buttons.file.hidden = data.mode !== 'files';
+      buttons.message.hidden = data.bundle || data.mode === 'memories';
+      buttons.file.hidden = data.bundle || data.mode !== 'files';
       buttons.link.hidden = !links.length;
       choose(notes.length || buttons.message.hidden ? 'note' : 'message');
     };
@@ -291,7 +508,11 @@ export function historyDialog({ profile, api, element: el, button, dialog, field
     status.scrollIntoView({ block: 'nearest' });
     try {
       const result = await applyHistory(plan, payload => api('/profiles/' + profile.id + '/history-import', 'POST', payload),
-        { active, progress: ({ done, total }) => {
+        { active, merge: async (record, note) => {
+          const { memory } = await api('/profiles/' + profile.id + '/memories/' + record.id, 'PATCH',
+            { title: note.title, body: note.body, kind: note.kind, version: record.version });
+          return memory.id;
+        }, progress: ({ done, total }) => {
           if (!active()) return;
           progress.max = total;
           progress.value = done;
@@ -319,5 +540,10 @@ export function historyDialog({ profile, api, element: el, button, dialog, field
   pane.append(el('div', { class: 'history-switch', role: 'group', 'aria-label': 'History tools' }, importButton, syncButton), importing, sync);
   switchPane(false);
   dialog({ title: 'AI history', description: 'Destination · ' + profile.name, controls: [pane, limits, progress, status], extra: [counts, apply] });
-  return () => { closed = true; };
+  return () => {
+    closed = true;
+    plan = review = null;
+    preview.replaceChildren();
+    status.textContent = '';
+  };
 }

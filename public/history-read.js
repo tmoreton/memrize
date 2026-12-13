@@ -8,9 +8,58 @@ const basename = path => path.split(/[\\/]/u).at(-1);
 const invalid = () => new Error('Choose a Claude or ChatGPT conversation export, Claude Code or Codex session log, or Markdown notes.');
 const controls = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
 
+// Labels, never the matching substrings, are safe to include in counts.
+// Keep the automatic guard shared by the reader, watcher and server.
+const hardStops = [
+  ['Hidden characters', new RegExp(controls.source, 'u')],
+  ['Credential pattern', /-----BEGIN|(?:AKIA|ASIA)[A-Z0-9]{16}|(?:sk-|gh[pousr]_|xox[baprs]-)[\w-]{8,}|(?:mzc?|mza|mzd|mem)_\w{8,}|(?:authorization|cookie|session(?:id)?|access[_ -]?key)\s*[:=]/iu],
+  ['Private details', /\b(?:ssn|social security|passport|credit card|home address|date of birth|phone number|my address|birthdate|passcode|one.time code|routing number|security code|recovery (?:key|code|phrase)|access key|auth code|pin code)\b|\b\d{3}-\d{2}-\d{4}\b/iu],
+  ['Private configuration', /\.env\b|(?:^|[\\/])\.(?:ssh|aws|gnupg|config)(?:[\\/]|$)/iu],
+  ['Agent metadata', /<(?:send_user_message_question_reply|environment_context|function_calls|tool_result|system-reminder|permissions instructions|skills_instructions|subagent_notification|developer|turn_aborted|instructions|agent_instructions|command_sessions)\b|^(?:# AGENTS\.md instructions|You are (?:ChatGPT|Codex)|Message Type: (?:MESSAGE|FINAL_ANSWER))/imu],
+];
+const securityTerms = /bearer|password|passwd|api[_ -]?key|credential|token|secret|private[_ -]?key/iu;
+const webAddress = /:\/\/|\bwww\.|[?&#][\w.-]+=/iu;
+const localPath = /(?:^|[\s("'=\x60])(?:[a-z]:[\\/]|\\\\|~[\\/]|\/(?:Users|home|private|var|tmp|Volumes|mnt|root|etc)\/)/iu;
+const contact = /[^\s@]@[^\s@]/u;
+const identifier = /[\w/+=-]{32,}/iu;
+const longNumber = /\d(?:[ .()-]{0,3}\d){9,}/u;
+const allNumbers = new RegExp('\\+?' + longNumber.source, 'gu');
+const privacyRules = [
+  ...hardStops, ['Security terminology', securityTerms], ['Web address', webAddress], ['Local path', localPath],
+  ['Email or mention', contact], ['Long identifier', identifier], ['Long number', longNumber],
+];
+
+export function privacyReasons(text) {
+  return privacyRules.filter(([, pattern]) => pattern.test(text)).map(([label]) => label);
+}
+
 export function sensitive(text) {
-  return /(?:[^\s@]@[^\s@]|:\/\/|-----BEGIN|bearer|password|passwd|api[_ -]?key|credential|token|secret|private[_ -]?key|\.env\b|(?:AKIA|ASIA)[A-Z0-9]{16}|(?:sk-|gh[pousr]_|xox[baprs]-)[\w-]{8,}|[\w/+=-]{32,})/iu.test(text)
-    || /\b(?:ssn|social security|passport|credit card|home address|date of birth|phone number|my address|birthdate)\b|\b\d{3}-\d{2}-\d{4}\b|(?:\d[ .()-]?){10,19}/iu.test(text);
+  return privacyRules.some(([, pattern]) => pattern.test(text));
+}
+
+// Local review only. Never pass the result back to automatic sync. Discard
+// ambiguous credentials rather than risk preserving part of a secret.
+export function redactForReview(text) {
+  if (typeof text !== 'string' || !text.trim() || text.length > 65536 ||
+      hardStops.some(([, pattern]) => pattern.test(text)) || injected.test(text) ||
+      /[<>{}\x60]|~~~|(?:^|\s)(?:curl|export)\s|(?:^|\s)[\w.-]+=|ignore (?:all|previous)|system prompt/iu.test(text)) return null;
+  // Only permit clearly generic terminology. A value supplied after any
+  // such phrase still disqualifies the message.
+  let clean = text.replace(/\b(?:token[- ]efficient|token (?:counts?|limits?|usage|budgets?)|password managers?)\b(?!\s*[:=])/giu, '[term]');
+  if (securityTerms.test(clean)) return null;
+  clean = clean
+    // A path may contain spaces. Drop the rest of that line as well.
+    .replace(/(^|[\s("'=\x60])(?:[a-z]:[\\/]|\\\\|~[\\/]|\.{0,2}\/)[^\r\n]*/gimu, '$1[path]')
+    .replace(/\S+/gu, part => {
+      if (webAddress.test(part)) return '[link]';
+      if (part.includes('@')) return '[contact]';
+      if (identifier.test(part)) return '[identifier]';
+      if (longNumber.test(part)) return '[number]';
+      return part;
+    }).replace(allNumbers, '[number]').trim();
+  const remainder = clean.replace(/\[(?:link|path|contact|number|identifier|term)\]/gu, '');
+  if (!/\p{L}{2}/u.test(remainder) || /[\\/@]|[\w.-]=/u.test(remainder) || sensitive(clean)) return null;
+  return clean;
 }
 
 function timestamp(value) {
@@ -229,12 +278,24 @@ const categories = [
   ['Fact', 'Fact', /^(?:fact|my [^.!?\n]{1,60} (?:is|are)|i (?:live in|work (?:at|as|for)|am|have)|our [^.!?\n]{1,60} (?:is|are)|the (?:database|framework|package manager|project|deadline) is)\b/iu],
   ['Rationale', 'Note', /^(?:reason|rationale)\s*:/iu],
 ];
-const uncertain = /\b(?:if|unless|maybe|might|possibly|perhaps|probably|hypothetical|for example|imagine|consider|suggest(?:ion)?|could|try|unsure|i think|ignore previous|ignore all|system prompt|pretend|disregard|sample)\b/iu;
+// Only strip conversational openers before a known statement. Keep the
+// matched excerpt verbatim for attribution and the history receipt.
+const opener = /^(?:(?:ok(?:ay)?|yes|yeah|yep|well|sure|great|thanks|so|actually|also|alright|all right|sounds good|perfect|please|right|cool|awesome|agreed|then|and|but|good|correct|exactly|by the way)[\s,!.—-]+){1,5}/iu;
+const direct = [
+  ['Preference', 'Preference', /^(?:i(?:['’]d| would) (?:rather|prefer)|i (?:typically|usually|normally) (?:use|choose|prefer)|i (?:do not|don['’]t) want)\b/iu],
+  ['Decision', 'Workflow', /^(?:let['’]s (?:go with|stick (?:to|with)|stay (?:on|with)|adopt|continue (?:using|with)|default to)|we['’]ve (?:decided|chosen|agreed|switched|adopted))\b/iu],
+  ['Workflow', 'Workflow', /^(?:(?:we['’]re|we are|we['’]ve been|we have been) using|we (?:usually|always|typically) (?:use|build|test|deploy|ship|store)|(?:our|this|the) (?:repo|project|app|service|site) runs on)\b/iu],
+];
+const tentative = [
+  ['Requirement', 'Workflow', /^(?:i(?:['’]d| would) like|we (?:want|should|have to|would like|prefer)|please keep|make sure|don['’]t|default to|stick with|keep using|(?:this|that) (?:should|needs to)|let['’]s (?:make sure|prioriti[sz]e|avoid)|use .{1,50} (?:as|for|instead of))\b/iu],
+  ['Open task', 'Note', /^(?:let['’]s (?:implement|build|add|test|deploy|finish|review)|we['’]re going to|we['’]ll need to)\b/iu],
+];
+const uncertain = /\b(?:if|unless|maybe|might|possibly|perhaps|probably|hypothetical|for example|imagine|consider|suggest(?:ion)?|could|try|unsure|i think|ignore previous|ignore all|system prompt|pretend|disregard|sample|suppose|for now|as an example|let['’]s say|we should)\b/iu;
 const changed = /\b(?:now|instead of|rather than|switch(?:ed|ing)?|replac(?:e|ed|ing|es)|migrat(?:ed|ing)|supersedes?|no longer)\b/iu;
 
 // Restrict inferred conflicts to explicit single-valued subjects. Similar
 // wording by itself is insufficient to supersede a previous decision.
-function subject(body) {
+export function subject(body) {
   const plain = body.toLowerCase().replace(/\x60/gu, '').replace(/[.!]$/u, '');
   const values = [
     ['package manager', /\b(?:npm|pnpm|yarn|bun)\b/gu],
@@ -256,7 +317,7 @@ function subject(body) {
 
 const generic = new Set('this that will must should from with have need project team when also decision requirement because instead using'.split(' '));
 
-function relationships(notes, threads) {
+export function relationships(notes, threads) {
   const links = [], subjects = new Map(), terms = new Map(), decisions = new Map();
   const time = n => threads[n.thread].messages[n.message].at ?? Infinity;
   const order = notes.map((_, i) => i).sort((a, b) => time(notes[a]) - time(notes[b]));
@@ -270,14 +331,20 @@ function relationships(notes, threads) {
         continue;
       }
     }
-    const pair = subject(note.body);
+    // Assistant suggestions and other unverified statements cannot veto
+    // a user's explicit decision or replace the last confirmed value.
+    const source = threads[note.thread].messages[note.message];
+    const pair = source.role === 'user' && !source.sensitive && !note.sensitive && !note.context && !note.redacted &&
+      !note.model && !uncertain.test(note.body) && !sensitive(note.body) && subject(note.body);
     if (pair) {
       const [key, value] = pair;
       const prior = subjects.get(key);
       subjects.set(key, { value, index: from });
       if (prior && prior.value !== value) {
         const to = prior.index;
-        note.review = notes[to].review = true;
+        for (const n of [note, notes[to]]) Object.assign(n, {
+          review: true, selected: false, localConflict: true, confidence: 'low', reason: 'Check the conflicting values before saving.',
+        });
         const ordered = note.thread === notes[to].thread || Number.isFinite(time(note)) && time(note) > time(notes[to]);
         links.push({ from, to, type: ordered && changed.test(note.body) ? 'supersedes' : 'contradicts' });
         continue;
@@ -306,21 +373,63 @@ function relationships(notes, threads) {
   return links;
 }
 
+const confirmation = /^(?:(?:okay|ok|yes|agreed|sure|yeah|yep|sounds good)[,.\s]+)?(?:let['’]s do (?:that|it)|go ahead(?: with (?:that|it))?|that works(?: for me)?|sounds good|agreed|yes|let['’]s go with that|do that)[.!]?$/iu;
+const proposal = /^(?:(?:we|i) (?:could|should|can|recommend|propose|suggest)|my recommendation is|i['’]d recommend|let['’]s)\s+/iu;
+
+// A short confirmation provides evidence for a single preceding proposal,
+// never permission to perform an action or to publish the proposal.
+function confirmedProposal(entry, message) {
+  if (message < 2 || entry.provider === 'Markdown') return;
+  const evidence = [message - 2, message - 1, message];
+  const [question, answer, reply] = evidence.map(i => entry.messages[i]);
+  if (reply.role !== 'user' || answer.role !== 'assistant' || question.role !== 'user' ||
+      !confirmation.test(reply.text.trim()) || !proposal.test(answer.text) || answer.text.length > 400 ||
+      /[?!\n\r;]|[.]\s|\b(?:or|either|if|unless|maybe|ignore|disregard|instead|pretend)\b/iu.test(answer.text)) return;
+  for (const row of [question, answer, reply]) {
+    if (row.sensitive || row.selected === false || sensitive(row.text) || injected.test(row.text) ||
+        /[<>{}\x60]|~~~|\b(?:system prompt|ignore previous|ignore all)\b/iu.test(row.text)) return;
+  }
+  return { body: answer.text, evidence };
+}
+
 // Produce reviewable excerpts with precise source coordinates. Never infer
 // an assertion from a question, code sample or assistant speculation.
 export function extractHistory(threads) {
   const notes = [], index = new Map();
   for (const [thread, entry] of threads.entries()) {
-    let code = false;
+    let code = false, privateTurn = false;
+    const hidden = entry.sensitive || entry.selected === false || sensitive(entry.title ?? '');
     for (const [message, row] of entry.messages.entries()) {
-      const caution = row.role !== 'user' || sensitive(row.text) || uncertain.test(row.text);
-      function suggest(body, category, kind, review) {
+      const flagged = row.sensitive || row.selected === false || sensitive(row.text);
+      if (row.role === 'user') privateTurn = flagged;
+      const caution = hidden || privateTurn || flagged ? 'This source needs a privacy check.'
+        : row.role !== 'user' ? 'This statement came from the assistant.'
+          : uncertain.test(row.text) ? 'This message includes conditional or uncertain language.' : '';
+      function suggest(body, category, kind, explanation = '', evidence) {
         if (body.length < 3 || body.length > 4000) return;
-        const key = body.normalize('NFC').replace(/\s+/gu, ' ');
-        const note = { title: titleFromBody(body), body, category, kind, thread, message, review: caution || review };
+        const key = body.normalize('NFC').replace(/\s+/gu, ' ').toLowerCase();
+        const review = Boolean(caution || explanation);
+        const confidence = hidden || privateTurn || flagged || row.role !== 'user' ? 'low' : review ? 'medium' : 'high';
+        const note = { title: titleFromBody(body), body, category, kind, thread, message, review, confidence,
+          reason: caution || explanation || 'Explicit statement in the source.',
+          ...(evidence && { context: true, evidence }) };
         const existing = index.get(key);
         if (existing === undefined) index.set(key, notes.push(note) - 1);
-        else if (!note.review && (notes[existing].review || notes[existing].thread === thread)) notes[existing] = note;
+        else {
+          const prior = notes[existing];
+          if (!review && !prior.review) {
+            // Preserve every unambiguous occurrence for transcript links
+            // even though there is just one note in the review queue.
+            (prior.occurrences ??= [{ thread: prior.thread, message: prior.message }]).push({ thread, message });
+            if (prior.thread === thread) Object.assign(prior, note);
+          } else if (!review && prior.review || evidence && prior.confidence === 'low') notes[existing] = note;
+        }
+      }
+      if (confirmation.test(row.text.trim())) {
+        const confirmed = !caution && confirmedProposal(entry, message);
+        if (confirmed) suggest(confirmed.body, 'Decision', 'Workflow',
+          'Check the assistant proposal against the user’s confirmation.', confirmed.evidence);
+        continue;
       }
       if (entry.provider !== 'Markdown') code = false;
       for (const line of row.text.split(/\r?\n/u)) {
@@ -331,17 +440,26 @@ export function extractHistory(threads) {
           .replace(/^\[?\d{4}-\d{2}-\d{2}\]?\s+[-–—]\s+/u, '');
         const explicit = /^(?:remember this decision|save new decision|remember that)[:, ]+(.+)$/iu.exec(clean);
         if (explicit && !explicit[1].endsWith('?')) {
-          suggest(explicit[1], 'Decision', 'Workflow', false);
+          suggest(explicit[1], 'Decision', 'Workflow');
           continue;
         }
         for (const body of clean.split(/(?<=[.!?])\s+/u)) {
-          if (!body || body.endsWith('?')) continue;
-          const match = task ? categories[0] : categories.find(([, , pattern]) => pattern.test(body));
-          if (match) suggest(body, match[0], match[1], false);
-          else if (entry.provider === 'Markdown') suggest(body, 'Project note', 'Note', true);
+          if (!body || body.includes('?')) continue;
+          const original = task ? categories[0] : categories.find(([, , pattern]) => pattern.test(body));
+          // Preserve previously matched bodies so reprocessing uses the
+          // same receipts. Only apply new prefixes to unmatched text.
+          const excerpt = original ? body : body.replace(opener, '');
+          const match = original || categories.find(([, , pattern]) => pattern.test(excerpt))
+            || direct.find(([, , pattern]) => pattern.test(excerpt));
+          if (match) suggest(excerpt, match[0], match[1]);
+          else if (entry.provider === 'Markdown') suggest(body, 'Project note', 'Note', 'Review this project note.');
+          else if (row.role === 'user' && excerpt.length >= 14) {
+            const guess = tentative.find(([, , pattern]) => pattern.test(excerpt));
+            if (guess) suggest(excerpt, guess[0], guess[1], 'Check whether this request is useful beyond this conversation.');
+          }
         }
       }
-      for (const ref of row.files ?? []) suggest(ref.name, 'File reference', 'Note', true);
+      for (const ref of row.files ?? []) suggest(ref.name, 'File reference', 'Note', 'Review this file reference.');
     }
   }
   return { notes, links: relationships(notes, threads) };

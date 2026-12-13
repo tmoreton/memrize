@@ -10,6 +10,8 @@ Follow the [Claude Code and Codex walkthrough](https://memrize.ai/guides/share-m
 
 Choose **Import / export → AI history** in a destination profile. Review notes from Claude, ChatGPT, Claude Code, Codex or Markdown on your own device. Select conversations, attachments and graph links to keep. See the [history guide](docs/history.md) and [optional continuous sync helper](docs/history-sync.md).
 
+The review dashboard shows withheld messages, possible duplicates, conflicts and suggested links. For [optional on-device AI review](docs/history-sync.md#local-review-with-optional-ollama), the helper can use a locally installed Ollama model to classify user excerpts. You choose which suggestions to save.
+
 ## Files and conversations
 
 Open **Files** in any profile to upload a document, view its revisions, or save a conversation. Link messages to the exact files they used or produced, and connect them to decisions in the graph. File access starts off for every agent. See [capture and cross-agent handoffs](docs/capture.md) and [storage and search limits](docs/storage.md#file-library).

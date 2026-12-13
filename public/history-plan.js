@@ -1,5 +1,8 @@
-import { extractHistory, parseHistory, sensitive } from './history-read.js';
+import { extractHistory, parseHistory, sensitive, privacyReasons, redactForReview } from './history-read.js';
 import { historyName, readEntries } from './history-archive.js';
+
+import { openReview, reviewFormat } from './history-review.js';
+export { compareHistory, reviewFile } from './history-review.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -8,6 +11,14 @@ const modes = ['memories', 'conversations', 'files'];
 
 export async function readHistoryFiles(files) {
   const entries = await readEntries([...files]);
+  if (entries.length === 1 && !entries[0].archive && /\.json$/iu.test(entries[0].name)) {
+    const bytes = entries[0].bytes;
+    if (bytes.length <= 32 * 1024 * 1024 && /^\s*\{/u.test(new TextDecoder().decode(bytes.slice(0, 64)))) {
+      let data;
+      try { data = JSON.parse(new TextDecoder().decode(bytes)); } catch { /* Original loader reports invalid input. */ }
+      if (data?.format === reviewFormat) return openReview(data);
+    }
+  }
   const threads = [], extras = new Map();
   function parse(entry) {
     try {
@@ -59,18 +70,29 @@ function filePlan(f, cache) {
 
 export function planHistory(input, mode = 'memories') {
   if (!modes.includes(mode)) throw new Error('Choose an import mode.');
+  if (input.reviewPlan) return input.reviewPlan;
   const cache = new WeakMap();
+  const analytics = { eligible: 0, withheld: 0, reasons: {} };
   const threads = input.map(thread => {
     const flagged = sensitive(thread.title);
     let excluded = false;
     const messages = thread.messages.map(m => {
-      if (m.role === 'user') excluded = sensitive(m.text);
-      const hidden = flagged || excluded || sensitive(m.text);
-      return { ...m, sensitive: hidden, selected: !hidden, files: (m.files ?? []).map(f => filePlan(f, cache)) };
+      const reasons = privacyReasons(m.text);
+      const inherited = m.role !== 'user' && excluded;
+      if (m.role === 'user') excluded = reasons.length > 0;
+      if (inherited) reasons.push('Reply to a withheld prompt');
+      if (flagged) reasons.push('Private source title');
+      const hidden = reasons.length > 0;
+      analytics[hidden ? 'withheld' : 'eligible']++;
+      for (const key of reasons) analytics.reasons[key] = (analytics.reasons[key] ?? 0) + 1;
+      return { ...m, sensitive: hidden, inherited, reasons, selected: !hidden,
+        files: (m.files ?? []).map(f => filePlan(f, cache)) };
     });
     return { ...thread, messages, sensitive: flagged, selected: !flagged };
   });
-  const { notes, links } = extractHistory(threads);
+  // Never let a hidden excerpt participate in deduplication or graph inference.
+  const safe = threads.map(t => ({ ...t, messages: t.messages.map(m => m.sensitive ? { ...m, text: '', files: [] } : m) }));
+  const { notes, links } = extractHistory(safe);
   for (const note of notes) {
     note.sensitive = threads[note.thread].messages[note.message].sensitive || sensitive(note.body) || sensitive(note.title);
     note.selected = !note.sensitive && !note.review;
@@ -79,8 +101,29 @@ export function planHistory(input, mode = 'memories') {
     link.selected = false;
     link.sensitive = notes[link.from].sensitive || notes[link.to].sensitive;
   }
-  return { mode, threads, notes, links };
+  // A sanitized excerpt is a separate review item. The source message and
+  // its replies remain blocked, even after the user approves the excerpt.
+  const seen = new Set(notes.map(n => normalize(n.body)));
+  for (const [thread, t] of threads.entries()) {
+    if (t.sensitive) continue;
+    for (const [message, m] of t.messages.entries()) {
+      if (!m.sensitive || m.role !== 'user') continue;
+      const text = redactForReview(m.text);
+      if (!text || text === m.text || sensitive(text)) continue;
+      const reduced = { provider: t.provider, title: '', messages: [{ role: 'user', text, at: m.at, files: [] }] };
+      for (const n of extractHistory([reduced]).notes) {
+        const key = normalize(n.body);
+        if (sensitive(n.body) || sensitive(n.title) || seen.has(key)) continue;
+        seen.add(key);
+        notes.push({ ...n, thread, message, selected: false, sensitive: false, review: true, redacted: true,
+          confidence: 'low', reason: 'Check the wording after private details were removed.' });
+      }
+    }
+  }
+  return { mode, threads, notes, links, analytics };
 }
+
+const normalize = text => text.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase();
 
 async function hash(parts) {
   if (!globalThis.crypto?.subtle) throw new Error('Use HTTPS or localhost for history import.');
@@ -105,13 +148,31 @@ function* splitMessage(value) {
   }
 }
 
-export async function applyHistory(plan, send, { active = () => true, progress = () => {}, sync = false } = {}) {
+export async function applyHistory(plan, send, { active = () => true, progress = () => {}, sync = false, merge } = {}) {
   const { mode, notes, threads, links } = plan;
   if (!modes.includes(mode)) throw new Error('Choose an import mode.');
   const counts = { notes: 0, files: 0, messages: 0, links: 0, skipped: 0 };
-  const enabled = t => t.selected && !(sync && t.sensitive);
-  const chosen = notes.filter(n => enabled(threads[n.thread]) && enabled(n) && !(sync && n.review));
-  const selected = mode === 'memories' ? [] : threads.filter(enabled);
+  const enabled = t => t.selected && !t.sensitive;
+  const chosen = notes.filter(n => enabled(threads[n.thread]) && enabled(n) &&
+    !(sync && (plan.bundle || n.review || n.model || n.redacted || n.context || n.merge)));
+  const selected = plan.bundle || mode === 'memories' ? [] : threads.filter(enabled);
+  const targets = new Set(), bodies = new Map(), repeated = new Map();
+  for (const n of chosen) {
+    if (sensitive(n.body) || sensitive(n.title) || (threads[n.thread].messages[n.message].sensitive && !n.redacted)) {
+      throw new Error('Remove private details before saving.');
+    }
+    const key = normalize(n.body);
+    const previous = bodies.get(key);
+    if (previous) {
+      if (previous.merge || n.merge) throw new Error('Review overlapping merges before saving.');
+      repeated.set(n, previous);
+    } else bodies.set(key, n);
+    if (!n.merge) continue;
+    const match = plan.records?.get(key);
+    if (!merge || !n.merge.version || (match && match.id !== n.merge.id) || targets.has(n.merge.id) ||
+        plan.records?.get(normalize(n.merge.body))?.id !== n.merge.id) throw new Error('Review overlapping merges before saving.');
+    targets.add(n.merge.id);
+  }
   const edges = sync ? [] : links.filter(enabled);
   const total = chosen.length + selected.length + edges.length;
   let done = 0;
@@ -125,26 +186,56 @@ export async function applyHistory(plan, send, { active = () => true, progress =
   }
   advance(0);
   const ids = new Map(), references = new Map();
-  for (let start = 0; start < chosen.length; start += 20) {
-    const batch = chosen.slice(start, start + 20);
+  function remember(n, id) {
+    if (!id) return;
+    ids.set(n, id);
+    for (const ref of n.occurrences ?? [n]) {
+      const message = threads[ref.thread].messages[ref.message];
+      if (!references.has(message)) references.set(message, new Set());
+      references.get(message).add(id);
+    }
+  }
+  const pending = [];
+  for (const n of chosen) {
+    if (repeated.has(n)) continue;
+    if (!active()) throw new Error('Import stopped. Retry to continue.');
+    if (n.merge) {
+      const key = JSON.stringify([n.merge.id, n.title, n.kind, n.body]);
+      if (n.committed && n.committed !== key) throw new Error('Reopen the review to change a completed merge.');
+      if (!n.committed) {
+        const id = await merge(n.merge, n);
+        if (id !== n.merge.id) throw new Error('Review the merge target.');
+        n.committed = key;
+        counts.merged = (counts.merged ?? 0) + 1;
+      } else counts.skipped++;
+      remember(n, n.merge.id);
+    } else if (n.duplicate && normalize(n.body) === normalize(n.duplicate.body)) {
+      remember(n, n.duplicate.id);
+      counts.reused = (counts.reused ?? 0) + 1;
+    } else {
+      pending.push(n);
+      continue;
+    }
+    advance(1);
+  }
+  for (let start = 0; start < pending.length; start += 20) {
+    const batch = pending.slice(start, start + 20);
     const response = await post({ action: 'notes', notes: batch.map(n => {
       const parent = threads[n.thread];
       return { title: n.title, body: n.body, kind: n.kind, provider: parent.provider, at: parent.messages[n.message].at };
     }) });
     counts.notes += response.added;
     counts.skipped += batch.length - response.added;
-    batch.forEach((n, i) => {
-      const id = response.ids[i];
-      if (!id) return;
-      ids.set(n, id);
-      const message = threads[n.thread].messages[n.message];
-      if (!references.has(message)) references.set(message, new Set());
-      references.get(message).add(id);
-    });
+    batch.forEach((n, i) => remember(n, response.ids[i]));
     advance(batch.length);
   }
+  for (const [n, first] of repeated) {
+    remember(n, ids.get(first));
+    counts.skipped++;
+    advance(1);
+  }
   for (const edge of edges) {
-    const from = ids.get(notes[edge.from]), to = ids.get(notes[edge.to]);
+    const from = ids.get(notes[edge.from]), to = edge.existing?.id ?? ids.get(notes[edge.to]);
     if (from && to && from !== to) {
       const { added } = await post({ action: 'link', from, to, type: edge.type });
       counts.links += added;
@@ -170,7 +261,7 @@ export async function applyHistory(plan, send, { active = () => true, progress =
       const memoryIds = [...(references.get(m) ?? [])].slice(0, 12);
       const files = [];
       if (mode === 'files') for (const f of m.files) {
-        if (!enabled(f) || !f.available) continue;
+        if (!f.selected || !f.available || (f.sensitive && (sync || f.text != null || sensitive(f.name)))) continue;
         if (files.length >= 12) throw new Error('Select at most 12 files for each message.');
         if (!uploaded.has(f.bytes)) {
           const result = await post({ action: 'file', provider, at: m.at, name: f.name,

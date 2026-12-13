@@ -42,6 +42,27 @@ node scripts/history-sync.mjs \
 
 The helper checks for changed sources every 30 seconds. Use `--interval 120` to change this to two minutes. To run on a schedule, have a scheduler invoke the same one-time command with `--apply` and absolute paths under the same user. Keep one process per configuration. **Ctrl+C** stops the watcher. **Revoke** in Agent connections prevents future writes. Removing a local source does not remove its imported copies.
 
+## Local review with optional Ollama
+
+Run the following from a fresh Memrize source download. Choose a new JSON path in a private folder outside your project and session folders. The destination must not already exist. The review reads existing history regardless of checkpoints, requires no connection file, and never uploads or changes the sync cursor.
+
+```sh
+mkdir -p "$HOME/.memrize"
+node scripts/history-sync.mjs --project "$HOME/Code/my-app" \
+  --source "$HOME/.claude/projects" --source "$HOME/.codex/sessions" \
+  --review "$HOME/.memrize/review.json"
+```
+
+For optional AI classification, start Ollama with a local GGUF text model that supports structured output. Use `ollama list` to find its name. Repeat the command with a new output path and add `--model qwen3:1.7b --limit all` if that model is installed. The default is 32 ranked passages. A numeric limit can range from 1 to 2,048. Use `all` for every eligible passage. Large scans can take several minutes.
+
+The helper sends small batches of eligible user excerpts to `127.0.0.1:11434`. It skips sensitive turns, code and likely instructions, checks local weight metadata, rejects cloud aliases and redirects, and has no external model fallback. Use a trusted local installation. The model chooses categories for original passages. It cannot author memories, call tools or approve writes. Model classifications may be wrong.
+
+Open **Import / export → AI history** on the destination profile and select the review JSON by itself. It contains proposed text, source positions, dates and aggregate counts. It omits raw transcripts, private paths, credentials detected by the filters and attachments. Review excerpts carefully. No filter detects every secret. Redacted, contextual and model suggestions always require individual approval.
+
+## Reprocess notes
+
+To check previously scanned messages with improved rules, run the original one-time command with `--mode memories --reprocess`. Inspect the local preview and repeat with `--apply` to save eligible notes. The server checks existing text and import receipts, including prior edits and deletions. The command never replays transcripts or attachments and leaves the ongoing sync checkpoint intact. Use a review file first if you need to compare similar wording, conflicting decisions or inferred relationships.
+
 ## Boundaries and checkpoints
 
 - Repeat `--source` for additional folders or files and `--project` for additional working directories. A session directory is searched recursively for JSONL logs, skipping symlinks, hidden folders, `node_modules` and `subagents`. Logs need a working directory within one approved project. A session with missing or mixed project identification is skipped. The helper reads working directory metadata locally. Review the source folders before approving them.

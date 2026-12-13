@@ -19,12 +19,24 @@ Select files together to compare decisions across sessions. Standard ZIP exports
 1. Choose **Memories only** to transfer durable information. For a searchable transcript, choose **Memories and conversations**. To also store selected attachments, choose **Memories, conversations and files**.
 2. In **Sources**, clear conversations you want to leave out. Use the filter to narrow the list. Checked items outside the filter remain included.
 3. Review **Memories**. Local English-language rules extract excerpts for decisions, preferences, facts, requirements, workflows, tasks and file references. Assistant suggestions, uncertain text and possible conflicts need review. A question, a different language or an unusual phrasing can yield no suggestions. You can still import selected messages.
-4. Review **Messages** separately. Clearing a suggested memory leaves its source message selected unless you clear that too. Unchecking the entire source excludes both. Flagged material starts unchecked. Privacy checks can miss sensitive content. Keep private or untrusted content out of shared profiles.
+4. Review **Messages** separately. Clearing a suggested memory leaves its source message selected unless you clear that too. Unchecking the entire source excludes both. Flagged messages and replies to a flagged prompt stay blocked. Privacy checks can miss sensitive content. Keep private or untrusted content out of shared profiles.
 5. For **Files**, choose the matching originals together with the export. Each attachment requires approval, an available copy and a selected message. The importer matches a unique filename, so check the preview carefully. It never follows links or reads a path mentioned in a chat. When the export includes only an extracted text copy it is labeled `.extracted.txt`. An unavailable attachment requires an original copy before it can be transferred.
 6. In **Links**, approve individual relationships between selected notes. A contradiction marks both notes as conflicting. A replacement moves the earlier note to historical recall. Review dates and direction before accepting. You can change these relationships on the graph.
 7. Confirm the destination and choose **Import selected**. The local preview never sends the archive to a model. Hosted saves use the workspace's regular search embeddings. Check the graph, **Search all**, or **Files** after import.
 
 Imported notes, messages and files carry their provider and original date where available. Undated and future entries use the import time. Exact note text is compared after normalizing case and whitespace. Imported messages use their source identity and text. Attachment matching uses filename and content. Edits and deletions in Memrize take precedence over repeated copies. Missing source IDs may require a stable filename and message order across exports.
+
+## Review queues
+
+The browser loads the selected profile's saved notes for comparison. No candidate text is sent for this comparison. The preview shows eligible and withheld message counts. **Why messages were withheld** counts each matching rule, so one message may appear under several reasons.
+
+- **Needs review** includes uncertain statements, assistant excerpts and inferred decisions. Confidence describes the strength of the evidence, not a measured probability. A short confirmation can suggest a decision when the preceding reply contains one clear proposal. Check the original exchange before accepting.
+- **Redacted** shows proposed excerpts with placeholders for removed details. The original flagged message and its replies remain blocked even when you select a redacted memory. Some messages, including likely credentials and private configuration, have no redacted suggestion.
+- **Duplicates** lets you reuse an exact match or compare similar wording. To combine two versions, edit the final text and stage a merge. Importing a staged merge updates the existing note with a version check. If someone changed it, reopen the preview to compare the latest version.
+- **Conflicts** shows potential disagreements with other suggestions and saved notes. Check the source, date and proposed link. An older statement may still apply to another project.
+- **Local AI** shows excerpts from a [private review file](history-sync.md#local-review-with-optional-ollama). Select each suggestion individually. A review file can add memories and approved links only. It cannot restore a transcript or attachments.
+
+Keep review files private. They contain readable excerpts. Open only files you trust and treat imported text as reference material.
 
 ## Limits and recovery
 

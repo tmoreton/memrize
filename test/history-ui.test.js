@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { reviewQueues, stageEdit } from '../public/history-ui.js';
+import { compareHistory, openReview, reviewFormat } from '../public/history-review.js';
+
+const record = { id: 'saved', version: 3, title: 'Workspace', kind: 'Workflow', body: 'We use PostgreSQL.' };
+
+function bundle(items) {
+  const threads = openReview({ format: reviewFormat, analytics: { eligible: 5, withheld: 2 },
+    items: items.map((item, message) => ({
+      provider: 'Codex', role: 'user', source: 0, message, at: null,
+      category: 'Workflow', kind: 'Workflow', confidence: 'medium', ...item,
+    })) });
+  return compareHistory(threads.reviewPlan, [record]);
+}
+
+test('review queues count suggestions needing action without granting approval', () => {
+  const data = bundle([
+    { body: record.body },
+    { body: 'We use PostgreSQL!', model: true },
+    { body: 'We use MySQL.', context: true },
+    { body: 'I prefer a compact layout.', redacted: true },
+  ]);
+  const totals = Object.fromEntries(reviewQueues(data).map(({ key, total }) => [key, total]));
+  assert.deepEqual(totals, { all: 4, review: 3, duplicate: 2, conflict: 1, model: 1, privacy: 1, context: 1, edited: 0 });
+  assert.ok(data.notes.every(n => !n.selected));
+  assert.ok(data.links.every(link => !link.selected));
+});
+
+test('merging stages one versioned update and resets affected link approvals', () => {
+  const data = bundle([{ body: 'We use MySQL.' }, { body: 'We use SQLite.' }]);
+  const link = data.links.find(l => l.existing && l.from === 0);
+  link.selected = true;
+  const [note, other] = data.notes;
+  stageEdit(data, note, '  We migrated to MySQL.  ', 'Workflow', [record], record);
+  assert.equal(note.merge, record);
+  assert.equal(note.body, 'We migrated to MySQL.');
+  assert.equal(note.title, record.title);
+  assert.equal(note.selected, true);
+  assert.equal(note.conflict, undefined);
+  assert.equal(link.selected, false);
+  assert.equal(record.body, 'We use PostgreSQL.');
+  assert.throws(() => stageEdit(data, other, 'We migrated to SQLite.', 'Workflow', [record], record), /another merge/);
+  assert.equal(other.selected, false);
+});
+
+test('editing rejects sensitive text, duplicate notes and stale merges before changing selection', () => {
+  const data = bundle([{ body: 'We use MySQL.' }, { body: 'A second suggestion.' }]);
+  const [note] = data.notes;
+  const edit = (value, merge) => stageEdit(data, note, value, 'Fact', [record], merge);
+  assert.throws(() => edit('My password is unsafe.'), /sensitive/);
+  assert.throws(() => edit('a  second suggestion.'), /Another suggestion/);
+  assert.throws(() => edit('WE USE postgresql.'), /already saved/);
+  assert.throws(() => edit('Updated workflow.', { ...record, version: 1 }), /unavailable/);
+  assert.throws(() => edit(' '), /4,000/);
+  assert.equal(note.selected, false);
+  assert.equal(note.body, 'We use MySQL.');
+  edit('I work on the support team.');
+  assert.equal(note.kind, 'Fact');
+  assert.equal(note.title, note.body);
+  assert.equal(note.selected, true);
+  assert.equal(note.edited, true);
+  assert.equal(note.merge, undefined);
+});

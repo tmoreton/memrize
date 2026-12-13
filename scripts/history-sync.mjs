@@ -7,17 +7,22 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { parseHistory, sensitive } from '../public/history-read.js';
-import { planHistory, applyHistory } from '../public/history-plan.js';
+import { planHistory, applyHistory, reviewFile } from '../public/history-plan.js';
+import { suggestLocal } from './history-model.mjs';
 
 const help = `Usage: node scripts/history-sync.mjs --connection FILE --project DIR --source PATH
   [--mode memories|conversations|files] [--files SUBFOLDER] [--include-existing]
-  [--apply] [--watch] [--interval SECONDS]
+  [--apply] [--watch] [--interval SECONDS] [--reprocess]
+  node scripts/history-sync.mjs --project DIR --source PATH --review NEW.json
+  [--model LOCAL_OLLAMA_MODEL] [--limit PASSAGES]
 
 Repeat --project and --source to approve multiple folders. Sources are session
 directories (.jsonl only) or explicit .jsonl, export .json, AGENTS.md, CLAUDE.md
 or MEMORY.md files. Use --files only with files mode. The default is an offline
 preview. --apply saves a checkpoint. The first run leaves existing messages
-alone unless you specify --include-existing. Stop watching with Ctrl+C.`;
+alone unless you specify --include-existing. Stop watching with Ctrl+C.
+--review uses all eligible history without a connection or checkpoint changes.
+--reprocess checks previous notes again, in memories mode only.`;
 const hash = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const mime = new Map([['.txt', 'text/plain'], ['.md', 'text/markdown'], ['.csv', 'text/csv']]);
 const privateName = /secret|credential|passwd|password|token|private|auth|keychain|id_rsa|(?:agents|claude|memory)\.md$/iu;
@@ -36,12 +41,26 @@ async function options() {
   let args;
   try {
     args = parseArgs({ options: { connection: field, project: list, source: list, mode: field, files: field,
-      'include-existing': flag, watch: flag, apply: flag, interval: field, help: flag } }).values;
+      'include-existing': flag, watch: flag, apply: flag, interval: field, help: flag,
+      review: field, model: field, limit: field, reprocess: flag } }).values;
   } catch { throw new SyncError(help); }
   if (args.help) return;
   args.mode ??= 'memories';
   args.interval = Number(args.interval ?? 30);
-  check(args.connection && args.project?.length && args.source?.length && ['memories', 'conversations', 'files'].includes(args.mode), help);
+  check((args.connection || args.review) && args.project?.length && args.source?.length && ['memories', 'conversations', 'files'].includes(args.mode), help);
+  if (args.review) {
+    check(!args.apply && !args.watch && !args.connection && !args.reprocess && args.mode === 'memories' &&
+      /\.json$/iu.test(args.review), 'Choose a new private review JSON path without a connection, watch or apply.');
+  } else check(args.model === undefined && args.limit === undefined, 'Local models require --review.');
+  if (args.limit !== undefined) {
+    if (args.limit !== 'all') args.limit = Number(args.limit);
+    check(args.model && (args.limit === 'all' || Number.isInteger(args.limit) && args.limit > 0 && args.limit <= 2048),
+      'Use --model and a limit of 1–2048 passages or all.');
+  }
+  if (args.reprocess) {
+    check(!args.watch && args.mode === 'memories', 'Reprocessing requires a single memories-only run.');
+    args['include-existing'] = true;
+  }
   check(!args.watch || args.apply, 'Use --watch with --apply after reviewing a preview.');
   check(Number.isInteger(args.interval) && args.interval >= 2 && args.interval <= 86400, 'Use an interval from 2 to 86400 seconds.');
   check(args.mode === 'files' ? args.files && safeFolder(args.files) : args.files === undefined,
@@ -156,6 +175,7 @@ function projectFor(projects, path, text) {
     let row;
     try { row = JSON.parse(line); }
     catch { if (i === lines.length - 1) break; return; }
+    if (row?.type === 'session_meta' && row.payload?.source?.subagent != null) return;
     const cwd = row?.cwd ?? (['session_meta', 'turn_context'].includes(row?.type) && row.payload?.cwd);
     if (!cwd) continue;
     if (typeof cwd !== 'string' || !isAbsolute(cwd)) return;
@@ -236,7 +256,50 @@ async function prepare(args, path, threads, project, prior, started) {
   return { seen, stats, plan };
 }
 
+async function localReview(args) {
+  const dest = join(await realpath(dirname(resolve(args.review))), basename(args.review));
+  check((await lstat(dirname(resolve(args.review)))).isDirectory() &&
+    !args.sources.some(s => s.directory ? inside(s.path, dest) : s.path === dest) &&
+    !args.projects.some(p => inside(p.root, dest)), 'Keep reviews outside projects and source folders.');
+  const threads = [], walked = new Set();
+  let ignored = 0, size = 0;
+  for (const source of args.sources) {
+    for await (const file of discover(source.path, source.directory)) {
+      if (walked.has(file)) continue;
+      walked.add(file);
+      const text = await readText(file, 64 * 1024 * 1024).catch(() => undefined);
+      if (!text || !projectFor(args.projects, file, text)) { ignored++; continue; }
+      let parsed;
+      try { parsed = parseHistory(basename(file), text); } catch { ignored++; continue; }
+      for (const thread of parsed) {
+        for (const m of thread.messages) {
+          m.files = [];
+          size += m.text.length;
+          check(size <= 64 * 1024 * 1024, 'Review fewer sessions at a time.');
+        }
+        threads.push(thread);
+      }
+    }
+  }
+  check(threads.length, 'No readable conversations in the selected projects.');
+  const plan = planHistory(threads);
+  if (args.model) {
+    try {
+      const notes = await suggestLocal(plan.threads, { model: args.model, limit: args.limit, existing: plan.notes,
+        progress: ({ completed, total }) => console.log('Local model', completed, 'of', total) });
+      plan.notes.push(...notes);
+    } catch { throw new SyncError('Local classification failed. Check the installed Ollama model or omit --model for rules only.'); }
+  }
+  const review = reviewFile(plan);
+  await writeFile(dest, JSON.stringify(review), { flag: 'wx', mode: 0o600 }).catch(() => {
+    throw new SyncError('Choose a new review file in a writable private folder.');
+  });
+  console.log('Private review ready', JSON.stringify({ ...review.analytics, ignored, suggestions: review.items.length,
+    model: review.items.filter(n => n.model).length, redacted: review.items.filter(n => n.redacted).length }));
+}
+
 async function run(args) {
+  if (args.review) return localReview(args);
   const client = await connection(args);
   const scope = hash('history-sync-v1', client.target, args.projects.map(p => p.root).sort(),
     args.sources.map(s => s.path).sort(), args.mode, args.files);
@@ -268,7 +331,7 @@ async function run(args) {
         if (walked.has(file)) continue;
         walked.add(file);
         const id = hash(file);
-        const prior = state.files[id];
+        const prior = args.reprocess ? undefined : state.files[id];
         const stat = await lstat(file);
         const stamp = hash(stat.ino, stat.mtimeMs, stat.ctimeMs, stat.size, !!args['include-existing']);
         if (prior?.stamp === stamp) continue;
@@ -302,7 +365,7 @@ async function run(args) {
       }
     }
     const changed = !state.started || Object.keys(updates).length > 0;
-    if (args.apply && changed) {
+    if (args.apply && changed && !args.reprocess) {
       const next = { started: state.started || started, files: { ...state.files, ...updates } };
       const temp = path + '.' + randomUUID();
       await writeFile(temp, JSON.stringify(next), { mode: 0o600, flag: 'wx' });

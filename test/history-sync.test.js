@@ -112,6 +112,21 @@ test('session sync previews offline, remembers the baseline, checks projects and
   if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600);
 });
 
+test('reprocessing bypasses old checkpoints for notes only and leaves the live cursor unchanged', async t => {
+  const { session, project, calls, run } = await fixture(t);
+  await writeFile(session, prompt(project, 'Okay, we use SQLite.'));
+  assert.equal((await run('--apply')).code, 0);
+  const result = await run('--apply', '--reprocess');
+  assert.equal(result.code, 0);
+  assert.deepEqual(calls.map(c => c.action), ['status', 'status', 'notes']);
+  assert.equal(calls.at(-1).notes[0].body, 'we use SQLite.');
+  assert.equal((await run('--apply')).code, 0);
+  assert.equal(calls.at(-1).action, 'status');
+  assert.equal((await run('--apply', '--reprocess', '--mode', 'conversations')).code, 1);
+  assert.equal((await run('--apply', '--model', 'test')).code, 1);
+  assert.equal((await run('--apply', '--review', 'review.json')).code, 1);
+});
+
 test('service sync sends selected messages and only confined files, without embedded data or tool output', async t => {
   const { project, session, home, calls, run, target } = await fixture(t, true);
   const docs = join(project, 'docs');

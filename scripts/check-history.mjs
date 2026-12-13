@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { applyHistory, planHistory, readHistoryFiles } from '../public/history-plan.js';
+import { applyHistory, compareHistory, planHistory, readHistoryFiles, reviewFile } from '../public/history-plan.js';
 
 // For an unmailed synthetic account with an empty file library.
 export async function checkHistory({ api, path, origin, writerId, writerToken, reader }) {
@@ -48,6 +48,22 @@ export async function checkHistory({ api, path, origin, writerId, writerToken, r
     assert.deepEqual(conversation.messages[0].memoryIds, [id]);
     assert.equal(conversation.messages[0].files[0].id, [...files][0]);
     assert.equal(conversation.messages[0].createdAt, Date.parse(when));
+    const local = planHistory([{ provider: 'Codex', title: 'Synthetic', key: 'local', messages: [
+      { role: 'user', key: 'a', text: 'Okay, we use cobalt for the harbor lettering.', at: Date.parse(when) },
+      { role: 'user', key: 'b', text: 'I prefer amber headings. See https://example.invalid/hidden', at: Date.parse(when) },
+    ] }]);
+    const review = reviewFile(local);
+    assert.doesNotMatch(JSON.stringify(review), /example\.invalid/u);
+    const fromDisk = await readHistoryFiles([new File([JSON.stringify(review)], 'review.json')]);
+    const selected = compareHistory(planHistory(fromDisk), (await api(path + '/export')).items);
+    assert.equal(selected.notes.find(n => n.duplicate)?.duplicate.id, id);
+    assert.ok(selected.notes.every(n => !n.selected));
+    const cleaned = selected.notes.find(n => n.redacted);
+    assert.ok(cleaned);
+    cleaned.selected = true;
+    assert.equal((await applyHistory(selected, save)).notes, 1);
+    assert.equal((await applyHistory(selected, save)).notes, 0);
+    assert.equal((await api(path + '/conversations')).conversations.length, 1);
     const probe = { action: 'status', mode: 'conversations' };
     await sync(probe, 403);
     await access(true);

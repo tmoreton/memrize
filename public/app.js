@@ -1325,7 +1325,7 @@ $('#import').addEventListener('click', () => {
 $('#import-history').addEventListener('click', () => {
   $('#file-menu').open = false;
   const profile = currentProfile();
-  const cleanup = historyDialog({ ...tools, profile, hosted: app.hosted, filesEnabled: app.files,
+  const cleanup = historyDialog({ ...tools, profile, profileRecords, hosted: app.hosted, filesEnabled: app.files,
     refresh: () => { if (profile.id === app.profileId) return refreshList(); } });
   activeDialog.cleanup = cleanup;
 });
