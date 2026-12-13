@@ -4,8 +4,8 @@ export const siteOrigin = 'https://memrize.ai';
 export const pages = new Map([
   ['/', {
     file: 'landing.html', label: 'memrize.ai',
-    title: 'Shared AI memory for Codex, Claude Code and ChatGPT',
-    description: 'Save a project decision in Claude Code, recall it in Codex and reuse the brief in ChatGPT. Share selected notes through one open-source memory workspace.',
+    title: 'Project memory for Claude Code and Codex',
+    description: 'Save a decision in Claude Code, open it in Codex and check which agent read it. Keep projects separate in an open-source workspace, locally or in the cloud.',
   }],
   ['/integrations', {
     file: 'integrations.html', label: 'Integrations',
@@ -30,12 +30,22 @@ export const pages = new Map([
   ['/guides', {
     file: 'guides.html', label: 'Guides',
     title: 'Shared AI memory guides and project handoffs',
-    description: 'Use saved decisions in ChatGPT, Claude Code and Codex. Learn when to use instruction files, keep client profiles separate and run memory locally.',
+    description: 'Hand off decisions between Claude Code and Codex, review past chats, check agent permissions and keep client projects separate. Run locally or in the cloud.',
   }],
   ['/guides/share-memory-claude-code-codex', {
     file: 'guide-share-memory-claude-code-codex.html', label: 'Transfer a saved note between Codex and Claude Code',
     title: 'Share memory between Codex and Claude Code',
-    description: 'Transfer a saved memory from Codex to Claude Code or back. Start setup in chat, approve access and retrieve the exact note on another computer.',
+    description: 'Hand off a decision from Claude Code to Codex or back. Try the setup prompt and verify which connection opened the exact note in the right profile.',
+  }],
+  ['/guides/agent-data-access', {
+    file: 'guide-agent-data-access.html', label: 'Check what an agent can read',
+    title: 'Agent permissions and data access in Memrize',
+    description: 'Check which notes, files and chats a connected agent can read. Compare local and hosted storage, review auto-save and learn how to revoke access.',
+  }],
+  ['/guides/review-ai-history', {
+    file: 'guide-review-ai-history.html', label: 'Review decisions from Claude Code and Codex sessions',
+    title: 'Import Claude Code and Codex decisions without full chats',
+    description: 'Preview session files locally, select notes and replace an outdated decision. Try two sample chats and check what an agent finds with a history search.',
   }],
   ['/guides/separate-project-memories', {
     file: 'guide-separate-project-memories.html', label: 'Keep memories separate for different clients',
@@ -44,8 +54,8 @@ export const pages = new Map([
   }],
   ['/guides/run-ai-memory-locally', {
     file: 'guide-run-ai-memory-locally.html', label: 'Run a local AI memory workspace',
-    title: 'Run AI agent memory locally on macOS or Linux',
-    description: 'Install memrize.ai on Apple silicon macOS or Linux, connect your coding agent, check that a note survives a restart and back up local memory files.',
+    title: 'Run AI agent memory locally with Docker or Node.js',
+    description: 'Run memrize.ai with Docker on Windows, macOS or Linux, or use Node.js on supported Macs and Linux systems. Test recall after a restart and back up your notes.',
   }],
   ['/guides/share-project-brief-chatgpt-claude-code-codex', {
     file: 'guide-share-project-brief-chatgpt-claude-code-codex.html', label: 'Reuse a project brief across ChatGPT, Claude Code and Codex',
@@ -54,8 +64,8 @@ export const pages = new Map([
   }],
   ['/guides/agents-md-claude-md-handoff-shared-memory', {
     file: 'guide-agents-md-claude-md-handoff-shared-memory.html', label: 'Choose between AGENTS.md, CLAUDE.md, a handoff note and shared memory',
-    title: 'AGENTS.md vs CLAUDE.md vs shared memory',
-    description: 'Decide where to keep repo rules, unfinished work and preferences. Compare AGENTS.md, CLAUDE.md, handoff notes and shared memory with concrete examples.',
+    title: 'AGENTS.md, CLAUDE.md, Codex import or shared memory?',
+    description: 'Choose between repo instructions, a handoff note, Codex /import and shared project memory. See which approach fits the next task in Claude Code or Codex.',
   }],
 ]);
 

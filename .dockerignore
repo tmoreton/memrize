@@ -9,5 +9,7 @@
 !public/*.js
 !public/*.py
 !public/agents.md
+!public/orchard-claude-code.jsonl
+!public/orchard-codex.jsonl
 !public/*.png
 !public/favicon.ico

@@ -7,6 +7,7 @@ import { promptControl } from '../public/setup.js';
 const source = await readFile(new URL('../public/analytics.js', import.meta.url), 'utf8');
 const id = 'G-0123456789';
 const canonical = 'https://memrize.ai/guides';
+const handoff = '/guides/share-memory-claude-code-codex#start-in-your-agent';
 const storageKey = 'memrize.public.analytics.v1';
 
 function visit({ url = canonical, stored, navigator = {}, blocked = false, referrer = '' } = {}) {
@@ -56,10 +57,13 @@ test('no Google request before consent, on decline, or on an unrecognized page o
   assert.equal(page.elements.choice.hidden, false);
   page.copied();
   page.link('/signup');
+  page.link(handoff);
   assert.deepEqual(page.commands(), []);
   assert.deepEqual(page.scripts, []);
   assert.deepEqual(page.cookies, []);
   page.click('decline');
+  page.link(handoff);
+  assert.deepEqual(page.commands(), []);
   assert.equal(page.elements.choice.hidden, true);
   assert.equal(page.scripts.length, 0);
   assert.equal(visit({ stored: page.localStorage.getItem(storageKey) }).elements.choice.hidden, true);
@@ -70,9 +74,36 @@ test('no Google request before consent, on decline, or on an unrecognized page o
     { stored: 'invalid' }, { stored: JSON.stringify({ expires: 1, allow: true }) },
   ]) {
     const other = visit({ stored, ...options });
+    other.link(handoff);
     assert.equal(other.scripts.length, 0);
     assert.deepEqual(other.commands(), []);
   }
+});
+
+test('only the exact ChatGPT source is normalized after consent', () => {
+  const page = visit({ url: canonical + '?utm_source=chatgpt.com&utm_medium=chatgpt.com&utm_campaign=chatgpt.com' });
+  assert.deepEqual(page.commands(), []);
+  page.click('allow');
+  const details = page.commands().find(([type]) => type === 'config')[2];
+  assert.equal(details.campaign_source, 'chatgpt');
+  assert.equal(details.campaign_medium, undefined);
+  assert.equal(details.campaign_name, undefined);
+  assert.equal(details.page_referrer, '');
+  for (const value of ['chatgpt.com.example', 'ChatGPT.com', 'other.example']) {
+    const other = visit({ stored: page.localStorage.getItem(storageKey), url: canonical + '?utm_source=' + value });
+    assert.equal(other.commands().find(([type]) => type === 'config')[2].campaign_source, undefined);
+  }
+});
+
+test('handoff clicks count only the same-site starter link and send no URL or fragment', () => {
+  const page = visit();
+  page.click('allow');
+  for (const link of ['https://elsewhere.example' + handoff, '/guides#start-in-your-agent',
+    '/guides/share-memory-claude-code-codex', '/guides/share-memory-claude-code-codex#verified-handoff',
+    '/guides/share-memory-claude-code-codex?source=other#start-in-your-agent']) page.link(link);
+  assert.ok(!page.commands().some(([type]) => type === 'event'));
+  page.link(handoff);
+  assert.deepEqual(page.commands().filter(([type]) => type === 'event'), [['event', 'handoff_click']]);
 });
 
 test('one page view per opted-in visit, clean attribution, and only known public actions', () => {
@@ -121,6 +152,7 @@ test('withdrawing consent stops events and expires only the GA cookies across op
   second.window.dispatchEvent(Object.assign(new Event('storage'), { key: storageKey }));
   for (const tab of [page, second]) {
     tab.link('/signup');
+    tab.link(handoff);
     tab.copied();
     assert.equal(tab.window['ga-disable-' + id], true);
     assert.equal(tab.commands().at(-1)[2].analytics_storage, 'denied');

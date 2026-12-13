@@ -1,0 +1,2 @@
+{"type":"session_meta","timestamp":"2026-12-08T10:00:00Z","payload":{"id":"orchard-codex","cwd":"/demo/orchard"}}
+{"type":"event_msg","timestamp":"2026-12-08T10:01:00Z","payload":{"type":"user_message","message":"We now use Postgres for the Orchard pilot database."}}

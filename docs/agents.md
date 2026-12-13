@@ -1,6 +1,6 @@
 # Connect your agents
 
-Two agents connected to the same memrize.ai account and profile can read the same saved note across computers. For a new cloud workspace, copy the setup prompt from the [homepage](https://memrize.ai/) into your current chat. The [agent instructions](https://memrize.ai/agents.md) cover coding agents, temporary shell sessions, ChatGPT site tools, remote MCP clients and text-only chats. The dashboard also offers **Agent connections → New connection**.
+Two agents connected to the same memrize.ai account and profile can read the same saved note across computers. [Try a handoff](https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent) or [copy the setup prompt for one agent](https://memrize.ai/#single-agent) into your chat. The [agent instructions](https://memrize.ai/agents.md) cover coding agents, temporary shell sessions, ChatGPT site tools, remote MCP clients and text-only chats. The dashboard also offers **Agent connections → New connection**.
 
 A connection can retrieve older memories that are already saved in the approved profile. To bring earlier chats into that profile, [review and import history](history.md). For ongoing transfers from specific projects on your computer, [set up continuous sync](history-sync.md).
 

@@ -25,7 +25,7 @@ const publicFooter = `<footer class="public-footer">
   <div class="public-wrap public-footer-inner" data-nosnippet>
     <a class="wordmark" href="{{homeUrl}}"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
     <nav aria-label="Explore memrize.ai"><h2>Explore</h2>
-      <a href="/integrations">Integrations</a><a href="/guides">Guides</a><a href="/agents.md">Agent instructions</a></nav>
+      <a href="/integrations">Integrations</a><a href="/guides">Guides</a><a href="/guides/agent-data-access">Agent permissions</a><a href="/agents.md">Agent instructions</a></nav>
     <nav id="public-resources" aria-label="Project resources"><h2>Resources</h2>
       <a href="/llms.txt">Documentation index</a><a href="https://github.com/tmoreton/memrize">Source on GitHub</a><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache 2.0 license</a>
       {{analyticsSettings}}</nav>
@@ -76,7 +76,7 @@ export async function servePublicPage(request, response, path, hosted, origin) {
   if (path === '/agents.md' || path === '/llms.txt') {
     if (!indexableSite) response.setHeader('X-Robots-Tag', 'noindex');
     if (path === '/llms.txt') {
-      const sections = ['# memrize.ai', '> A shared memory workspace for selected notes, preferences and project decisions.',
+      const sections = ['# memrize.ai', '> Open-source project memory for Claude Code and Codex. Each connection can read all notes in its approved profile.',
         '## Start here', '- [Agent setup and MCP tools](' + origin + '/agents.md)'];
       for (const hub of ['/integrations', '/guides']) {
         sections.push('## ' + pages.get(hub).label);

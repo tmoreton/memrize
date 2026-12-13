@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  {{pageMetadata}}
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
+  <link rel="stylesheet" href="/guides.css">
+</head>
+<body class="guides-page">
+  {{publicHeader}}
+  <main id="main" tabindex="-1">
+    <article class="public-wrap guide-layout">
+      <header class="guide-intro">
+        <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
+        <h1>Can I import decisions from Claude Code and Codex without the full chats?</h1>
+        <p>Yes. In memrize.ai, open <strong>Import / export → AI history</strong> and choose <strong>Memories only</strong>. Your browser previews the session files on your device. Select which notes to save without importing the transcripts or attachments. A hosted workspace stores your selected notes and uses embeddings for search.</p>
+      </header>
+      <nav class="guide-contents" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#samples">Download two samples</a></li>
+            <li><a href="#review">Review the change</a></li>
+            <li><a href="#recall">Check both answers</a></li>
+            <li><a href="#handoff">Update a handoff</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="guide-body">
+        <section class="guide-section">
+          <h2 id="samples" tabindex="-1">Which database did the Orchard team choose?</h2>
+          <p>Download both synthetic JSONL files. They contain two statements from a fictional user, a week apart. Keep the files outside the project folder you’ll use for the recall test.</p>
+          <ul>
+            <li><a href="/orchard-claude-code.jsonl" download>Download the Claude Code session</a> — “We chose SQLite for the Orchard pilot database.”</li>
+            <li><a href="/orchard-codex.jsonl" download>Download the Codex session</a> — “We now use Postgres for the Orchard pilot database.”</li>
+          </ul>
+        </section>
+        <section class="guide-section">
+          <h2 id="review" tabindex="-1">Review the change before importing</h2>
+          <ol>
+            <li>Choose an empty profile in <a href="/app">your workspace</a>. Open <strong>Import / export → AI history</strong>, keep <strong>Memories only</strong> selected and choose both sample files together.</li>
+            <li>In <strong>Memories</strong>, check the source, date and wording of each suggestion. Select both notes so you can keep the original decision in history.</li>
+            <li>In <strong>Links</strong>, check that the Postgres note <strong>Supersedes</strong> the SQLite note. Select the link to approve the replacement.</li>
+            <li>Confirm the profile and choose <strong>Import selected</strong>. The summary should show two memories and one link. This saves no messages or files.</li>
+          </ol>
+          <p>With your own sessions, review every selection. The local rules can misread a decision or miss private details. If two projects made different choices, keep the decisions in <a href="/guides/separate-project-memories">separate profiles</a>.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="recall" tabindex="-1">What should a fresh chat find?</h2>
+          <p><a href="/integrations/codex#connect">Connect Codex</a> to the same profile with <strong>Read only</strong> access. Leave file access off. In a fresh chat for each query, ask the agent to call <code>search_memory</code> with the exact wording below and show the profile and matching notes.</p>
+          <dl class="guide-example">
+            <dt>“Which database does the Orchard pilot use?”</dt>
+            <dd>Only the Postgres note appeared.</dd>
+            <dt>“Previous Orchard pilot database”</dt>
+            <dd>Both notes appeared. SQLite was marked superseded.</dd>
+          </dl>
+          <p>These results come from a <time datetime="2026-12-13">December 13, 2026</time> automated test of <a href="https://github.com/tmoreton/memrize/commit/cbec6676016190ced3a8507c8359f9d417c734d8">Memrize revision cbec667</a> using a local SQLite test database and MCP clients. The test simulated approval. A live agent may choose different tools or interpret results differently.</p>
+          <p>To verify what your agent opened, choose <strong>Test recall</strong> on the Postgres note. Paste the prompt into the receiving chat. Check the connection and profile in the dashboard, then compare the agent’s answer with the note.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="handoff" tabindex="-1">What if I already sent the old handoff?</h2>
+          <p>The old note ID still opens the SQLite decision. Prepare a <a href="/guides/share-memory-claude-code-codex#handoff">new handoff</a> from the Postgres note. Update any repository instructions that still point to the old decision.</p>
+        </section>
+        <a class="button primary article-action" href="/guides/run-ai-memory-locally#install">Run Memrize locally</a>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/guides/agent-data-access">What can a connected agent read?</a></li>
+            <li><a href="/guides/share-memory-claude-code-codex">Verify a handoff between Claude Code and Codex</a></li>
+          </ul>
+        </nav>
+      </div>
+    </article>
+  </main>
+  {{publicFooter}}
+</body>
+</html>

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  {{pageMetadata}}
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
+  <link rel="stylesheet" href="/guides.css">
+</head>
+<body class="guides-page">
+  {{publicHeader}}
+  <main id="main" tabindex="-1">
+    <article class="public-wrap guide-layout">
+      <header class="guide-intro">
+        <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
+        <h1>What can a connected AI agent read in memrize.ai?</h1>
+        <p>Each connection can read all notes in the profile you approve, including notes you add later. Access to files and conversations is off by default. To share just one note without connecting an agent, open the note and use <strong>Copy for chat</strong> to paste a snapshot.</p>
+      </header>
+      <nav class="guide-contents" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#permissions">Choose permissions</a></li>
+            <li><a href="#storage">Local and hosted data</a></li>
+            <li><a href="#history">Import and sync</a></li>
+            <li><a href="#files">Files and retention</a></li>
+            <li><a href="#revoke">Revoke access</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="guide-body">
+        <section class="guide-section">
+          <h2 id="permissions" tabindex="-1">Which permissions does a handoff need?</h2>
+          <p>For a first test, create an empty profile. Give Claude Code and Codex separate connections to that profile. A handoff prompt identifies a note. The receiving agent needs your approval to access the profile.</p>
+          <ul>
+            <li><strong>Read only</strong> lets the receiver search and open notes.</li>
+            <li><strong>Read and add</strong> lets the sender save a new decision too.</li>
+            <li><strong>Read, add and edit</strong> also lets the agent change existing notes and link decisions.</li>
+          </ul>
+          <p>Auto-save is off by default when you approve a direct setup request from an agent chat. The <strong>Coding project</strong> form starts with <strong>Read and add</strong> and <strong>Auto-save useful memories</strong> selected. Clear auto-save before approval to skip automatic saves of short facts and preferences. The agent can still save notes with add access.</p>
+          <p>In <a href="/integrations/chatgpt">ChatGPT desktop with site tools</a>, auto-save is preselected. For a lookup, choose <strong>Read only</strong> before sharing. Close the sharing tab to end access.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="storage" tabindex="-1">What leaves my computer?</h2>
+          <p>A <a href="/guides/run-ai-memory-locally">local workspace</a> stores notes and files on your computer. The hosted workspace stores them in the cloud. For search, it uses a model to turn note text, selected file passages and search queries into lists of numbers called embeddings.</p>
+          <p>In either setup, the agent receives the content it retrieves. If it uses a cloud model, that content can reach the model provider.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="history" tabindex="-1">Does connecting an agent import my chats?</h2>
+          <p>No. To review earlier chats, open <strong>Import / export → AI history</strong>. Your browser previews the files on your device. Choose <strong>Memories only</strong> to save selected excerpts without the transcript. Check for private details before choosing <strong>Import selected</strong>. Filters can miss sensitive text. <a href="/guides/review-ai-history">Try a review with two sample sessions</a>.</p>
+          <p><strong>Continuous sync</strong> requires a separate helper on your computer. It sends eligible items to the chosen profile while it runs. Turning off note auto-save does not stop that helper.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="files" tabindex="-1">Which files and conversations can an agent open?</h2>
+          <p>Enabling access under <strong>Files → Access &amp; retention</strong> lets that connection read all files, revisions and saved conversations in the profile. Use <a href="/guides/separate-project-memories">separate profiles for different clients</a>.</p>
+          <p>By default, files stay until you delete them. You can set an expiry for new files. Existing files keep their original expiry dates. Deleting a file removes all its revisions. Delete saved conversations and notes separately.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="revoke" tabindex="-1">How do I stop an agent’s access?</h2>
+          <p>Go to <strong>Agent connections → Manage → Revoke</strong>. This blocks future requests through that connection. Copies already retrieved can remain in chats, downloads or backups.</p>
+          <p>Keep tokens and private connection files out of chats and repositories. If you expose one, revoke that connection. Store downloaded profile backups somewhere private and encrypted. The backup file itself is unencrypted.</p>
+        </section>
+        <a class="button primary article-action" href="/app">Open workspace</a>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/guides/share-memory-claude-code-codex">Verify a handoff between Claude Code and Codex</a></li>
+            <li><a href="/guides/separate-project-memories">Check which profile each project uses</a></li>
+          </ul>
+        </nav>
+      </div>
+    </article>
+  </main>
+  {{publicFooter}}
+</body>
+</html>

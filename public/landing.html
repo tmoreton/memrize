@@ -17,22 +17,24 @@
   <main id="main" tabindex="-1">
     <section class="public-wrap hero" aria-labelledby="headline">
       <div class="hero-copy">
-        <h1 id="headline">Share memory <em>between AI agents.</em></h1>
-        <p>Save a decision in <a href="/integrations/claude-code">Claude Code</a>, recall it in <a href="/integrations/codex">Codex</a> and reuse the brief in <a href="/integrations/chatgpt">ChatGPT</a>. You choose which notes to share through your memrize.ai workspace.</p>
-        <div class="hero-actions" data-nosnippet>
-          <details class="cloud-prompt" id="cloud-prompt-fallback">
-            <summary class="button primary">View and copy setup prompt</summary>
-            <textarea id="cloud-setup-prompt" readonly spellcheck="false" aria-label="Cloud setup prompt">{{cloudPrompt}}</textarea>
-          </details>
-          <a class="button secondary" href="{{cloudStartUrl}}">Open cloud workspace</a>
+        <h1 id="headline">Save a decision in Claude Code. <em>Recall it in Codex.</em></h1>
+        <p>Memrize is an open-source workspace for project memory. See which agent opened a note, keep clients separate and replace old decisions without losing their history.</p>
+        <div class="hero-actions">
+          <a class="button primary" href="/guides/share-memory-claude-code-codex#start-in-your-agent">Try a handoff <span aria-hidden="true">→</span></a>
+          <a class="button secondary" href="/guides/run-ai-memory-locally">Run locally</a>
         </div>
+        <p class="access-note">Each agent can read all notes in the profile you approve. <a href="/guides/agent-data-access">Check permissions</a></p>
       </div>
-      <figure class="note-scene" aria-label="Example project memory shared between Claude Code and Codex">
+      <figure class="note-scene" aria-label="Results of the two-profile handoff test">
         <div class="note-sheet">
-          <div class="note-meta"><span class="note-kind">Saved decision</span><span>Work profile</span></div>
-          <h2>Use pnpm for Orchard</h2>
-          <p>Install dependencies with <code>pnpm install</code> and commit the updated <code>pnpm-lock.yaml</code> file.</p>
-          <div class="note-route"><span>Claude Code</span><span class="route-line" aria-hidden="true"></span><span class="sr-only">to</span><span>Codex</span></div>
+          <div class="note-meta"><span class="note-kind">Verified handoff</span><time datetime="2026-12-10">Dec 10, 2026</time></div>
+          <h2>“What is the launch rehearsal callsign?”</h2>
+          <p>We saved the callsign in Claude Code and asked Codex in a fresh chat. Switching profiles changed the answer.</p>
+          <dl class="profile-results">
+            <div><dt>Juniper studio</dt><dd>Copper Finch</dd></div>
+            <div><dt>Harbor studio</dt><dd>Ivory Harbor</dd></div>
+          </dl>
+          <a href="/guides/share-memory-claude-code-codex#verified-handoff">See the test and receipt <span aria-hidden="true">↗</span></a>
         </div>
       </figure>
     </section>
@@ -42,17 +44,18 @@
         <h2 class="section-title" id="examples-title">What can the next agent recall?</h2>
         <p class="section-intro">Explore three examples of what a fresh chat can retrieve from a saved note.</p>
         <div class="workbench" id="recall-examples">
-          <section id="coding-handoff" class="scenario" data-tab="Coding handoff">
-            <h3>Carry a coding decision into another agent</h3>
+          <section id="coding-handoff" class="scenario" data-tab="Changed decision">
+            <h3>Which database did we finally choose?</h3>
             <div class="conversation">
               <div class="conversation-turn">
-                <h4>Ask Codex</h4>
-                <blockquote>“I’m setting up Orchard. Which package manager did we agree to use?”</blockquote>
+                <h4>Two sessions, a week apart</h4>
+                <blockquote>“We chose SQLite for the Orchard pilot database.”</blockquote>
+                <blockquote>“We now use Postgres for the Orchard pilot database.”</blockquote>
               </div>
               <div class="conversation-turn answer">
-                <h4>From the saved decision</h4>
-                <p>Use pnpm. Run <code>pnpm install</code> and commit the updated lockfile.</p>
-                <a href="/guides/share-memory-claude-code-codex#start-in-your-agent">Try the coding handoff <span aria-hidden="true">→</span></a>
+                <h4>After you approve the replacement</h4>
+                <p>Search returns the Postgres decision. Ask about previous decisions to find the SQLite note too.</p>
+                <a href="/guides/review-ai-history">Try it with two sample chats <span aria-hidden="true">→</span></a>
               </div>
             </div>
           </section>
@@ -93,28 +96,36 @@
         <h2 class="section-title" id="questions-title">Common questions</h2>
         <details open>
           <summary>What can a connected agent access?</summary>
-          <p>You approve one profile and its permissions. Read-only access lets an agent search and open notes in that profile. Choose read and add when you want the agent to save a new note. You can revoke a connection in your workspace.</p>
+          <p>Give the sender <strong>Read and add</strong> access to save a decision. Give the receiver <strong>Read only</strong> access to the same profile. Each can read every note there. Access to files and conversations is off by default. To share a single snapshot instead, open a note and choose <strong>Copy for chat</strong>.</p>
         </details>
         <details>
           <summary>Can I pick up a chat on another computer?</summary>
-          <p>Ask your first agent to save the decision, summary or next step you want to carry over. Paste its handoff prompt into the other agent with access to the same hosted workspace and profile. It opens that note by ID. Your chat histories stay in their original apps.</p>
+          <p>Ask your first agent to save the decision, summary or next step you want to carry over. Paste its handoff prompt into the other agent with access to the same hosted workspace and profile. It opens the note by ID. A note handoff doesn’t transfer the transcript.</p>
         </details>
         <details>
           <summary>How does ChatGPT read a saved note?</summary>
-          <p>In a browser that supports site tools, approve a profile and keep its sharing tab open for a live lookup. In a text-only chat, open a note and use <strong>Copy for chat</strong> to paste a snapshot. <a href="/guides/share-project-brief-chatgpt-claude-code-codex">See both ChatGPT workflows</a></p>
+          <p>In <a href="/integrations/chatgpt">ChatGPT desktop with site tools</a>, approve a profile and keep its sharing tab open for a live lookup. In a text-only chat, use <strong>Copy for chat</strong> to paste a snapshot. <a href="/guides/share-project-brief-chatgpt-claude-code-codex">See both ChatGPT workflows</a></p>
         </details>
         <details>
-          <summary>What happens after I paste the setup prompt?</summary>
-          <p>Your assistant follows the setup steps its tools support. You sign in and choose what it can access. If the chat cannot connect directly, it can walk you through sharing a single note.</p>
+          <summary>Can I connect just one agent?</summary>
+          <p>Yes. Paste the setup prompt into your agent, then sign in to <a href="{{cloudStartUrl}}">your hosted workspace</a> and approve its access.</p>
+          <div id="single-agent" data-nosnippet>
+            <details class="cloud-prompt" id="cloud-prompt-fallback">
+              <summary class="button secondary">View and copy setup prompt</summary>
+              <textarea id="cloud-setup-prompt" readonly spellcheck="false" aria-label="Cloud setup prompt">{{cloudPrompt}}</textarea>
+            </details>
+          </div>
         </details>
       </section>
       <section class="starting-points" aria-labelledby="guides-title">
         <h2 class="section-title" id="guides-title">Setup guides</h2>
         <ul>
-          <li><a href="/integrations">Choose your agent integration</a></li>
+          <li><a href="/integrations/claude-code">Save a decision in Claude Code</a></li>
+          <li><a href="/integrations/codex">Recall a note in Codex</a></li>
+          <li><a href="/integrations">All agent integrations</a></li>
           <li><a href="/guides/share-memory-claude-code-codex">Share memory between Codex and Claude Code</a></li>
           <li><a href="/guides/agents-md-claude-md-handoff-shared-memory">Compare shared memory, AGENTS.md and CLAUDE.md</a></li>
-          <li><a href="/guides/run-ai-memory-locally">Run AI memory locally on macOS or Linux</a></li>
+          <li><a href="/guides/review-ai-history">Review decisions from past chats</a></li>
           <li><a href="/guides">Browse all guides</a></li>
         </ul>
       </section>

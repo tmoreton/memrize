@@ -24,7 +24,8 @@ function pageDetails() {
   const params = new URLSearchParams(location.search);
   for (const [key, field] of [['utm_source', 'campaign_source'], ['utm_medium', 'campaign_medium'], ['utm_campaign', 'campaign_name']]) {
     const value = params.get(key);
-    if (value && /^[a-z0-9][a-z0-9_-]{0,63}$/iu.test(value)) details[field] = value;
+    if (key === 'utm_source' && value === 'chatgpt.com') details[field] = 'chatgpt';
+    else if (value && /^[a-z0-9][a-z0-9_-]{0,63}$/iu.test(value)) details[field] = value;
   }
   return details;
 }
@@ -107,6 +108,9 @@ function setupAnalytics() {
     const link = event.target.closest('a[href]');
     if (!link) return;
     if (link.origin === location.origin) {
+      if (link.href === location.origin + '/guides/share-memory-claude-code-codex#start-in-your-agent') {
+        gtag('event', 'handoff_click');
+      }
       if (link.pathname === '/signup') gtag('event', 'signup_click');
       if (link.pathname === '/chatgpt') gtag('event', 'chatgpt_setup_click');
       if (link.pathname === '/download/memeriz.zip') gtag('event', 'source_download_click');

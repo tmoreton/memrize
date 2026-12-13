@@ -17,13 +17,14 @@
       <header class="guide-intro">
         <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
         <h1>When should I use AGENTS.md, CLAUDE.md, a handoff note or shared memory?</h1>
-        <p>Keep the repository’s standing instructions in a checked-in instruction file. Put unfinished work in a handoff note that the next session can open. Use a shared memory profile for a preference or decision you want approved agents to retrieve across projects.</p>
+        <p>Keep standing rules in the repository and unfinished work in a handoff note. To move recent Claude Code chats into Codex, try <code>/import</code>. Use a shared profile when both agents need to retrieve the same decision as the project changes.</p>
       </header>
       <nav class="guide-contents" aria-label="On this page">
         <details open>
           <summary>On this page</summary>
           <ul>
-            <li><a href="#choose">Choose where to save it</a></li>
+            <li><a href="#choose">Compare the options</a></li>
+            <li><a href="#import">Import into Codex</a></li>
             <li><a href="#files">Repository rules</a></li>
             <li><a href="#handoff">Task handoffs</a></li>
             <li><a href="#profile">Cross-project decisions</a></li>
@@ -32,16 +33,22 @@
       </nav>
       <div class="guide-body">
         <section class="guide-section">
-          <h2 id="choose" tabindex="-1">Where should this information live?</h2>
+          <h2 id="choose" tabindex="-1">What does the next agent need?</h2>
           <table class="guide-comparison">
-            <thead><tr><th scope="col">Place</th><th scope="col">When to use it</th></tr></thead>
+            <thead><tr><th scope="col">Option</th><th scope="col">When to use it</th></tr></thead>
             <tbody>
               <tr><th scope="row"><code>AGENTS.md</code></th><td>Give agents that load this file a repo-wide test rule. For example, run <code>npm test</code> before changing the renderer.</td></tr>
               <tr><th scope="row"><code>CLAUDE.md</code></th><td>Give Claude Code a specific workflow. For example, open the design notes before editing the renderer.</td></tr>
               <tr><th scope="row">Handoff note</th><td>Tell the next session where to resume. The renderer patch passes unit tests, and the printed layout still needs checking.</td></tr>
+              <tr><th scope="row">Codex <code>/import</code></th><td>Bring recent Claude Code chats and supported project settings into Codex to continue work there.</td></tr>
               <tr><th scope="row">Shared profile</th><td>Give approved agents the same decision across two repos. Use a calm, practical tone in both the Orchard website and its welcome guide.</td></tr>
             </tbody>
           </table>
+        </section>
+        <section class="guide-section">
+          <h2 id="import" tabindex="-1">When is Codex import enough?</h2>
+          <p>If you’re moving work from Claude Code to Codex, enter <code>/import</code> in an idle Codex CLI session. Choose <strong>Claude Code</strong>, then select the recent chats, project files or settings you want to bring over. You can do this without a memrize.ai account. <a href="https://learn.chatgpt.com/docs/import">Check OpenAI’s import options and limits</a></p>
+          <p>If you keep switching between tools and need only the current decision, <a href="#profile">connect both to a shared profile</a>. You can also <a href="#handoff">write a short handoff</a> when the next agent only needs to finish a task.</p>
         </section>
         <section class="guide-section">
           <h2 id="files" tabindex="-1">Use the repository for standing rules</h2>
@@ -54,10 +61,11 @@
         </section>
         <section class="guide-section">
           <h2 id="profile" tabindex="-1">Use a profile when a decision crosses checkouts</h2>
+          <p>Each connected agent can read all notes in the approved profile. Use a dedicated profile for decisions these projects share. <a href="/guides/agent-data-access">Review agent permissions</a></p>
           <p>Suppose the Orchard website and welcome guide live in separate repositories. In your Orchard profile, choose <strong>New memory</strong>, enter the tone decision from the table, and choose <strong>Save memory</strong>. Run <strong>Coding project</strong> setup in each checkout, select the same profile, and give each agent <strong>Read only</strong> access.</p>
           <p>Open fresh chats in the two checkouts and ask “What tone did Orchard choose for its website and welcome guide? Look up the saved decision in memrize.ai.” Each should retrieve the calm, practical tone. Use <strong>Test recall</strong> on the saved note to verify which connection opened it. If a client needs different rules, connect that client’s checkout to a separate profile. <a href="/guides/separate-project-memories">How to keep client projects separate</a></p>
         </section>
-        <a class="button primary article-action" href="/guides/share-memory-claude-code-codex">Try a cross-agent handoff</a>
+        <a class="button primary article-action" href="/guides/share-memory-claude-code-codex#start-in-your-agent">Try a cross-agent handoff</a>
         <nav class="related-reading" aria-label="Related guides">
           <h2>Related guides</h2>
           <ul>

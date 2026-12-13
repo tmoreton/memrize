@@ -269,7 +269,8 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
       controls: [element('strong', { class: 'pairing-code' }, hash.slice(0, 8).toUpperCase()),
         field('Shared profile', select('profileId', profiles, profile ? profiles[0][0] : app.profileId)),
         field('Permission', select('permission', choices, access)),
-        element('p', { class: 'muted' }, session ? 'This temporary session can access the profile for one hour.' : 'This connection lasts 30 days.')],
+        element('p', { class: 'muted' }, 'This connection can read all notes in the selected profile. Auto-save and file access are off by default. ',
+          session ? 'Access lasts one hour.' : 'Access lasts 30 days.')],
       extra: account ? [] : [switchButton],
       action: 'Approve connection', submit: async values => {
         let profileId = values.profileId;
@@ -279,7 +280,10 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
         }
         await api('/agent-setup/approve', 'POST', { client, id, hash, deadline, account, requestedProfile: profile, session,
           profileId, permission: values.permission });
-        dialog({ title: 'Connection approved', description: 'Return to ' + name + ' to finish verification and use your memories.' });
+        const next = values.permission === 'read'
+          ? 'Paste a handoff prompt to open the saved note, then check the answer against the original.'
+          : 'Ask it to save one project decision and prepare a handoff prompt for your other agent.';
+        dialog({ title: 'Connection approved', description: 'Return to ' + name + ' to finish setup. ' + next });
       } });
   }
 
@@ -361,7 +365,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     if (owner !== app.userId || deadline <= Date.now()) return notice('Run setup again from the signed-in workspace.', true);
     const choices = detected.map(({ client, hash }) => permissionField(
       agentClientNames[client] + ' · ' + hash.slice(0, 8).toUpperCase(), client, client + '-auto', true));
-    const details = ['Access lasts 30 days.'];
+    const details = ['Each connected agent can read all notes in this profile for 30 days. Clear auto-save to skip automatic capture of facts and preferences.'];
     if (detected.some(agent => agent.client === 'claude')) details.push('Connecting Claude Code turns off its optional usage metrics and error reporting for this checkout.');
     dialog({ title: 'Link ' + project, description: 'Match the codes shown during setup, then choose what each agent can do.',
       controls: [field('Shared profile', select('profileId', profileOptions(), profileId)), ...choices,

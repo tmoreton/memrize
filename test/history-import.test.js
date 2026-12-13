@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { CreateTableCommand, DeleteTableCommand, DynamoDBClient } from '@aws-sdk/client-dynamodb';
@@ -64,6 +65,27 @@ test('ZIP review keeps sensitive turns, conflicts, links and attachments off by 
   assert.doesNotMatch(JSON.stringify(posts), /password|Private answer|Palette|archive/iu);
   for (const bad of [archive('../conversations.json'), archive('conversations.json', 10), archive('conversations.json', 1e9),
     archive('conversations.json', undefined, 123), new File(['no'], 'broken.zip')]) await assert.rejects(readHistoryFiles([bad]));
+});
+
+test('the public Orchard samples require review and preserve the old decision for historical searches', async t => {
+  const { store, profile } = local(t);
+  const files = await Promise.all(['orchard-claude-code.jsonl', 'orchard-codex.jsonl'].map(async name =>
+    new File([await readFile(new URL('../public/' + name, import.meta.url))], name)));
+  const plan = planHistory(await readHistoryFiles(files), 'memories');
+  assert.deepEqual(plan.notes.map(n => n.selected), [false, false]);
+  assert.deepEqual(plan.links.map(link => [link.type, link.selected]), [['supersedes', false]]);
+  for (const note of plan.notes) note.selected = true;
+  plan.links[0].selected = true;
+  const counts = await applyHistory(plan, data => historyImport(store, profile, data));
+  assert.deepEqual(counts, { notes: 2, links: 1, messages: 0, files: 0, skipped: 0 });
+  const search = query => store.listMemories(profile.id, { query, limit: 10, offset: 0 }).items;
+  const current = search('Which database does the Orchard pilot use?');
+  assert.equal(current.length, 1);
+  assert.match(current[0].preview, /Postgres/u);
+  const previous = search('Previous Orchard pilot database');
+  assert.equal(previous.length, 2);
+  const old = previous.find(note => note.status === 'superseded');
+  assert.match(store.memory(profile.id, old.id).body, /SQLite/u);
 });
 
 async function verifyImport(store, profile, other) {

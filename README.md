@@ -1,13 +1,21 @@
 # memrize.ai
 
-Save a project decision in Claude Code and recall it in Codex. Each agent gets its own connection to the same profile.
+Memrize is an open-source project memory workspace for Claude Code and Codex. Save a decision in one agent, check which agent opened it and replace outdated guidance while keeping its history.
 
-**[Open a cloud workspace](https://memrize.ai/signup)** · **[Run with Docker](#run-with-docker)** · **[Run locally with Node.js](#run-locally)** · **[Develop](#development)**
+**[Try a handoff](https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent)** · **[Open a cloud workspace](https://memrize.ai/signup)** · **[Docker](#run-with-docker)** · **[Node.js](#run-locally)** · **[Develop](#development)**
+
+## What did the next agent read?
+
+In a [local handoff test](https://memrize.ai/guides/share-memory-claude-code-codex#verified-handoff), Claude Code saved a rehearsal callsign that was absent from the checkout. A fresh Codex chat retrieved **Copper Finch**. In a second checkout linked to another profile, the same question returned **Ivory Harbor**. We used **Test recall** to check which connection opened the exact note.
+
+![Verified · Codex · Juniper opened this memory in Juniper studio.](public/recall-receipt.png)
+
+To try a changed decision, [review two sample sessions](https://memrize.ai/guides/review-ai-history) without importing your own history.
 
 ## Connect an agent
 
-1. [Copy the cloud setup prompt](https://memrize.ai/) into your agent chat, or open **Agent connections → New connection** in your workspace.
-2. Confirm the account, profile and permissions. Choose **Read only** for recall or **Read and add** to save notes. File access is off by default. Enabling it shares all files and conversations in that profile.
+1. [Copy the cloud setup prompt](https://memrize.ai/#single-agent) into your agent chat, or open **Agent connections → New connection** in your workspace.
+2. Confirm the account, profile and [permissions](https://memrize.ai/guides/agent-data-access). Each agent can read all notes in its approved profile. Choose **Read only** for recall or **Read and add** to save notes. File access is off by default. Enabling it shares all files and conversations in that profile.
 3. Choose **Test memory** and paste the question into a fresh chat. For a second agent, repeat setup with the same account and profile.
 
 Open **Agent connections → Manage** to change file access or auto-save, check expiration or revoke a connection.

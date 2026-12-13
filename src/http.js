@@ -56,6 +56,7 @@ const assets = new Map([
   ...staticFiles('css', 'text/css', [
     'account', 'guides', 'history', 'landing', 'public-site', 'styles', 'teams',
   ]),
+  ...staticFiles('jsonl', 'application/x-ndjson', ['orchard-claude-code', 'orchard-codex']),
   ['/email-wordmark.png', ['email-wordmark.png', 'image/png']],
   ['/recall-receipt.png', ['recall-receipt.png', 'image/png']],
   ['/social-preview.png', ['social-preview.png', 'image/png']],

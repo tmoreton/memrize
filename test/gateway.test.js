@@ -118,6 +118,8 @@ test('public search pages are discoverable on the official host and keep session
 
   const guides = [
     '/guides/share-memory-claude-code-codex',
+    '/guides/agent-data-access',
+    '/guides/review-ai-history',
     '/guides/separate-project-memories',
     '/guides/run-ai-memory-locally',
     '/guides/share-project-brief-chatgpt-claude-code-codex',
@@ -206,6 +208,25 @@ test('public search pages are discoverable on the official host and keep session
   assert.equal(titles.size, pages.length);
   assert.equal(descriptions.size, pages.length);
   for (const route of pages.slice(1)) assert.ok(home.body.includes('href="' + route), route);
+  const hero = home.body.match(/<section class="public-wrap hero"[\s\S]*?<\/section>/u)?.[0];
+  const handoff = await get('/guides/share-memory-claude-code-codex');
+  for (const anchor of ['start-in-your-agent', 'verified-handoff']) {
+    assert.ok(hero?.includes('href="/guides/share-memory-claude-code-codex#' + anchor + '"'));
+    assert.ok(handoff.body.includes('id="' + anchor + '"'));
+  }
+  for (const answer of ['Copper Finch', 'Ivory Harbor']) {
+    assert.ok(hero.includes(answer) && handoff.body.includes(answer));
+  }
+  assert.match(hero, /href="\/guides\/agent-data-access"/u);
+  assert.match(hero, /href="\/guides\/run-ai-memory-locally"/u);
+  const history = await get('/guides/review-ai-history');
+  for (const path of ['/orchard-claude-code.jsonl', '/orchard-codex.jsonl']) {
+    assert.ok(history.body.includes('href="' + path + '" download'));
+    const sample = await get(path);
+    assert.equal(sample.statusCode, 200);
+    assert.match(sample.headers['content-type'], /^application\/x-ndjson\b/u);
+    assert.equal(sample.body, await readFile(new URL('../public' + path, import.meta.url), 'utf8'));
+  }
   const social = await get('/social-preview.png');
   assert.equal(social.headers['content-type'], 'image/png');
   const preview = Buffer.from(social.body, 'base64');
@@ -345,8 +366,8 @@ test('handoff commands use the serving workspace and only offer supported setup 
   assert.equal(direct.statusCode, 200);
   assert.ok(direct.body.includes(origin + path + '#start-in-your-agent'));
   assert.equal(direct.body.split(origin + '/connect.py').length - 1, 2);
-  assert.match(direct.body, /codex --profile 'Work' --access write --begin/u);
-  assert.match(direct.body, /claude --profile 'Work' --access read --begin/u);
+  assert.match(direct.body, /claude --profile 'Handoff trial' --access write --begin/u);
+  assert.match(direct.body, /codex --profile 'Handoff trial' --access read --begin/u);
   assert.ok(direct.body.includes('href="https://memrize.ai' + path + '"'));
   assert.doesNotMatch(direct.body, /https:\/\/memrize\.ai\/connect\.py|\{\{|sign-in email/u);
   const dashboard = await requestGuide({ remote: {} });

@@ -18,6 +18,8 @@ assert.match(home, /Create free workspace/u);
 assert.match(home, /href="\/guides"/u);
 assert.match(home, /href="\/integrations"/u);
 assert.match(home, /href="\/agents\.md"/u);
+assert.ok(home.includes('href="/guides/share-memory-claude-code-codex#start-in-your-agent"'));
+assert.ok(home.includes('href="/guides/share-memory-claude-code-codex#verified-handoff"'));
 assert.match(home, /<link rel="icon" href="\/favicon.ico"/u);
 const prompt = home.match(/<textarea id="cloud-setup-prompt"[^>]*>([^<]+)<\/textarea>/u)?.[1];
 assert.ok(prompt?.includes(origin + '/agents.md') && prompt.includes(origin + '/chatgpt') && prompt.includes(origin + '/signup'));
@@ -33,6 +35,8 @@ await check('/', 200, 'HEAD');
 const index = await (await check('/guides', 200)).text();
 const guides = [
   '/guides/share-memory-claude-code-codex',
+  '/guides/agent-data-access',
+  '/guides/review-ai-history',
   '/guides/separate-project-memories',
   '/guides/run-ai-memory-locally',
   '/guides/share-project-brief-chatgpt-claude-code-codex',
@@ -64,6 +68,14 @@ for (const path of guides) {
   assert.match(html, /<h1\b[^>]*>[^?]+\?\s*<\/h1>/u);
   assert.ok(!html.includes('{{'), path);
   await check(path, 200, 'HEAD');
+}
+for (const path of ['/orchard-claude-code.jsonl', '/orchard-codex.jsonl']) {
+  assert.ok(publicPages.get('/guides/review-ai-history').includes('href="' + path + '" download'), path);
+  const sample = await check(path, 200);
+  assert.match(sample.headers.get('content-type'), /^application\/x-ndjson\b/u);
+  const lines = (await sample.text()).trim().split('\n');
+  assert.ok(lines.some(line => line.includes('Orchard pilot database')), path);
+  for (const line of lines) JSON.parse(line);
 }
 for (const path of ['/guides/missing', '/integrations/missing']) {
   const page = await check(path, 404);

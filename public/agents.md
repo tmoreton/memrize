@@ -4,7 +4,7 @@
 
 1. Reuse the intended workspace, account and profile. If the account or profile is ambiguous, ask the user to choose before accessing data.
 2. On MCP, call `search_memory` with `{"query":"memrize setup verification","limit":1}`. Report the returned profile even when results are empty. A successful read verifies the connection. Never create a test note without approval.
-3. Check available tools. Request a new approval only for missing access. Give each agent its own connection to the same profile for handoffs.
+3. Check available tools. Request a new approval only for missing access. Give each agent its own connection to the same profile for handoffs. A connection can read every note in that profile. File access also covers all files and conversations there.
 
 | User goal | Minimum access | Tool to check |
 | --- | --- | --- |
@@ -75,6 +75,8 @@ The owner enables each connection under **Files → Access & retention**.
 ## Public guides
 
 - [Set up a handoff in a coding agent]({{workspaceOrigin}}/guides/share-memory-claude-code-codex#start-in-your-agent)
+- [Check what an agent can read]({{workspaceOrigin}}/guides/agent-data-access)
+- [Review past decisions and replace an outdated note]({{workspaceOrigin}}/guides/review-ai-history)
 - [Choose an integration]({{workspaceOrigin}}/integrations)
 - [Use ChatGPT site tools or copy a saved note]({{workspaceOrigin}}/integrations/chatgpt)
 - [Find a guide by task]({{workspaceOrigin}}/guides)
