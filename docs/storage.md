@@ -12,7 +12,17 @@ DynamoDB stores the text, the last ten revisions, permissions and an embedding f
 
 Stash, Codex and Claude Code use the same scoped Memrize MCP endpoint. Use the [agent setup guide](agents.md) to connect a local machine or a trusted AWS agent. The local Stash installation requires no cloud model.
 
-Both versions use the same text ranking rules. Exact phrases win ties, and common variants such as “sign off” and “approve” can find the same note. Hosted search also retrieves candidates by meaning, so it can recognize additional paraphrases.
+Both versions rank matching words, phrases and common variants such as “sign off” and “approve”. Hosted search requests up to 100 vector matches, loads candidates in groups of 25 and includes up to 32 writes from the last minute. It compares current embeddings to the query to filter weak results. Recency, pinning and confirmed connections can boost relevant matches. Project context adds a single step of confirmed links from up to five leading matches.
+
+## Links, status and upgrades
+
+Existing notes start active with no links. SQLite adds a metadata column on startup. DynamoDB stores the new fields on existing memory items when needed. No separate graph database or backfill is required. Each link is stored at both ends in the same profile. A conditional transaction checks the content and graph revisions before updating both notes. Graph edits leave the text, edit history, timestamps and embedding intact. Deleting a note removes its links from neighbors.
+
+Opening a note or reviewing a save can suggest up to five links using similar notes and recent entries. Hosted suggestions reuse the note's embedding. Shared terms and recognized facts or preferences with different values help identify candidates. These rules can miss conflicts. Suggestions have no effect on status or recall until accepted.
+
+Profile JSON exports use `memeriz.v2`. Import maps the original IDs to the destination notes, including duplicate matches, before restoring selected links and statuses. Older `memeriz.v1` exports still import as notes. Back up the underlying store for full revision history and permissions. After graph writes, use a graph-aware release for recovery. Older code ignores status and can overlook links during deletion.
+
+## Hosted auto-save
 
 Hosted auto-save checks recognized subjects using strongly consistent reads in the workspace table. Saves, imports, edits, undo, and deletions maintain these entries in the memory transaction. New profiles use the index immediately. Older profiles continue checking their existing notes until their backfill completes.
 

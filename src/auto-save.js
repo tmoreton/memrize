@@ -1,4 +1,4 @@
-import { decisionId } from './workspace-records.js';
+import { decisionId, stableId } from './workspace-records.js';
 
 // Apply the default only when creating a connection. Existing grants keep their stored choice.
 export function newConnectionAutoSave(permission, requested = true) {
@@ -37,9 +37,20 @@ export function candidate(statement) {
 
 export const captureId = (profile, entry) => decisionId(profile, { kind: 'auto-save', body: entry.subject });
 
+export const retiredCapture = row => row.status === 'archived' || row.status === 'superseded';
+
+// Keep the original subject ID for new profiles. When an old capture still
+// occupies it, simultaneous retries must choose the same alternate ID.
+export function availableCaptureId(primary, occupied) {
+  let id = primary;
+  for (let slot = 1; occupied(id); slot++) id = stableId([primary, 'capture', slot]);
+  return id;
+}
+
 export function priorCapture(entry, rows, stableId) {
   let duplicate;
   for (const row of rows) {
+    if (retiredCapture(row)) continue;
     const previous = candidate(row.body);
     if (row.id !== stableId && previous?.subject !== entry.subject) continue;
     if (previous?.subject !== entry.subject || previous.value !== entry.value) return { status: 'conflict', id: row.id };

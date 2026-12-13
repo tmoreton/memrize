@@ -1,9 +1,10 @@
-import { embeddings, listVectorMemories, timelineItem, timelineKey } from './vector-memory.js';
-import { candidate, captureId, newConnectionAutoSave, priorCapture } from './auto-save.js';
+import { embeddings, listVectorMemories, loadRows, suggestVectorMemories, timelineItem, timelineKey } from './vector-memory.js';
+import { availableCaptureId, candidate, captureId, newConnectionAutoSave, priorCapture, retiredCapture } from './auto-save.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { GetCommand, PutCommand, QueryCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
 import { stableId, decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, contentKey } from './workspace-records.js';
+import { detachNeighbor, graphFields, neighborIds, validGraphChanges } from './graph-storage.js';
 
 function fields(row) {
   if (!row) return null;
@@ -13,8 +14,21 @@ function fields(row) {
 
 export function visibleMemory(record, includeEditor = false) {
   if (!record) return null;
-  const { pk, sk, embedding, memoryScope, history, editor, autoReceipt, publicationId, agentCoreId, publishedAt, contentDigest, captureSubject, ...memory } = record;
-  return includeEditor ? { ...memory, ...(autoReceipt && { autoReceipt }), lastEditor: editor ?? null } : memory;
+  const { pk, sk, embedding, memoryScope, history, editor, autoReceipt, publicationId, agentCoreId, publishedAt,
+    contentDigest, captureSubject, status, links, graphVersion, ...memory } = record;
+  return { ...memory, ...graphFields(record, includeEditor, includeEditor),
+    ...(includeEditor && { ...(autoReceipt && { autoReceipt }), lastEditor: editor ?? null }) };
+}
+
+// A full-text edit replaces the row. Guard it, graph changes and deletion
+// against both revisions to avoid silently dropping a concurrent link.
+function revisionCheck({ version, createdAt, graphVersion = 0 }) {
+  return {
+    ConditionExpression: '#v = :v AND ' + (graphVersion ? 'graphVersion = :g' : 'attribute_not_exists(graphVersion)')
+      + (createdAt != null ? ' AND createdAt = :created' : ''),
+    ExpressionAttributeNames: { '#v': 'version' },
+    ExpressionAttributeValues: { ':v': version, ...(graphVersion && { ':g': graphVersion }), ...(createdAt != null && { ':created': createdAt }) },
+  };
 }
 
 export const contentDigest = item => createHash('sha256').update(contentKey(item)).digest('hex');
@@ -282,11 +296,15 @@ export class DynamoStore {
 
   async captureCandidates(profileId, subject) {
     const profile = await this.read(profileKey(profileId));
-    const prefix = profile?.captureIndexVersion === captureIndexVersion
-      ? capturePrefix(profileId, subject) : memoryPrefix(profileId);
-    return this.readPrefix(prefix, {
-      ProjectionExpression: '#id, #body', ExpressionAttributeNames: { '#id': 'id', '#body': 'body' },
+    if (profile?.captureIndexVersion !== captureIndexVersion) return this.readPrefix(memoryPrefix(profileId), {
+      ProjectionExpression: '#id, #body, #status', ExpressionAttributeNames: { '#id': 'id', '#body': 'body', '#status': 'status' },
     });
+    // The existing index stores subjects, not lifecycle state. Resolve just
+    // those matches to current notes so a metadata change requires no backfill.
+    const refs = await this.readPrefix(capturePrefix(profileId, subject), {
+      ProjectionExpression: '#id', ExpressionAttributeNames: { '#id': 'id' },
+    });
+    return this.graphRows(profileId, refs.map(row => row.id));
   }
 
   async backfillCaptureIndex(profileId, afterId) {
@@ -324,11 +342,21 @@ export class DynamoStore {
       ExpressionAttributeValues: { ':p': profileId, ':yes': true, ':now': Date.now(), ':w': 'write', ':e': 'edit' } } }] : [];
     const entry = candidate(statement);
     if (!entry) return { status: 'skipped' };
-    const id = captureId(profileId, entry);
-    const existing = await this.memory(profileId, id);
-    const rows = existing ? [existing] : await this.captureCandidates(profileId, entry.subject);
-    const prior = priorCapture(entry, rows, id);
+    const primary = captureId(profileId, entry);
+    const existing = await this.memory(profileId, primary, true);
+    // A restored capture may now share a subject with a newer note. Keep the
+    // direct-read shortcut only for records without lifecycle changes.
+    const rows = existing && !existing.graphVersion && !retiredCapture(existing)
+      ? [existing] : await this.captureCandidates(profileId, entry.subject);
+    if (existing && !rows.some(row => row.id === primary)) rows.push(existing);
+    const prior = priorCapture(entry, rows, primary);
     if (prior) return !checks.length || await this.transact(checks) ? prior : null;
+    const occupied = new Set(rows.map(row => row.id));
+    if (existing) {
+      occupied.add(primary);
+      checks.push({ ConditionCheck: { TableName: this.table, Key: this.key(memoryKey(profileId, primary)), ...revisionCheck(existing) } });
+    }
+    const id = availableCaptureId(primary, key => occupied.has(key));
     const receipt = randomUUID(), now = Date.now();
     const put = this.put(memoryKey(profileId, id), { ...entry.input, id, version: 1, source: 'agent',
       sourceLabel: connection?.label ?? label, createdAt: now, updatedAt: now, autoReceipt: receipt });
@@ -337,7 +365,7 @@ export class DynamoStore {
         if (await this.transact([...checks, put])) return { status: 'saved', id, receipt };
         if (checks.length && !await this.transact(checks)) return null;
         const winner = await this.memory(profileId, id);
-        if (winner) return priorCapture(entry, [winner], id);
+        if (winner) return priorCapture(entry, [winner], id) ?? null;
       } catch (err) {
         if (!err.CancellationReasons?.some(r => r.Code === 'TransactionConflict') || attempt === 3) throw err;
       }
@@ -347,7 +375,7 @@ export class DynamoStore {
   }
 
   undoCapture(profileId, id, receipt) {
-    return this.deleteMemory(profileId, id, receipt);
+    return !!receipt && this.deleteMemory(profileId, id, receipt);
   }
 
   async revokeRemoteConnection(id, now) {
@@ -379,6 +407,10 @@ export class DynamoStore {
     return { items: rows.map(row => summarizeMemory(visibleMemory(row, options.includeEditor))), nextOffset };
   }
 
+  suggestMemories(profileId, id) {
+    return suggestVectorMemories(this, profileId, id);
+  }
+
   async exportPage(profileId, after) {
     const { Items, LastEvaluatedKey } = await this.client.send(new QueryCommand({
       TableName: this.table, ConsistentRead: true, Limit: 50,
@@ -386,11 +418,36 @@ export class DynamoStore {
       ExpressionAttributeValues: { ':pk': this.pk, ':prefix': memoryPrefix(profileId) },
       ...(after ? { ExclusiveStartKey: this.key(memoryKey(profileId, after)) } : {}),
     }));
-    const items = Items.map(row => visibleMemory(fields(row)));
+    const items = Items.map(row => ({ ...visibleMemory(row), ...graphFields(row, true) }));
     return { items: items.filter(Boolean), next: LastEvaluatedKey?.sk.slice(memoryPrefix(profileId).length) ?? null };
   }
 
   async memory(profileId, id, includeEditor = false) { return visibleMemory(await this.read(memoryKey(profileId, id)), includeEditor); }
+
+  async graphRows(profileId, ids) {
+    const keys = [...new Set(ids)].map(id => memoryKey(profileId, id));
+    const rows = await loadRows(this, profileId, keys);
+    return keys.map(key => visibleMemory(rows.get(key), true)).filter(Boolean);
+  }
+
+  graphWrite(profileId, row) {
+    const check = revisionCheck(row);
+    return { Update: { TableName: this.table, Key: this.key(memoryKey(profileId, row.id)), ...check,
+      UpdateExpression: 'SET #status = :status, #links = :links, graphVersion = :next',
+      ExpressionAttributeNames: { ...check.ExpressionAttributeNames, '#status': 'status', '#links': 'links' },
+      ExpressionAttributeValues: { ...check.ExpressionAttributeValues, ':status': row.status, ':links': row.links,
+        ':next': (row.graphVersion ?? 0) + 1 } } };
+  }
+
+  async updateGraph(profileId, changes, auth) {
+    const connection = auth?.connection;
+    if (auth && (connection?.permission !== 'edit' || connection.profileId !== profileId)) return false;
+    const rows = await this.graphRows(profileId, changes.map(row => row.id));
+    if (!validGraphChanges(changes, new Map(rows.map(row => [row.id, row])))) return false;
+    const writes = changes.map(row => this.graphWrite(profileId, row));
+    if (connection) writes.push(this.connectionCheck(connection));
+    return this.transact(writes);
+  }
 
   async history(profileId, id) {
     const row = await this.read(memoryKey(profileId, id));
@@ -423,6 +480,15 @@ export class DynamoStore {
   importIndex(profileId) {
     return this.readPrefix(memoryPrefix(profileId), { ProjectionExpression: 'id, #kind, #title, #body',
       ExpressionAttributeNames: { '#kind': 'kind', '#title': 'title', '#body': 'body' } });
+  }
+
+  async importMapping(profileId, items) {
+    const ids = new Map();
+    for (const row of await this.importIndex(profileId)) {
+      const key = contentKey(row);
+      if (!ids.has(key)) ids.set(key, row.id);
+    }
+    return items.map(item => ids.get(contentKey(item)) ?? null);
   }
 
   stashCursor(profile, id) { return this.read('STASH_IMPORT#' + profile + '#' + id); }
@@ -474,14 +540,18 @@ export class DynamoStore {
     return (await this.transact([this.put(memoryKey(profileId, id), memory)])) ? memory : null;
   }
 
-  async writeRemoteMemory(connection, { deduplicate, ...input }, memoryId) {
-    const now = Date.now();
-    const check = { ConditionCheck: {
+  connectionCheck(connection, now = Date.now()) {
+    return { ConditionCheck: {
       TableName: this.table, Key: this.key(remoteKey(connection.id)),
       ConditionExpression: 'attribute_not_exists(revokedAt) AND expiresAt > :now AND #permission = :permission AND profileId = :profile',
       ExpressionAttributeNames: { '#permission': 'permission' },
       ExpressionAttributeValues: { ':now': now, ':permission': connection.permission, ':profile': connection.profileId },
     } };
+  }
+
+  async writeRemoteMemory(connection, { deduplicate, ...input }, memoryId) {
+    const now = Date.now();
+    const check = this.connectionCheck(connection, now);
     if (memoryId) {
       if (connection.permission !== 'edit') return null;
       return this.editMemory(connection.profileId, memoryId, input, now, connection.label, [check]);
@@ -502,10 +572,8 @@ export class DynamoStore {
     if (!row || row.version !== input.version) return null;
     const memory = { ...visibleMemory(row), ...input, updatedAt: now, version: input.version + 1 };
     const history = priorVersions(row.history ?? [], snapshot(row, row.editor));
-    const put = this.put(key, { ...memory, history, editor });
-    put.Put.ConditionExpression = '#version = :version';
-    put.Put.ExpressionAttributeNames = { '#version': 'version' };
-    put.Put.ExpressionAttributeValues = { ':version': input.version };
+    const put = this.put(key, { ...memory, ...graphFields(row, true, true), history, editor });
+    Object.assign(put.Put, revisionCheck(row));
     return await this.transact([...checks, put], row) ? memory : null;
   }
 
@@ -513,10 +581,14 @@ export class DynamoStore {
     const key = this.key(memoryKey(profileId, id));
     const row = await this.read(key.sk);
     if (!row || (receipt && row.version !== 1)) return false;
-    return this.transact([{ Delete: { TableName: this.table, Key: key,
-      ConditionExpression: '#v = :v' + (receipt ? ' AND autoReceipt = :receipt' : ''),
-      ExpressionAttributeNames: { '#v': 'version' },
-      ExpressionAttributeValues: { ':v': row.version, ...(receipt && { ':receipt': receipt }) } } },
+    const check = revisionCheck(row);
+    if (receipt) {
+      check.ConditionExpression += ' AND autoReceipt = :receipt';
+      check.ExpressionAttributeValues[':receipt'] = receipt;
+    }
+    const neighbors = await this.graphRows(profileId, neighborIds(row));
+    return this.transact([{ Delete: { TableName: this.table, Key: key, ...check } },
+      ...neighbors.map(peer => this.graphWrite(profileId, detachNeighbor(peer, id))),
       { Delete: { TableName: this.table, Key: this.key(timelineKey(profileId, row)) } },
       ...this.captureIndexWrites(profileId, row, null)]);
   }

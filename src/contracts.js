@@ -11,6 +11,17 @@ export const password = z.string().min(12).max(128);
 export const secret = z.string().regex(/^[\w-]{43}$/);
 export const query = text(200).refine(value => /[\p{L}\p{N}]/u.test(value), 'Enter a word or number.');
 export const kind = z.enum(['Note', 'Preference', 'Fact', 'Workflow']);
+export const memoryStatus = z.enum(['active', 'pinned', 'archived', 'conflicting', 'superseded']);
+export const relationshipType = z.enum(['related_to', 'part_of', 'depends_on', 'supersedes', 'contradicts', 'decided_because']);
+export const relationship = z.strictObject({ from: id, to: id, type: relationshipType });
+export const graphAction = z.discriminatedUnion('action', [
+  relationship.extend({ action: z.enum(['link', 'unlink']) }),
+  z.strictObject({ action: z.literal('status'), status: z.enum(['active', 'pinned', 'archived']) }),
+]);
+export const graphImport = z.strictObject({
+  links: z.array(relationship).max(25),
+  statuses: z.array(z.strictObject({ id, status: z.enum(['pinned', 'archived']) })).max(25),
+}).refine(data => data.links.length + data.statuses.length <= 25, 'Import at most 25 changes at once.');
 export const memoryInput = z.strictObject({ title: text(120), body: text(4_000), kind });
 export const editInput = memoryInput.extend({ version: z.number().int().positive() });
 export const profileInput = z.strictObject({ name: text(40) });
@@ -20,6 +31,7 @@ export const remoteConnectionInput = grantInput.extend({ profileId: id, permissi
   .refine(input => (input.client === 'service') === (input.authentication === 'client_credentials'), 'Choose a supported connection type.');
 
 const fields = {
+  status: memoryStatus.optional(),
   id, title: z.string().min(1).max(120), kind, source: z.enum(['user', 'agent']),
   sourceLabel: z.string().max(254), createdAt: z.number().int(), updatedAt: z.number().int(),
   version: z.number().int().positive(),
@@ -39,7 +51,19 @@ function agentText(value) {
 }
 
 const agentJsonText = limit => z.string().max(limit).overwrite(agentText);
-const agentFields = { id, kind, title: agentJsonText(120) };
+const agentFields = { id, kind, title: agentJsonText(120), status: memoryStatus.optional() };
 export const desktopMemory = z.object({ ...agentFields, body: agentJsonText(4_000) });
 export const desktopSearch = z.object({ profile: z.object({ id, name: agentJsonText(40) }), results: z.array(z.object({ ...agentFields, preview: agentJsonText(320) })).max(20) });
 export const desktopProfile = z.object({ id, name: agentJsonText(40) });
+const linkedMemory = z.object({ ...agentFields, preview: agentJsonText(320) });
+export const neighborhood = z.object({
+  status: memoryStatus,
+  links: z.array(relationship.extend({ memory: linkedMemory })).max(24),
+  suggestions: z.array(z.object({ type: relationshipType, memory: linkedMemory, reason: agentJsonText(200) })).max(5),
+});
+export const relatedOutput = neighborhood.extend({ profile: desktopProfile });
+export const projectOutput = z.object({
+  profile: desktopProfile,
+  results: z.array(linkedMemory).max(20),
+  links: z.array(relationship).max(48),
+});

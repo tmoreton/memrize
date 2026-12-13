@@ -106,6 +106,14 @@ claude mcp add --transport stdio memory-workspace -- node "$PWD/scripts/desktop-
 
 Start a new agent session and ask it to run `search_memory` for a note in the shared profile. The helper is read-only. Run `--login` again when the 30-minute token expires. Use **Access off** in the workspace to revoke desktop access on all computers.
 
+## Recall a decision and its context
+
+With read access, use `get_project_context` with `{"query":"Who approves releases?","limit":6}` to see matching summaries and their directly connected notes. Use `get_memory` for full text. Use `get_related_memories` with a note's `id` to inspect confirmed links and separate suggestions. Links and results stay within the approved profile. Report conflicting guidance for review. Only rely on superseded notes when answering historical questions.
+
+With **Read, add and edit**, a user can authorize `link_memories` with `from`, `to` and `type`. Choose `related_to` or `contradicts` for a symmetric link. For `part_of`, `depends_on` and `decided_because`, the relationship reads from the first note to the second. For example, a release decision depends on an approval checklist. Confirm replacements explicitly and call `supersede_memory` with `previousId` and `replacementId`. Remove links or change a note's status in the dashboard.
+
+Refresh the client's tool list or start a new session after upgrading. For existing Git project hooks, repeat project setup to refresh the installed helper and cached tools. Older hooks still receive the updated search results.
+
 ## Share a Git project between Codex and Claude Code
 
 On the first workspace screen, choose **Coding project**. Open **Other setup options → Copy terminal command** and paste it into Terminal on the computer where you use Codex or Claude Code. Setup uses the current Git checkout. If you open Terminal outside a checkout, drag in your project folder or enter its path when prompted. For another project, open **Agent connections → New connection → Coding project**. Local and hosted workspaces support macOS and Linux with Git, curl, Python 3.9+, and a current Codex or Claude Code CLI.

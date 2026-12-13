@@ -176,6 +176,42 @@ test('project approval installs both native hook configurations and scopes actua
   assert.equal((await toggle(writerId, false)).status, 200);
   await hook('claude', 'I live in Lisbon.');
   assert.equal(store.listMemories(work.id, { query: 'Lisbon', limit: 4, offset: 0 }).items.length, 0);
+  const instruction = 'Remember this decision: Rotate cedar badges every Friday.';
+  assert.match(await hook('claude', instruction), /Decision saved/u);
+  const [decision] = store.listMemories(work.id, { query: 'cedar badges', limit: 1, offset: 0 }).items;
+  const prerequisite = store.createMemory(work.id, { title: 'Reception', body: 'Registration opens in building six.', kind: 'Note' },
+    'user', user.email, Date.now());
+  async function changeGraph(data) {
+    const res = await fetch(origin + '/api/profiles/' + work.id + '/memories/' + decision.id + '/related', {
+      method: 'POST', headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    assert.equal(res.status, 200);
+  }
+  const dependency = { from: decision.id, to: prerequisite.id, type: 'depends_on' };
+  await changeGraph({ action: 'link', ...dependency });
+  const linked = await hook('codex', 'cedar badges');
+  const project = JSON.parse(linked.slice(linked.indexOf('{')));
+  assert.equal(project.profile, work.name);
+  assert.deepEqual(project.notes.map(n => n.id), [decision.id, prerequisite.id]);
+  assert.equal(project.notes[1].excerpt, prerequisite.body);
+  assert.deepEqual(project.links, [dependency]);
+  assert.equal(await hook('codex', 'cedar badges', unrelated), '');
+  async function checkInactive(status) {
+    assert.equal(await hook('codex', 'cedar badges'), '');
+    const message = await hook('claude', instruction);
+    assert.ok(message.includes('This decision is ' + status));
+    assert.ok(message.includes(origin + '/connect#memory=' + work.id + '.' + decision.id));
+    assert.match(message, /restore it/u);
+    assert.doesNotMatch(message, /Decision saved|already saved/u);
+    assert.equal(store.memory(work.id, decision.id).status, status);
+  }
+  await changeGraph({ action: 'status', status: 'archived' });
+  await checkInactive('archived');
+  await changeGraph({ action: 'status', status: 'active' });
+  const replacement = store.createMemory(work.id, { title: 'Updated schedule', body: 'Use monthly rotations.', kind: 'Workflow' },
+    'user', user.email, Date.now());
+  await changeGraph({ action: 'link', from: replacement.id, to: decision.id, type: 'supersedes' });
+  await checkInactive('superseded');
   store.revokeGrant(user.id, req.agents.find(a => a.client === 'codex').id, Date.now());
   assert.equal(await hook('codex', 'How should I install dependencies here?'), '');
   assert.equal((await approve({ ...body, agents: body.agents.filter(a => a.client === 'codex') })).status, 409);

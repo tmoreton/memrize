@@ -103,7 +103,7 @@ try {
   }
   const seededAt = Date.now();
   const config = await api('/config');
-  const readerTools = ['search_memory', 'get_memory', 'prepare_handoff', ...(config.skills ? ['list_skills', 'get_skill'] : [])];
+  const readerTools = ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', ...(config.skills ? ['list_skills', 'get_skill'] : [])];
   assert.deepEqual((await reader.listTools()).tools.map(t => t.name).sort(), readerTools.sort());
   const input = { title: 'My dogs name is Jack', body: 'Initial content.', kind: 'Fact' };
   const added = await writer.callTool({ name: 'remember', arguments: input });
@@ -150,6 +150,28 @@ try {
   assert.equal(edited.memory.version, 3);
   const page = await api(path + '/export');
   assert.equal(page.items.find(m => m.id === id).body, 'Dashboard edit.');
+  const graphPath = path + '/memories/' + id + '/related';
+  const edge = { from: id, to: sample.id, type: 'depends_on' };
+  const linkResult = await writer.callTool({ name: 'link_memories', arguments: edge });
+  assert.ok(linkResult.structuredContent?.ok, 'Edit grant can link two notes');
+  const related = await reader.callTool({ name: 'get_related_memories', arguments: { id: sample.id } });
+  assert.equal(related.structuredContent.links[0].memory.id, id);
+  assert.equal((await other.callTool({ name: 'get_related_memories', arguments: { id } })).isError, true);
+  const project = await reader.callTool({ name: 'get_project_context', arguments: { query: sample.question } });
+  assert.deepEqual(project.structuredContent.links, [edge]);
+  assert.deepEqual((await api(path + '/export')).items.find(m => m.id === id).links, [edge]);
+  await api(graphPath, 'POST', { action: 'unlink', ...edge });
+  await api(graphPath, 'POST', { action: 'status', status: 'archived' });
+  assert.ok(!(await search(reader, input.title)).structuredContent.results.some(row => row.id === id));
+  await api(graphPath, 'POST', { action: 'status', status: 'active' });
+  const superseded = await writer.callTool({ name: 'supersede_memory', arguments: { previousId: id, replacementId: sample.id } });
+  assert.ok(superseded.structuredContent?.ok);
+  assert.equal((await api(graphPath)).status, 'superseded');
+  assert.ok(!(await search(reader, input.title)).structuredContent.results.some(row => row.id === id));
+  assert.equal((await search(reader, 'Previous ' + input.title)).structuredContent.results[0]?.id, id);
+  await api(graphPath, 'POST', { action: 'unlink', type: 'supersedes', from: sample.id, to: id });
+  assert.equal((await api(graphPath)).status, 'active');
+  console.log('Verified graph links, backlinks, permission boundaries, archive, historical recall and restoration.');
   const { user } = await api('/session');
   const clients = ['claude', 'codex'].map(client => {
     const secret = randomBytes(32).toString('base64url');
@@ -195,7 +217,15 @@ try {
   const detail = (await api(path + '/memories/' + captureId)).memory;
   assert.equal(detail.sourceLabel, 'Smoke edit');
   assert.equal(detail.version, 1);
+  const captureGraph = path + '/memories/' + captureId + '/related';
+  await api(captureGraph, 'POST', { action: 'status', status: 'archived' });
+  const replacement = await api(path + '/auto-save', 'POST', { statement: 'I prefer light mode.' });
+  assert.equal(replacement.status, 'saved');
+  assert.notEqual(replacement.id, captureId);
+  await api(captureGraph, 'POST', { action: 'link', type: 'related_to', from: captureId, to: replacement.id });
   await api(path + '/auto-save/' + captureId + '/undo', 'POST', { receipt: detail.autoReceipt });
+  assert.deepEqual((await api(path + '/memories/' + replacement.id + '/related')).links, []);
+  await api(path + '/auto-save/' + replacement.id + '/undo', 'POST', { receipt: replacement.receipt });
   const chat = await api(path + '/auto-save', 'POST', { statement: 'I prefer light mode.' });
   assert.equal(chat.status, 'saved');
   assert.equal((await api(path + '/memories/' + chat.id)).memory.sourceLabel, 'ChatGPT');
@@ -265,6 +295,7 @@ try {
     assert.equal(agentResult.structuredContent?.results[0]?.title, expected, 'MCP: ' + question);
   }
   console.log('Verified all', recallQuestions.length, 'indexed recall questions through the dashboard API and MCP.');
+  assert.deepEqual((await search(evaluator, 'lunar telescope')).structuredContent.results, []);
   const indexTestNotes = new Set();
   cleanup.push(async () => {
     for (const id of indexTestNotes) await api(path + '/memories/' + id, 'DELETE');

@@ -1,12 +1,26 @@
 import { BedrockRuntimeClient, InvokeModelCommand } from '@aws-sdk/client-bedrock-runtime';
 import { BatchGetCommand, QueryCommand, SearchVectorsCommand } from '@aws-sdk/lib-dynamodb';
 import { setTimeout as delay } from 'node:timers/promises';
-import { rankMemories, searchTerms } from './workspace-records.js';
+import { rankMemories, recallEligible, searchTerms, summarizeMemory } from './workspace-records.js';
 
 export const modelId = 'amazon.titan-embed-text-v2:0';
 export const dimensions = 256;
 export const indexName = 'ProfileMemoryVector';
 const recentLimit = 32;
+const candidateWindow = 25;
+const batchSize = 25;
+
+// A graph walk or a search needs the current revision only. Full history for
+// an edit or the history panel is read independently via DynamoStore.read().
+function projection(...extra) {
+  const columns = ['pk', 'sk', 'id', 'title', 'body', 'kind', 'source', 'sourceLabel', 'createdAt', 'updatedAt',
+    'version', 'editor', 'autoReceipt', 'status', 'links', 'graphVersion', ...extra];
+  const names = Object.fromEntries(columns.map(column => ['#' + column, column]));
+  return { ProjectionExpression: Object.keys(names).join(', '), ExpressionAttributeNames: names };
+}
+
+const currentNote = projection();
+const vectorCandidate = projection('embedding');
 
 export function embeddings(client = new BedrockRuntimeClient({})) {
   return async text => {
@@ -27,20 +41,27 @@ export function timelineItem(pk, profile, row) {
     kind: row.kind, version: row.version };
 }
 
-async function loadRows(store, profile, keys) {
+export async function loadRows(store, profile, keys, { includeEmbedding = false } = {}) {
   const prefix = 'MEMORY#' + profile + '#';
   const unique = [...new Set(keys.filter(sk => typeof sk === 'string' && sk.startsWith(prefix)))];
   const rows = new Map();
-  for (let start = 0; start < unique.length; start += 100) {
-    let pending = { [store.table]: { Keys: unique.slice(start, start + 100).map(sk => store.key(sk)), ConsistentRead: true } };
-    for (let attempt = 0; pending[store.table]?.Keys?.length; attempt++) {
-      if (attempt === 6) throw new Error('DynamoDB could not read the memory page.');
-      if (attempt) await delay(25 * 2 ** attempt);
-      const result = await store.client.send(new BatchGetCommand({ RequestItems: pending }));
+  const fields = includeEmbedding ? vectorCandidate : currentNote;
+  for (let start = 0; start < unique.length; start += batchSize) {
+    let pending = unique.slice(start, start + batchSize).map(sk => store.key(sk));
+    let stalls = 0;
+    while (pending.length) {
+      const request = { ...fields, Keys: pending, ConsistentRead: true };
+      const result = await store.client.send(new BatchGetCommand({ RequestItems: { [store.table]: request } }));
       for (const row of result.Responses?.[store.table] ?? []) {
         if (row.pk === store.pk && row.sk.startsWith(prefix)) rows.set(row.sk, row);
       }
-      pending = result.UnprocessedKeys ?? {};
+      // Large notes on the same partition can split a batch across replies.
+      // Back off on stalled reads without counting partial pages as failures.
+      const remaining = result.UnprocessedKeys?.[store.table]?.Keys ?? [];
+      stalls = remaining.length < pending.length ? 0 : stalls + 1;
+      if (stalls >= 6) throw new Error('DynamoDB could not read the memory page.');
+      if (stalls) await delay(25 * 2 ** stalls);
+      pending = remaining;
     }
   }
   return rows;
@@ -73,21 +94,48 @@ export async function listVectorMemories(store, profile, { query, kind, offset, 
     return { rows: refs.slice(0, limit).map(ref => rows.get(ref.memoryKey)).filter(Boolean),
       nextOffset: refs.length > limit ? offset + limit : null };
   }
-  const vector = await store.embed(query);
+  return searchRows(store, profile, { query, kind, offset, limit }, await store.embed(query));
+}
+
+// Opening a saved note reuses the vector calculated when it was written.
+// Suggestions also include recent notes separately in the graph service.
+export async function suggestVectorMemories(store, profile, id) {
+  const key = 'MEMORY#' + profile + '#' + id;
+  const seed = (await loadRows(store, profile, [key], { includeEmbedding: true })).get(key);
+  if (!seed?.embedding?.length || !recallEligible(seed, false)) return [];
+  const query = seed.title + '\n' + seed.body;
+  const { rows } = await searchRows(store, profile, { query, offset: 0, limit: 21 }, seed.embedding, false);
+  return rows.filter(row => row.id !== id && recallEligible(row, false)).slice(0, 20)
+    .map(({ id, title, body, kind, status }) => summarizeMemory({ id, title, body, kind, status }));
+}
+
+async function searchRows(store, profile, { query, kind, offset, limit }, vector, includeRecent = true) {
   const [hits, recent] = await Promise.all([
     store.client.send(new SearchVectorsCommand({ TableName: store.table, IndexName: indexName, SearchVector: vector,
-      TopK: Math.min(100, offset + limit + 1), SearchConditionExpression: '#scope = :scope' + (kind ? ' AND #kind = :kind' : ''),
+      // The index projects keys only. Read current note bodies in bounded
+      // windows below, even when the caller only wants three results.
+      TopK: 100, SearchConditionExpression: '#scope = :scope' + (kind ? ' AND #kind = :kind' : ''),
       ExpressionAttributeNames: { '#scope': 'memoryScope', ...(kind && { '#kind': 'kind' }) },
       ExpressionAttributeValues: { ':scope': store.pk + '#' + profile, ...(kind && { ':kind': kind }) } })),
-    timeline(store, profile, kind, 0, recentLimit, Date.now() - 60000),
+    includeRecent ? timeline(store, profile, kind, 0, recentLimit, Date.now() - 60000) : [],
   ]);
-  const hitsKeys = (hits.SearchResults ?? []).map(hit => hit.Item).filter(item => item?.pk === store.pk).map(item => item.sk);
-  const rows = await loadRows(store, profile, [...hitsKeys, ...recent.map(ref => ref.memoryKey)]);
-  const candidates = [...rows.values()].filter(row => !kind || row.kind === kind);
-  // Re-read current revisions and include recent committed writes while the vector index catches up.
-  const exact = rankMemories(candidates, searchTerms(query), query);
+  const keys = [...new Set((hits.SearchResults ?? []).filter(hit => hit.Item?.pk === store.pk).map(hit => hit.Item.sk))];
+  const fresh = new Set(recent.map(ref => ref.memoryKey));
+  const terms = searchTerms(query);
   const similarity = row => row.embedding?.reduce((sum, n, i) => sum + n * vector[i], 0) ?? 0;
-  const semantic = candidates.map(row => ({ row, score: similarity(row) })).sort((a, b) => b.score - a.score);
-  const ordered = [...new Set([...exact, ...semantic.map(hit => hit.row)])];
+  const ordered = [];
+  // Rerank fixed windows so a later page cannot move an unseen candidate
+  // ahead of a result already shown. Include unindexed writes exactly once.
+  for (let start = 0; start < keys.length || start === 0; start += candidateWindow) {
+    const batch = keys.slice(start, start + candidateWindow).filter(key => !fresh.has(key));
+    if (start === 0) batch.push(...fresh);
+    const rows = await loadRows(store, profile, batch, { includeEmbedding: true });
+    const candidates = [...rows.values()].filter(row => !kind || row.kind === kind);
+    ordered.push(...rankMemories(candidates, terms, query, similarity));
+    // A full window of weak hits can hide an exact match in the next one.
+    // Only stop when we know whether there is another page. Suggestions
+    // never paginate and only use the closest window of neighbors.
+    if (ordered.length > offset + limit || !includeRecent) break;
+  }
   return { rows: ordered.slice(offset, offset + limit), nextOffset: offset + limit < ordered.length ? offset + limit : null };
 }

@@ -1,14 +1,21 @@
-import { candidate, captureId, newConnectionAutoSave, priorCapture } from './auto-save.js';
+import { availableCaptureId, candidate, captureId, newConnectionAutoSave, priorCapture } from './auto-save.js';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, candidateTerms, searchTerms, rankMemories } from './workspace-records.js';
+import { detachNeighbor, graphFields, neighborIds, validGraphChanges } from './graph-storage.js';
 
 const memoryColumns = `m.id, m.title, memory_body(m.profile_id, m.stash_ref, m.body) AS body, m.kind, m.source, m.source_label AS sourceLabel,
-  m.created_at AS createdAt, m.updated_at AS updatedAt, m.version`;
+  m.created_at AS createdAt, m.updated_at AS updatedAt, m.version, m.graph`;
 const grantColumns = `g.id, g.profile_id AS profileId, g.label, g.auto_save AS autoSave, CASE WHEN g.can_edit = 1 THEN 'edit' ELSE g.permission END AS permission, g.created_at AS createdAt,
   g.expires_at AS expiresAt, g.revoked_at AS revokedAt, g.last_search AS lastSearchAt, g.last_lookup AS lastLookupAt, g.last_memory AS lastLookupId, g.sample_search AS sampleSearchAt, g.sample_id AS sampleSearchId`;
+
+function readMemory(row, includeLinks = false, includeVersion = false) {
+  if (!row) return row;
+  const { graph, ...memory } = row;
+  return graph ? { ...memory, ...graphFields(JSON.parse(graph), includeLinks, includeVersion) } : memory;
+}
 
 export class Store {
   constructor(path, notes = null) {
@@ -105,6 +112,9 @@ export class Store {
       }
       if (!this.db.prepare('PRAGMA table_info(memories)').all().some(column => column.name === 'history')) {
         this.db.exec("ALTER TABLE memories ADD COLUMN history TEXT NOT NULL DEFAULT '[]'; ALTER TABLE memories ADD COLUMN edited_by TEXT;");
+      }
+      if (!this.db.prepare('PRAGMA table_info(memories)').all().some(column => column.name === 'graph')) {
+        this.db.exec('ALTER TABLE memories ADD COLUMN graph TEXT');
       }
     });
     this.db.function('memory_body', (profile, ref, body) => {
@@ -269,17 +279,48 @@ export class Store {
       const candidates = this.notes ? this.db.prepare(`SELECT ${columns} FROM memories m ${where}`).all(...parameters) : this.db.prepare(`SELECT ${columns} FROM memories m ${where}
         AND m.rowid IN (SELECT rowid FROM memory_fts WHERE memory_fts MATCH ?)`)
         .all(...parameters, candidateTerms(terms).map(term => `"${term}"*`).join(' OR '));
-      rows = rankMemories(candidates, terms, query).slice(offset, offset + limit + 1);
+      rows = rankMemories(candidates.map(row => readMemory(row, true)), terms, query).slice(offset, offset + limit + 1);
     } else {
       rows = this.db.prepare(`SELECT ${columns} FROM memories m ${where}
-        ORDER BY m.updated_at DESC, m.id DESC LIMIT ? OFFSET ?`).all(...parameters, limit + 1, offset);
+        ORDER BY m.updated_at DESC, m.id DESC LIMIT ? OFFSET ?`).all(...parameters, limit + 1, offset).map(row => readMemory(row));
     }
     return { items: rows.slice(0, limit).map(summarizeMemory), nextOffset: rows.length > limit ? offset + limit : null };
   }
 
   memory(profileId, id, includeEditor = false) {
     const columns = memoryColumns + (includeEditor ? ', m.auto_receipt AS autoReceipt, m.edited_by AS lastEditor' : '');
-    return this.db.prepare(`SELECT ${columns} FROM memories m WHERE m.profile_id = ? AND m.id = ?`).get(profileId, id);
+    const row = this.db.prepare(`SELECT ${columns} FROM memories m WHERE m.profile_id = ? AND m.id = ?`).get(profileId, id);
+    return readMemory(row, includeEditor, includeEditor);
+  }
+
+  metadataRows(profileId, ids) {
+    const get = this.db.prepare('SELECT id, created_at AS createdAt, version, graph FROM memories WHERE profile_id = ? AND id = ?');
+    const rows = new Map();
+    for (const id of ids) {
+      const row = get.get(profileId, id);
+      if (row) rows.set(id, readMemory(row, true, true));
+    }
+    return rows;
+  }
+
+  writeGraph(profileId, changes) {
+    const save = this.db.prepare('UPDATE memories SET graph = ? WHERE profile_id = ? AND id = ?');
+    for (const { id, graphVersion = 0, status, links } of changes) {
+      save.run(JSON.stringify({ graphVersion: graphVersion + 1, status, links }), profileId, id);
+    }
+  }
+
+  updateGraph(profileId, changes, auth) {
+    return this.transaction(() => {
+      if (auth) {
+        const grant = auth.hash && this.grant(auth.hash, Date.now());
+        if (grant?.permission !== 'edit' || grant.profileId !== profileId) return false;
+      }
+      const rows = this.metadataRows(profileId, changes.map(row => row.id));
+      if (!validGraphChanges(changes, rows)) return false;
+      this.writeGraph(profileId, changes);
+      return true;
+    });
   }
 
   createMemory(profileId, input, source, sourceLabel, now, id = randomUUID()) {
@@ -295,7 +336,7 @@ export class Store {
   exportPage(profileId, after) {
     const rows = this.db.prepare(`SELECT ${memoryColumns} FROM memories m
       WHERE m.profile_id = ? AND m.id > ? ORDER BY m.id LIMIT 51`).all(profileId, after || '');
-    const items = rows.slice(0, 50);
+    const items = rows.slice(0, 50).map(row => readMemory(row, true));
     return { items, next: rows.length > items.length ? items.at(-1).id : null };
   }
 
@@ -361,6 +402,12 @@ export class Store {
     });
   }
 
+  importMapping(profileId, items) {
+    const match = this.db.prepare(`SELECT id FROM memories WHERE profile_id = ? AND kind = ? AND title = ?
+      AND memory_body(profile_id, stash_ref, body) = ? ORDER BY id LIMIT 1`);
+    return items.map(item => match.get(profileId, item.kind, item.title, item.body)?.id ?? null);
+  }
+
   importMemories(profileId, items, preview, actor, now) {
     return this.transaction(() => {
       const exists = this.db.prepare('SELECT 1 FROM memories WHERE profile_id = ? AND kind = ? AND title = ? AND memory_body(profile_id, stash_ref, body) = ? LIMIT 1');
@@ -402,10 +449,13 @@ export class Store {
       }
       const entry = candidate(statement);
       if (!entry) return { status: 'skipped' };
-      const id = captureId(profileId, entry);
-      const rows = this.db.prepare('SELECT id, memory_body(profile_id, stash_ref, body) AS body FROM memories WHERE profile_id = ?').iterate(profileId);
-      const prior = priorCapture(entry, rows, id);
+      const primary = captureId(profileId, entry);
+      const rows = this.db.prepare(`SELECT id, memory_body(profile_id, stash_ref, body) AS body,
+        json_extract(graph, '$.status') AS status FROM memories WHERE profile_id = ?`).iterate(profileId);
+      const prior = priorCapture(entry, rows, primary);
       if (prior) return prior;
+      const occupied = this.db.prepare('SELECT 1 FROM memories WHERE id = ?');
+      const id = availableCaptureId(primary, key => occupied.get(key));
       const receipt = randomUUID();
       this.createMemory(profileId, entry.input, 'agent', label, Date.now(), id);
       this.db.prepare('UPDATE memories SET auto_receipt = ? WHERE id = ?').run(receipt, id);
@@ -414,14 +464,23 @@ export class Store {
   }
 
   undoCapture(profileId, id, receipt) {
-    const deleted = this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ? AND version = 1 AND auto_receipt = ?')
-      .run(profileId, id, receipt).changes > 0;
-    if (deleted) this.collectNotes(profileId);
-    return deleted;
+    return !!receipt && this.deleteMemory(profileId, id, receipt);
   }
 
-  deleteMemory(profileId, id) {
-    const deleted = this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ?').run(profileId, id).changes > 0;
+  deleteMemory(profileId, id, receipt) {
+    const deleted = this.transaction(() => {
+      const row = this.metadataRows(profileId, [id]).get(id);
+      if (!row) return false;
+      const result = receipt
+        ? this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ? AND version = 1 AND auto_receipt = ?').run(profileId, id, receipt)
+        : this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ?').run(profileId, id);
+      if (!result.changes) return false;
+      if (row.links?.length) {
+        const neighbors = this.metadataRows(profileId, neighborIds(row));
+        this.writeGraph(profileId, [...neighbors.values()].map(peer => detachNeighbor(peer, id)));
+      }
+      return true;
+    });
     if (deleted) this.collectNotes(profileId);
     return deleted;
   }

@@ -56,7 +56,11 @@ Choose **Test memory** on a connection and paste the question into a fresh agent
 
 ## Your memories
 
-Open a profile to search, edit, or review previous versions of a memory. Export a profile as Markdown to read it elsewhere, or as JSON to import it into another workspace. Connections have their own permissions and can be revoked from the dashboard.
+Open a profile to search, edit, or review previous versions of a memory. Choose **Memory graph** to explore connections, or open a note and use **Related memories → + Link**. Follow a neighbor to explore its links. Suggested links and possible conflicts need confirmation. Each memory can have up to 24 links within its profile.
+
+Pin a note to favor it among relevant results. Archive it to remove it from recall and use the status filter to find it again. If two instructions disagree, link them with **Contradicts**. When one replaces the other, choose **Supersedes** on the new note and select the old one. Search for “previous package manager” to include earlier decisions. Removing the replacement link brings the old decision back into ordinary recall.
+
+Export a profile as Markdown to read it elsewhere, or as JSON to transfer notes, confirmed links and statuses into another workspace. Connections have their own permissions and can be revoked from the dashboard.
 
 Choose **Import → Stash notes** to bring notes from a native mount into the selected profile. Under **New memory → Type → Skill**, write instructions or upload a standard skill folder. Open a skill in the profile list to browse its versions and files or copy an install command. [Memory and skill storage](docs/storage.md)
 

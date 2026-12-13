@@ -4,12 +4,14 @@ import { agentClientNames, validSessionMode } from '../public/setup.js';
 import { servePublicPage } from './public-pages.js';
 import { siteOrigin } from './public-metadata.js';
 import { importStashNote, stashNoteInput } from './stash-import.js';
+import { changeGraph, importGraph, projectContext, relatedMemories } from './memory-graph.js';
 import { EmailLinkError } from './email-links.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { email, password, secret, id, query, kind, profileInput, memoryInput, editInput, grantInput,
-  desktopMemory, desktopSearch, desktopProfile, searchInput, remoteConnectionInput } from './contracts.js';
+  desktopMemory, desktopSearch, desktopProfile, searchInput, remoteConnectionInput,
+  graphAction, graphImport, neighborhood, projectOutput, relatedOutput } from './contracts.js';
 import { LOCAL_HOST } from './local-config.js';
 import { token, digest, verifyPassword, hashPassword, browserToken, agentToken, sessionCookie,
   SESSION_SECONDS, INVITE_MS, GRANT_MS } from './security.js';
@@ -30,6 +32,7 @@ const assets = new Map([
   ['/chatgpt', ['chatgpt.html', 'text/html; charset=utf-8']],
   ['/chatgpt.js', ['chatgpt.js', 'text/javascript; charset=utf-8']],
   ['/memory-text.js', ['memory-text.js', 'text/javascript; charset=utf-8']],
+  ['/memory-graph.js', ['memory-graph.js', 'text/javascript; charset=utf-8']],
   ['/skill-bundle.js', ['skill-bundle.js', 'text/javascript; charset=utf-8']],
   ['/site-tools.js', ['site-tools.js', 'text/javascript; charset=utf-8']],
   ['/setup.js', ['setup.js', 'text/javascript; charset=utf-8']],
@@ -208,6 +211,14 @@ async function serveDesktopApi(request, response, url, hosted) {
   const profile = await store.agentProfile();
   assert(profile, 403, 'Share a profile from Agent connections in the workspace first.');
   if (operation === 'profile') return send(response, 200, { profile: desktopProfile.parse(profile) });
+  const related = /^\/api\/agent\/memories\/([^/]+)\/related$/u.exec(url.pathname);
+  if (related || url.pathname === '/api/agent/project-context') {
+    const data = related ? await relatedMemories(store, profile.id, parse(id, related[1]))
+      : await projectContext(store, profile.id, parse(desktopQuery, Object.fromEntries(url.searchParams)));
+    assert(data, 404, 'Memory not found in the shared profile.');
+    assert(await store.recordRead(null, profile.id), 403, 'The shared profile changed.');
+    return send(response, 200, (related ? relatedOutput : projectOutput).parse({ profile, ...data }));
+  }
   if (operation === 'search') {
     const options = parse(desktopQuery, Object.fromEntries(url.searchParams));
     const page = await store.listMemories(profile.id, { ...options, offset: 0 });
@@ -699,6 +710,13 @@ export function createApp(defaultStore, { hosted } = {}) {
             if (id) return send(response, 200, { id, question: recallQuestion });
             offset = page.nextOffset;
           } while (offset !== null);
+          if (!added) {
+            const [sampleId] = await store.importMapping(profileId, [recallSample]);
+            const sample = sampleId && await store.memory(profileId, sampleId);
+            if (['archived', 'superseded'].includes(sample?.status)) {
+              throw new HttpError(409, `The “${recallSample.title}” sample is ${sample.status}. Open it with the status filter and restore it before testing.`);
+            }
+          }
           throw new HttpError(409, 'The sample changed. Try again.');
         }
         if (parts[3] === 'import-stash' && parts.length === 4 && method === 'POST') {
@@ -706,12 +724,33 @@ export function createApp(defaultStore, { hosted } = {}) {
           return send(response, 200, { status: await importStashNote(store, profileId, note, user.email, now) });
         }
         if (parts[3] === 'import' && parts.length === 4 && method === 'POST') {
-          const { memories, preview } = parse(z.strictObject({ preview: z.boolean(), memories: z.array(memoryInput).min(1).max(25) }),
+          const { memories, preview, mapping } = parse(z.strictObject({ preview: z.boolean(), mapping: z.boolean().optional(), memories: z.array(memoryInput).min(1).max(25) }),
             await readJson(request, 512 * 1024));
           const unique = [...new Map(memories.map(item => [contentKey(item), item])).values()];
           const added = await store.importMemories(profileId, unique, preview, user.email, now);
           assert(added !== null, 409, 'Another import is in progress. Retry this file.');
-          return send(response, 200, { added, skipped: memories.length - added });
+          const ids = mapping && !preview ? await store.importMapping(profileId, memories) : undefined;
+          return send(response, 200, { added, skipped: memories.length - added, ids });
+        }
+        if (parts[3] === 'relationships' && parts[4] === 'import' && parts.length === 5 && method === 'POST') {
+          return send(response, 200, await importGraph(store, profileId, parse(graphImport, await readJson(request))));
+        }
+        if (parts[3] === 'project-context' && parts.length === 4 && method === 'GET') {
+          const result = await projectContext(store, profileId, parse(desktopQuery, Object.fromEntries(url.searchParams)));
+          return send(response, 200, projectOutput.parse({ profile, ...result }));
+        }
+        if (parts[3] === 'memories' && parts.length === 6 && parts[5] === 'related') {
+          const memoryId = parse(id, parts[4]);
+          if (method === 'GET') {
+            const data = await relatedMemories(store, profileId, memoryId);
+            assert(data, 404, 'Memory not found.');
+            return send(response, 200, neighborhood.parse(data));
+          }
+          if (method === 'POST') {
+            const result = await changeGraph(store, profileId, memoryId, parse(graphAction, await readJson(request)));
+            assert(result.ok, result.code, result.error);
+            return send(response, 200, result);
+          }
         }
         if (parts[3] === 'memories' && parts.length === 6 && parts[5] === 'history') {
           const memoryId = parse(id, parts[4]);

@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 
 export const DEFAULT_PROFILES = Object.freeze(['Work', 'Personal']);
 
-export function summarizeMemory({ body, ...record }) {
+export function summarizeMemory({ body, links, graphVersion, status, ...record }) {
   const characters = Array.from(body.replace(/\s+/gu, ' '));
   const preview = characters.length > 150 ? `${characters.slice(0, 150).join('')}…` : characters.join('');
-  return { ...record, preview };
+  return { ...record, ...(status && status !== 'active' && { status }), preview };
 }
 
 export function snapshot(memory, editor) {
@@ -34,7 +34,7 @@ export function stableId(parts) {
 }
 
 // Keep tokenization and ordering identical for dashboard searches and agent recall.
-const filler = new Set('a an the and i my me our we you your please tell what whats which who when where how is are was were do does did can could would should to for with of in on at about use using remember have has this that'.split(' '));
+const filler = new Set('a an the and i my me our we you your please tell what whats which who when where why how is are was were do does did can could would should to for with of in on at about use using remember have has this that'.split(' '));
 
 function words(text) {
   return text.normalize('NFD').toLowerCase().replace(/\p{M}/gu, '')
@@ -84,6 +84,17 @@ export function candidateTerms(terms) {
     : (aliases.get(term) ?? [term]).flatMap(variant => variant.split(' '))))];
 }
 
+// “Is used to install” describes current behavior. “We used to install”
+// asks about the past. Keep ordinary subjects such as shell history intact.
+const historyCue = /\b(?:history of|(?:decision|change) history|historical|previous(?:ly)?|formerly|superseded|replaced|(?:we|i|they|you|it) used to|used to be|did (?:we|i|they|you) use to|before(?=\W*$)|(?:mov(?:e|ed)(?: away)?|migrat(?:e|ed)|switch(?:ed)?|chang(?:e|ed)) from)\b/iu;
+export function isHistoricalQuery(query) {
+  return historyCue.test(query);
+}
+
+export function recallEligible(row, historical) {
+  return row.status !== 'archived' && (row.status !== 'superseded' || historical);
+}
+
 export function searchTerms(query) {
   // The prompt hook sends word tokens, so the service name may arrive as "memrize ai".
   const question = query.replace(/^\s*(?:please\s+)?use memrize[.\s]+ai to (?:look up|find|search for|answer this question)\b[\s:,.]*/iu, '')
@@ -93,7 +104,8 @@ export function searchTerms(query) {
     .replace(/\b(who|what) is it for\b/giu, '$1')
     .replace(/\b(who|what|which) needs? to\b/giu, '$1');
   const subject = packageQuestion.test(question);
-  const tokens = phraseTerms(words(subject ? question.replace(packageQuestion, '') : question));
+  const topic = question.replace(historyCue, ' ').trim() || question;
+  const tokens = phraseTerms(words(subject ? topic.replace(packageQuestion, '') : topic));
   const meaningful = tokens.filter(term => !filler.has(term));
   const terms = (meaningful.length || subject ? meaningful : tokens).map(singular);
   if (subject) {
@@ -103,10 +115,19 @@ export function searchTerms(query) {
   return [...new Set(terms)].slice(0, 12);
 }
 
-export function rankMemories(rows, terms, query = '') {
+// Titan v2 produces normalized vectors. Strong matches can stand alone. We
+// require corroborating words for weaker matches and never promote a miss
+// just because a note is new, pinned or connected to a relevant result.
+const semanticThreshold = 0.43;
+const corroboratedThreshold = 0.41;
+
+export function rankMemories(rows, terms, query = '', similarity = () => 0) {
   const queryWords = words(query);
   const phrase = queryWords.length > 1 ? ' ' + queryWords.join(' ') + ' ' : null;
+  const historical = isHistoricalQuery(query);
+  const now = Date.now();
   function relevance(row) {
+    if (!recallEligible(row, historical)) return 0;
     const titleWords = words(row.title);
     const bodyWords = words(row.body);
     const title = phraseTerms(titleWords, true).map(singular);
@@ -129,14 +150,25 @@ export function rankMemories(rows, terms, query = '') {
       if (score) matched++;
       quality += score;
     }
-    if (matched < Math.min(terms.length, Math.max(2, Math.ceil(terms.length * 2 / 3)))) return 0;
+    const lexical = matched > 0 && matched >= Math.min(terms.length, Math.max(2, Math.ceil(terms.length * 2 / 3)));
+    const cosine = Math.min(1, Math.max(0, similarity(row) || 0));
+    if (!lexical && cosine < (quality >= 3 ? corroboratedThreshold : semanticThreshold)) return 0;
     let phraseBonus = 0;
-    if (phrase && (' ' + titleWords.join(' ') + ' ').includes(phrase)) phraseBonus = 2;
+    const titlePhrase = ' ' + titleWords.join(' ') + ' ';
+    if (phrase && (titlePhrase.includes(phrase) || (titleWords.length > 1 && phrase.includes(titlePhrase)))) phraseBonus = 2;
     else if (phrase && (' ' + bodyWords.join(' ') + ' ').includes(phrase)) phraseBonus = 1;
-    return (matched * 100 + quality) * 10 + phraseBonus;
+    const text = (matched * 55 + quality * 3) / Math.max(1, terms.length);
+    const ageDays = Math.max(0, now - (row.updatedAt ?? 0)) / 86_400_000;
+    return text + phraseBonus * 3 + cosine * 20 + (row.status === 'pinned' ? 3 : 0) + 1 / (1 + ageDays / 30);
   }
-  return rows.map(row => ({ row, score: relevance(row) }))
-    .filter(item => item.score > 0)
+  const matches = rows.map(row => ({ row, score: relevance(row) })).filter(item => item.score > 0);
+  const ids = new Set(matches.map(item => item.row.id));
+  for (const item of matches) {
+    // Count a connection once, regardless of the number of edges or cycles.
+    if (item.row.links?.some(link => link.type !== 'contradicts' && link.type !== 'supersedes'
+      && ids.has(link.from === item.row.id ? link.to : link.from))) item.score += 2;
+  }
+  return matches
     .sort((a, b) => b.score - a.score || b.row.updatedAt - a.row.updatedAt || b.row.id.localeCompare(a.row.id))
     .map(item => item.row);
 }

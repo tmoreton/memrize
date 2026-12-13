@@ -4,5 +4,5 @@ The local release uses native Strands Stash notes. The hosted release uses Dynam
 
 ## Rollout
 
-- Validate a hosted pilot with the new release, including publication lag, semantic recall, and recovery from a retried write.
-- Export each existing profile and verify its record count, history, and agent permissions before retiring its previous release.
+- Track indexed recall, weak matches, and suggestion quality with representative project questions.
+- Verify profile isolation, history, and graph round trips when changing the storage format.

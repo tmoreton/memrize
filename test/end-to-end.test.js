@@ -159,7 +159,7 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   const personalAgent = await connect(base, personalGrant.token, 'personal');
   t.after(() => Promise.all([laptop.close(), desktop.close(), personalAgent.close()]));
   assert.deepEqual((await laptop.listTools()).tools.map(tool => tool.name).sort(),
-    ['get_memory', 'get_skill', 'list_skills', 'prepare_handoff', 'search_memory']);
+    ['get_memory', 'get_project_context', 'get_related_memories', 'get_skill', 'list_skills', 'prepare_handoff', 'search_memory']);
   const skill = { name: 'workflow', files: [{ path: 'SKILL.md', data: Buffer.from('---\nname: workflow\ndescription: Test a workflow.\n---\nQA workflow').toString('base64') }] };
   const skillPath = '/profiles/' + work.id + '/skills';
   const pin = await api(skillPath, { ...owner, method: 'POST', body: skill });
@@ -252,6 +252,12 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   assert.equal((await api(samplePath, { ...member, method: 'POST', body: {} })).status, 404);
   const sample = (await api(samplePath, { ...owner, method: 'POST', body: {} })).data;
   assert.equal((await api(samplePath, { ...owner, method: 'POST', body: {} })).data.id, sample.id);
+  const setSampleStatus = status => api(`${workPath}/${sample.id}/related`, { ...owner, method: 'POST', body: { action: 'status', status } });
+  assert.equal((await setSampleStatus('archived')).status, 200);
+  const archived = await api(samplePath, { ...owner, method: 'POST', body: {} });
+  assert.equal(archived.status, 409);
+  assert.match(archived.data.error, /archived.*restore/u);
+  assert.equal((await setSampleStatus('active')).status, 200);
   assert.deepEqual((await search(personalAgent, sample.question)).structuredContent.results, []);
   assert.equal((await search(laptop, sample.question)).structuredContent.results[0].id, sample.id);
   await search(laptop, 'no matches');

@@ -25,12 +25,15 @@ test('an index result must match the authorized owner, profile, and a current re
   const client = { async send(cmd) {
     if (cmd.constructor.name === 'SearchVectorsCommand') {
       assert.equal(cmd.input.ExpressionAttributeValues[':scope'], pk + '#work');
-      assert.equal(cmd.input.TopK, 6);
+      assert.equal(cmd.input.TopK, 100);
       return { SearchResults: [row, { pk: 'USER#other', sk }, { pk, sk: 'MEMORY#personal#one' },
         { pk, sk: 'MEMORY#work#deleted' }].map(Item => ({ Item })) };
     }
     if (cmd.constructor.name === 'QueryCommand') return {};
-    assert.deepEqual(cmd.input.RequestItems.qa.Keys.map(k => k.sk), [sk, 'MEMORY#work#deleted']);
+    const request = cmd.input.RequestItems.qa;
+    assert.deepEqual(request.Keys.map(k => k.sk), [sk, 'MEMORY#work#deleted']);
+    const projected = request.ProjectionExpression.split(/,\s*/u).map(name => request.ExpressionAttributeNames[name]);
+    assert.ok(projected.includes('embedding') && !projected.includes('history'));
     return { Responses: { qa: [row] } };
   } };
   const result = await listVectorMemories(new DynamoStore(client, 'qa', 'test', async () => [1]), 'work',
@@ -51,15 +54,17 @@ test('DynamoDB native vector recall, isolation, edit, history, export, deletion 
     const memory = await store.createMemory(p, input, 'user', 'tester', Date.now() - 120000);
     const distractor = await store.createMemory(p, { title: 'Breakfast', body: 'I like blueberry oatmeal for breakfast.', kind: 'Fact' }, 'user', 'tester', Date.now() - 120000);
     const query = { query: 'Who needs to sign off before releasing software?', offset: 0, limit: 5 };
-    let result;
+    let result, breakfast;
     for (let i = 0; i < 30; i++) {
       result = await store.listMemories(p, query);
-      if (result.items[0]?.id === memory.id) break;
+      breakfast = await store.listMemories(p, { ...query, query: 'breakfast', kind: 'Fact' });
+      if (result.items[0]?.id === memory.id && breakfast.items[0]?.id === distractor.id) break;
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
     assert.equal(result.items[0]?.id, memory.id);
+    assert.deepEqual(breakfast.items.map(m => m.id), [distractor.id]);
     for (const [s, profile] of [[other, p], [store, empty]]) assert.deepEqual((await s.listMemories(profile, query)).items, []);
-    assert.deepEqual((await store.listMemories(p, { ...query, kind: 'Fact' })).items.map(m => m.id), [distractor.id]);
+    assert.deepEqual((await store.listMemories(p, { ...query, kind: 'Fact' })).items, []);
     const agent = await store.createRemoteConnection({ profileId: p, label: 'qa', permission: 'edit', authentication: 'token' }, 'fake', Date.now(), Date.now() + 60000);
     assert.ok(await store.writeRemoteMemory(agent, { ...input, body: 'Three reviewers approve changes.', version: 1 }, memory.id));
     assert.equal(await store.editMemory(p, memory.id, { ...input, version: 1 }, Date.now(), 'qa'), null);

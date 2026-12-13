@@ -23,6 +23,13 @@ test('ready profiles query only the subject, with duplicate and conflict respons
     const profileKey = 'PROFILE#' + profile;
     const stableKey = 'MEMORY#work#' + captureId(profile, candidate(city));
     const store = storeWith((name, input) => {
+      if (name === 'BatchGetCommand') {
+        assert.ok(ready);
+        const key = { pk: owner, sk: 'MEMORY#work#' + memory.id };
+        assert.equal(input.RequestItems.test.ConsistentRead, true);
+        assert.deepEqual(input.RequestItems.test.Keys, [key]);
+        return { Responses: { test: [{ ...key, ...memory }] } };
+      }
       assert.equal(input.ConsistentRead, true);
       if (name === 'GetCommand') {
         assert.equal(input.Key.pk, owner);
@@ -48,6 +55,43 @@ test('an existing automatic record is checked directly, without reading the subj
     return { Item: { ...input.Key, ...memory, id } };
   });
   assert.deepEqual(await store.autoSave(profile, 'I live in Boston.', 'test'), { status: 'conflict', id });
+});
+
+test('an archived or superseded subject can be captured again without modifying the old note', async () => {
+  for (const ready of [false, true]) {
+    const id = captureId(profile, candidate(city));
+    const key = 'MEMORY#work#' + id;
+    const old = { ...memory, pk: owner, sk: key, id, graphVersion: 2, status: 'archived' };
+    const rows = new Map([[key, old]]);
+    let transactions = 0;
+    const store = storeWith((name, input) => {
+      if (name === 'GetCommand') return { Item: input.Key.sk === 'PROFILE#work'
+        ? { id: profile, ...(ready && { captureIndexVersion: 1 }) } : rows.get(input.Key.sk) };
+      if (name === 'QueryCommand') return { Items: ready ? [...rows.values()].map(row => ({ id: row.id })) : [...rows.values()] };
+      if (name === 'BatchGetCommand') return { Responses: { test: input.RequestItems.test.Keys.map(k => rows.get(k.sk)) } };
+      assert.equal(name, 'TransactWriteCommand');
+      const check = input.TransactItems[0].ConditionCheck;
+      assert.equal(check.Key.sk, key);
+      assert.equal(check.ExpressionAttributeValues[':g'], 2);
+      const put = input.TransactItems[1].Put;
+      assert.equal(put.ConditionExpression, 'attribute_not_exists(sk)');
+      assert.notEqual(put.Item.id, id);
+      transactions++;
+      rows.set(put.Item.sk, put.Item);
+      return {};
+    });
+    const next = 'I live in Boston.';
+    const saved = await store.autoSave(profile, next, 'test');
+    assert.equal(saved.status, 'saved');
+    assert.deepEqual(await store.autoSave(profile, next, 'test'), { status: 'duplicate', id: saved.id });
+    old.status = 'superseded';
+    assert.deepEqual(await store.autoSave(profile, city, 'test'), { status: 'conflict', id: saved.id });
+    old.status = 'active';
+    assert.deepEqual(await store.autoSave(profile, next, 'test'), { status: 'conflict', id });
+    rows.delete(key);
+    assert.deepEqual(await store.autoSave(profile, next, 'test'), { status: 'duplicate', id: saved.id });
+    assert.equal(transactions, 1);
+  }
 });
 
 test('edits move subject entries or update them in place, and deletes remove the entry with its memory', async () => {

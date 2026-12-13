@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { desktopMemory, desktopProfile, desktopSearch, id, searchInput } from '../src/contracts.js';
+import { desktopMemory, desktopProfile, desktopSearch, id, searchInput, relatedOutput, projectOutput } from '../src/contracts.js';
 
 const port = 4318;
 const callback = `http://localhost:${port}/callback`;
@@ -187,6 +187,14 @@ async function serve(workspace) {
     description: 'Read one saved memory by ID in the shared profile.',
     inputSchema: z.strictObject({ id }), outputSchema: recordOutput, annotations: readOnly,
   }, ({ id }) => readTool(`memories/${id}`, recordOutput));
+  server.registerTool('get_related_memories', {
+    description: 'Read confirmed links and unconfirmed suggestions for one memory.',
+    inputSchema: z.strictObject({ id }), outputSchema: relatedOutput, annotations: readOnly,
+  }, ({ id }) => readTool(`memories/${id}/related`, relatedOutput));
+  server.registerTool('get_project_context', {
+    description: 'Read relevant memories and their directly linked decisions.',
+    inputSchema: searchInput, outputSchema: projectOutput, annotations: readOnly,
+  }, ({ query, limit }) => readTool(`project-context?${new URLSearchParams({ query, limit })}`, projectOutput));
   await server.connect(new StdioServerTransport());
 }
 

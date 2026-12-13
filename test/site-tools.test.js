@@ -45,7 +45,7 @@ test('ChatGPT reads only the shared profile, stages changes for review, and stop
   assert.ok(onboarding.profiles.find(p => p.id === work.id).chatgptSharedAt);
   assert.equal(onboarding.profiles.find(p => p.id === personal.id).chatgptSharedAt, undefined);
   assert.equal((await accessRows())[0].id, 'chatgpt');
-  assert.deepEqual([...tools.keys()], ['memrize_profile', 'search_memory', 'get_memory', 'prepare_handoff']);
+  assert.deepEqual([...tools.keys()], ['memrize_profile', 'search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context']);
   assert.equal((await tools.get('memrize_profile')({})).profile, work.name);
   const search = await tools.get('search_memory')({ query: 'marker' });
   assert.deepEqual(search.results.map(r => r.id), [saved.id]);
@@ -56,8 +56,34 @@ test('ChatGPT reads only the shared profile, stages changes for review, and stop
   assert.equal(handoff.profile.id, work.id);
   assert.ok(handoff.prompt.includes(saved.id) && !handoff.prompt.includes(note.body));
   await assert.rejects(tools.get('prepare_handoff')({ id: privateNote.id }), /404/u);
+  const linked = store.createMemory(work.id, { title: 'Approver', body: 'Ask Jo for signoff.', kind: 'Workflow' }, 'user', user.email, now);
+  const edge = { from: saved.id, to: linked.id, type: 'depends_on' };
+  const graph = id => '/profiles/' + work.id + '/memories/' + id + '/related';
+  await api(graph(saved.id), 'POST', { action: 'link', ...edge });
+  const related = tools.get('get_related_memories');
+  const project = tools.get('get_project_context');
+  const result = await related({ id: saved.id });
+  assert.equal(result.profile, work.name);
+  assert.deepEqual(result.links, [{ ...edge, memory: {
+    id: linked.id, title: linked.title, kind: linked.kind, preview: linked.body, status: 'active',
+  } }]);
+  assert.equal((await related({ id: linked.id })).links[0].memory.id, saved.id);
+  await assert.rejects(related({ id: privateNote.id }), /404/u);
+  await assert.rejects(related({ id: '../profiles' }), /saved memory/u);
+  await assert.rejects(project({ query: ' ' }), /short search/u);
+  const context = await project({ query: 'marker' });
+  assert.equal(context.profile, work.name);
+  assert.deepEqual(context.links, [edge]);
+  assert.deepEqual(context.results.map(m => m.id), [saved.id, linked.id]);
+  await api(graph(linked.id), 'POST', { action: 'status', status: 'archived' });
+  assert.deepEqual((await project({ query: 'marker' })).results.map(m => m.id), [saved.id]);
+  assert.equal((await related({ id: saved.id })).links[0].memory.status, 'archived');
+  store.deleteMemory(work.id, linked.id);
+  assert.deepEqual((await related({ id: saved.id })).links, []);
   controller.abort();
   await assert.rejects(tools.get('search_memory')({ query: 'marker' }), { name: 'AbortError' });
+  await assert.rejects(related({ id: saved.id }), { name: 'AbortError' });
+  await assert.rejects(project({ query: 'marker' }), { name: 'AbortError' });
   const writable = (await connect(true)).tools;
   await writable.get('draft_memory')({ body: 'second note', kind: 'Note' });
   await writable.get('draft_memory_edit')({ id: saved.id, body: 'new body' });
