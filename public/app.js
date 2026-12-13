@@ -2,12 +2,19 @@ import { skillRows, skillFromText, skillFromFolder, encodeSkillText, decodeSkill
 import { sameCaption, splitSources, titleFromBody } from './memory-text.js';
 import { statuses, memoryGraph, profileExport, planImport, importRelationships } from './memory-graph.js';
 import { memoryMap } from './memory-map.js';
+import { fileWorkspace, fileNodes } from './files.js';
 import { agentClientNames, agentRequest, chatgptPrompt, projectSetup, projectRequest, hostedSetup, pairingRequest, privateFilePrompt, promptControl, recallTestPrompt, serverName } from './setup.js';
 
 const $ = selector => document.querySelector(selector);
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
 const app = { profiles: [], profileId: null, page: 'memories', view: 'graph', items: [], skillPins: [], visibleCount: 16, nextOffset: null, hosted: false, desktop: false, remote: false };
-const map = memoryMap($('#map'), row => row.kind === 'Skill' ? void loadSkill(row.versions, row.selected) : void loadMemory(row.id));
+const files = fileWorkspace({ panel: $('#files-panel'), api, element, button, dialog, field, select, input, copyField,
+  currentProfile, notice, downloadFile, loadMemory, open: openFile });
+const map = memoryMap($('#map'), row => {
+  if (row.resource) return openFile(row.resource);
+  if (row.kind === 'Skill') return void loadSkill(row.versions, row.selected);
+  void loadMemory(row.id);
+});
 let invitation = new URLSearchParams(location.hash.slice(1)).get('invite');
 let activeDialog;
 let searchTimer;
@@ -102,6 +109,7 @@ async function openWorkspace(user) {
   $('#avatar').textContent = user.email.slice(0, 2).toUpperCase();
   $('#invite-nav').hidden = user.role !== 'admin';
   $('#connections-nav').hidden = app.hosted && !app.desktop && !app.remote;
+  $('#files-view').hidden = !app.files;
   $('#auth').hidden = true;
   $('#workspace').hidden = false;
   notice('');
@@ -169,14 +177,20 @@ function resetView() {
   app.listKey = null;
   app.graphPages = 4;
   app.statusEnd = 0;
+  app.fileGraph = null;
+  files.clear();
   map.clear();
   $('#map').hidden = $('#map-hint').hidden = $('#memory-list').hidden = $('#more').hidden = true;
   $('#memory-list').replaceChildren();
   $('#json-data').textContent = '';
   const json = app.view === 'json';
+  const library = app.view === 'files';
+  if (app.page === 'memories') $('#page-action-label').textContent = library ? 'Upload file' : 'New memory';
+  $('#files-panel').hidden = !library;
   $('#json-panel').hidden = $('.json-actions').hidden = !json;
   $('#copy-json').disabled = $('#download-json').disabled = true;
-  $('.view-bar .toolbar').hidden = json;
+  $('.view-bar .toolbar').hidden = json || library;
+  $('.list-meta').hidden = library;
   $('#clear-filters').hidden = true;
   $('#memories-page').classList.remove('empty-profile');
   // Keep pagination within reach even when the graph fills the screen.
@@ -194,9 +208,18 @@ function changeView(view) {
   if (app.view === view) return;
   app.view = view;
   // Show full JSON only after an explicit choice, never on a new visit.
-  if (view !== 'json') sessionStorage.setItem('memrize-view-' + app.userId, view);
+  if (view === 'graph' || view === 'list') sessionStorage.setItem('memrize-view-' + app.userId, view);
+  notice('');
   resetView();
   void refreshList();
+}
+
+function openFile(resource) {
+  if ($('#dialog').open) $('#dialog').close();
+  app.view = 'files';
+  notice('');
+  resetView();
+  void files.show(resource);
 }
 
 async function renderProfileAccess() {
@@ -269,13 +292,15 @@ function renderList(complete = true) {
   const query = $('#search').value.trim();
   const filtered = query || $('#kind-filter').value || $('#status-filter').value;
   const skills = skillRows(app.skillPins, query);
-  const rows = [...skills, ...app.items];
+  let rows = [...skills, ...app.items];
   if (!query && skills.length) rows.sort((a, b) => b.updatedAt - a.updatedAt);
   const graph = app.view === 'graph';
+  if (graph && app.fileGraph) rows = fileNodes(rows, app.fileGraph, query);
   const visible = graph ? rows : rows.slice(0, app.visibleCount);
   $('#memories-page').classList.toggle('empty-profile', complete && !filtered && !rows.length);
   const more = rows.length > visible.length || app.nextOffset !== null;
-  const unit = skills.length ? (visible.length === 1 ? 'item' : 'items') : (visible.length === 1 ? 'memory' : 'memories');
+  const unit = skills.length || visible.some(row => row.resource)
+    ? (visible.length === 1 ? 'item' : 'items') : (visible.length === 1 ? 'memory' : 'memories');
   $('#list-label').textContent = `${visible.length}${more ? '+' : ''} ${unit}`;
   $('#more').hidden = !more;
   const draw = graph && rows.length > 0;
@@ -286,6 +311,8 @@ function renderList(complete = true) {
     $('#list-label').textContent += ' · ' + map.links + (map.links === 1 ? ' link' : ' links');
     $('#map-hint').textContent = rows.length > 80
       ? 'Zoom in to see more titles. Larger points reflect pins, connections and recent edits.'
+      : rows.some(row => row.resource)
+      ? 'Select a memory, file or conversation to see its details and links.'
       : map.links
       ? 'Larger points reflect pins, connections and recent edits. Select a memory to view or edit it.'
       : 'Select a memory to review suggested links or connect it to another memory.';
@@ -334,6 +361,7 @@ function showMemory(memory, trail = [], reviewSuggestions = false) {
   dialog({
     title: sameCaption(memory.title, memory.body) ? 'Memory' : memory.title, description: `${currentProfile().name} · ${memory.kind}`,
     controls: [memoryBody(memory.body), graph.details(memory, trail, reviewSuggestions),
+      ...(app.files ? [files.sources(memory.id, app.fileGraph)] : []),
       element('details', { class: 'memory-metadata' }, element('summary', {}, 'Details and actions'),
         memoryProvenance(memory),
         element('div', { class: 'memory-admin' }, button('History', () => showHistory(memory.id)),
@@ -511,6 +539,7 @@ async function loadMemory(memoryId, reviewSuggestions = false) {
 
 async function refreshList({ append = false, preserveCount = false } = {}) {
   const request = ++listRequest;
+  if (app.view === 'files') return files.refresh(preserveCount);
   const graph = app.view === 'graph';
   const target = Math.max(graph ? 50 : 16, preserveCount ? app.items.length : 0);
   const params = new URLSearchParams();
@@ -570,6 +599,11 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
     return { items, offset, stop };
   }
   const wantSkills = app.skills && !status && (!kind || kind === 'Skill');
+  // File metadata is supplemental. A slow or unavailable library cannot
+  // prevent the memory map from opening or block a memory save.
+  const includeFiles = graph && app.files && !kind && !status;
+  const resources = includeFiles && api(`/profiles/${profileId}/file-graph`)
+    .then(data => ({ data }), error => ({ error }));
   const [memories, pins] = await Promise.allSettled([
     memoryPage(),
     wantSkills ? api(`/profiles/${profileId}/skills?details=1`) : Promise.resolve({ skills: [] }),
@@ -592,12 +626,20 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
   }
   if (pins.status === 'fulfilled') app.skillPins = pins.value.skills;
   else if (!sameList) app.skillPins = [];
-  renderList(memories.status === 'fulfilled' && pins.status === 'fulfilled');
-  if (memories.status === 'rejected' || pins.status === 'rejected') {
-    const errors = [memories.status === 'rejected' && 'Memories: ' + memories.reason.message,
-      pins.status === 'rejected' && 'Skills: ' + pins.reason.message];
-    notice(errors.filter(Boolean).join(' '), true);
-  }
+  if (!includeFiles || !sameList) app.fileGraph = null;
+  const errors = [memories.status === 'rejected' && 'Memories: ' + memories.reason.message,
+    pins.status === 'rejected' && 'Skills: ' + pins.reason.message].filter(Boolean);
+  renderList(!errors.length && !includeFiles);
+  if (errors.length) notice(errors.join(' '), true);
+  if (resources) void resources.then(({ data, error }) => {
+    if (!isCurrent()) return;
+    if (error) {
+      notice([...errors, 'Files: ' + error.message].join(' '), true);
+      return;
+    }
+    app.fileGraph = data;
+    renderList(!errors.length);
+  });
 }
 
 let refreshTimer;
@@ -850,6 +892,8 @@ async function refreshConnections() {
           ...(active && connection.renewedAt ? [element('span', {}, 'Last renewal ' + dateLong.format(connection.renewedAt))] : []),
           ...(connection.legacyExpiresAt > Date.now() ? [element('span', {}, 'Original token expires ' + dateShort.format(connection.legacyExpiresAt))] : []))),
       element('div', { class: 'connection-actions' },
+        ...(active && app.files ? [button('File access', () => files.settings(connection.profileId, connection.id),
+          'secondary', { 'aria-label': 'File access for ' + connection.label })] : []),
         ...(active && permission !== 'read' ? [button('Auto-save ' + (connection.autoSave ? 'on' : 'off'), async event => {
           const trigger = event.currentTarget;
           trigger.disabled = true;
@@ -1509,6 +1553,7 @@ $('#file-menu').addEventListener('keydown', event => {
 $('#new-profile').addEventListener('click', newProfile);
 $('#invite-nav').addEventListener('click', inviteUser);
 $('#page-action').addEventListener('click', () => {
+  if (app.page === 'memories' && app.view === 'files') return files.upload();
   if (app.page === 'memories') return memoryEditor();
   return app.desktop && !app.remote ? manageDesktopAccess() : newConnection();
 });
@@ -1602,7 +1647,7 @@ async function initialize() {
     return;
   }
   try {
-    ({ hosted: app.hosted, desktop: app.desktop, remote: app.remote, skills: app.skills } = await api('/config'));
+    ({ hosted: app.hosted, desktop: app.desktop, remote: app.remote, skills: app.skills, files: app.files } = await api('/config'));
     if (!app.hosted && invitation) {
       const { email } = await api('/invitations/lookup', 'POST', { token: invitation });
       $('#auth-email').value = email;

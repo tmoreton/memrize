@@ -1,0 +1,280 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { id } from './contracts.js';
+import { indexDocument, plainTextDocument, searchDocuments } from './document-index.js';
+import { digest, FileError, records } from './file-storage.js';
+
+export { FileError };
+const maxFileBytes = 3 * 1024 * 1024;
+const maxBytes = 100 * 1024 * 1024;
+const version = z.number().int().positive().safe();
+const memoryIds = z.array(id).max(12).transform(ids => [...new Set(ids)]);
+const revision = { id: id.optional(), version: version.optional() };
+const versioned = data => Boolean(data.id) === Boolean(data.version);
+const name = z.string().trim().min(1).max(180).refine(s => !/[\\/\p{Cc}\p{Cf}]/u.test(s) && !/^\.+$/u.test(s));
+const fileInput = z.strictObject({
+  ...revision, name, mime: z.string().max(128).optional(), memoryIds: memoryIds.optional(),
+  data: z.string().min(1).max(4 * 1024 * 1024),
+}).refine(versioned);
+const message = z.strictObject({
+  role: z.enum(['user', 'assistant', 'system', 'tool']), text: z.string().trim().min(1).max(8000),
+  files: z.array(z.strictObject({ id, version, role: z.enum(['generated', 'referenced']) })).max(12).default([]),
+  memoryIds: memoryIds.default([]),
+});
+const threadInput = z.strictObject({
+  ...revision, title: z.string().trim().min(1).max(120), messages: z.array(message).min(1).max(100),
+}).refine(versioned);
+const settingsInput = z.union([z.strictObject({ id, enabled: z.boolean() }),
+  z.strictObject({ retentionDays: z.union([z.literal(0), z.literal(30), z.literal(90), z.literal(365)]) })]);
+const measure = value => Buffer.byteLength(JSON.stringify(value));
+const newest = (a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id);
+const live = file => file && (!file.expiresAt || file.expiresAt > Date.now());
+const revisionKey = (id, version) => 'revision#' + id + '#' + version;
+function check(value, message, status) {
+  if (!value) throw new FileError(message, status);
+}
+function parse(schema, input) {
+  const result = schema.safeParse(input);
+  const field = result.error?.issues[0]?.path[0];
+  check(result.success, field ? 'Check the ' + field + ' field.' : 'Check the request fields and version.');
+  return result.data;
+}
+const keyword = value => parse(z.string().trim().max(200), value).toLowerCase();
+function checkVersion(row, expected) {
+  check(row.version === expected, 'A newer version exists. Refresh and try again.', 409);
+}
+
+export async function fileAccess(store, connection) {
+  if (!connection?.id || !(store.db || store.fileStorage)) return false;
+  const record = await records(store, connection.profileId).read('access#' + connection.id);
+  return Boolean(record && record.createdAt === connection.createdAt && record.permission === connection.permission);
+}
+
+export function library(store, profileId, source = 'Workspace', connection) {
+  parse(id, profileId);
+  check(store.db || store.fileStorage, 'File storage is not configured.', 503);
+  const db = records(store, profileId);
+  const state = async () => await db.read('state') ?? {
+    usedBytes: 0, fileCount: 0, threadBytes: 0, threadCount: 0, retentionDays: 0,
+  };
+  async function current(id) {
+    const file = await db.read('file#' + id);
+    check(live(file), 'File not found in this profile.', 404);
+    return file;
+  }
+  async function thread(id) {
+    const row = await db.read('thread#' + id);
+    check(row, 'Conversation not found in this profile.', 404);
+    return row;
+  }
+  async function verifyMemories(ids) {
+    const unique = [...new Set(ids)];
+    check(unique.length <= 48, 'Link at most 48 distinct memories in one request.');
+    for (let i = 0; i < unique.length; i += 6) {
+      const memories = await Promise.all(unique.slice(i, i + 6).map(id => store.memory(profileId, id)));
+      check(memories.every(Boolean), 'Choose memories from this profile.', 404);
+    }
+  }
+  function requireWrite(edit = false) {
+    if (!connection) return;
+    check(connection.profileId === profileId && (connection.permission === 'edit' ||
+      !edit && connection.permission === 'write'), 'Insufficient file access.', 403);
+  }
+
+  async function saveFile(input) {
+    const { data, ...request } = parse(fileInput, input);
+    requireWrite(Boolean(request.id));
+    const bytes = Buffer.from(data, 'base64');
+    check(bytes.length && bytes.toString('base64') === data, 'Provide a nonempty file in base64.');
+    check(bytes.length <= maxFileBytes, 'Files can be up to 3 MiB.', 413);
+    const previous = request.id && await current(request.id);
+    if (previous) checkVersion(previous, request.version);
+    const version = (previous?.version ?? 0) + 1;
+    check(version <= 30, 'This file has 30 revisions. Save a new file.', 409);
+    const memoryIds = request.memoryIds ?? previous?.memoryIds ?? [];
+    if (request.memoryIds) await verifyMemories(memoryIds);
+    const mime = /^[\w.+-]+\/[\w.+-]+$/u.test(request.mime) ? request.mime.toLowerCase() : 'application/octet-stream';
+    const sha = digest(bytes);
+    const { chunks, summary, truncated } = await indexDocument({ name: request.name, mime, bytes }, store.embed);
+    // Take the generation after potentially slow extraction, then recheck
+    // the expected version before allocating storage.
+    const usage = await state();
+    const latest = previous && await current(request.id);
+    if (latest) {
+      checkVersion(latest, request.version);
+      check(previous.updatedAt === latest.updatedAt, 'File links changed. Refresh and try again.', 409);
+    }
+    usage.usedBytes += bytes.length;
+    if (!previous) usage.fileCount++;
+    check(usage.fileCount <= 100 && usage.usedBytes <= maxBytes, 'This profile can hold 100 files and 100 MiB including revisions.', 409);
+    const now = Date.now();
+    const id = request.id ?? randomUUID();
+    const expiresAt = previous ? previous.expiresAt : usage.retentionDays ? now + usage.retentionDays * 86400000 : null;
+    const file = { id, version, name: request.name, mime, size: bytes.length, summary, truncated,
+      createdAt: previous?.createdAt ?? now, updatedAt: now, memoryIds, source, expiresAt };
+    const text = chunks.map(c => c.text).join('\n\n');
+    const object = await db.upload(bytes, sha);
+    const changes = [
+      [revisionKey(id, version), { file, sha, object, text }, bytes],
+      ['file#' + id, file], ['index#' + id, { id, version, name: file.name, chunks }],
+    ];
+    try {
+      await db.commit(usage, changes, connection);
+    } catch (error) {
+      // Never erase the winner on an ambiguous network error or a competing write.
+      if (object && (error instanceof FileError || (await db.read(revisionKey(id, version)))?.object?.Key !== object.Key)) {
+        await db.purge([object]);
+      }
+      throw error;
+    }
+    return { file };
+  }
+  async function download(fileId, requested) {
+    const latest = await current(parse(id, fileId));
+    const number = requested === undefined ? latest.version : parse(version, requested);
+    const key = revisionKey(fileId, number);
+    const row = await db.read(key);
+    check(row, 'File revision not found.', 404);
+    const bytes = await db.download(key, row);
+    const file = number === latest.version ? latest : row.file;
+    const text = plainTextDocument({ name: file.name, mime: file.mime, bytes }) ?? row.text;
+    return { file, data: bytes.toString('base64'), text };
+  }
+  async function history(fileId) {
+    const file = await current(parse(id, fileId));
+    const [rows, threads] = await Promise.all([db.list('revision#' + fileId + '#'), db.list('links#')]);
+    const versions = rows.map(r => r.file.version === file.version ? file : r.file).sort((a, b) => b.version - a.version);
+    const conversations = threads.filter(t => t.messages.some(m => m.files.some(f => f.id === fileId)))
+      .map(({ id, title, updatedAt }) => ({ id, title, updatedAt })).sort(newest);
+    return { file, versions, conversations };
+  }
+  async function link(fileId, input) {
+    requireWrite(true);
+    const update = parse(z.strictObject({ version, memoryIds }), input);
+    const usage = await state();
+    const file = await current(parse(id, fileId));
+    checkVersion(file, update.version);
+    await verifyMemories(update.memoryIds);
+    file.memoryIds = update.memoryIds;
+    file.updatedAt = Date.now();
+    await db.commit(usage, [['file#' + fileId, file]], connection);
+    return { file };
+  }
+
+  // The durable purge receipt survives a failed S3 call. Replaying deletes
+  // exact version IDs only, never an unrelated object or a replacement.
+  async function purge(receipt) {
+    await db.purge(receipt.objects);
+    const usage = await state();
+    await db.commit(usage, [['purge#' + receipt.id]]);
+  }
+  async function removeFile(fileId, expired = false) {
+    const usage = await state();
+    const file = await db.read('file#' + parse(id, fileId));
+    check(file && (!expired || !live(file)), 'File not found.', 404);
+    const revisions = await db.list('revision#' + fileId + '#');
+    const changes = [['file#' + fileId], ['index#' + fileId]];
+    for (const { file: rev } of revisions) {
+      changes.push([revisionKey(fileId, rev.version)]);
+      usage.usedBytes -= rev.size;
+    }
+    usage.fileCount--;
+    const receipt = { id: fileId, objects: revisions.map(r => r.object).filter(Boolean) };
+    if (receipt.objects.length) changes.push(['purge#' + fileId, receipt]);
+    await db.commit(usage, changes);
+    if (receipt.objects.length) await purge(receipt);
+    return { deleted: true };
+  }
+  async function files(query = '') {
+    const term = keyword(query);
+    const all = await db.list('file#');
+    const expired = all.filter(file => !live(file));
+    // Enforce expiry on every read. Reclaim storage in bounded batches.
+    if (store.fileStorage) {
+      for (const pending of (await db.list('purge#')).slice(0, 2)) await purge(pending);
+    }
+    for (const file of expired.slice(0, 2)) await removeFile(file.id, true);
+    let files = all.filter(live).sort(newest);
+    if (term && files.length) {
+      const docs = await db.list('index#');
+      const latest = new Map(files.map(file => [file.id, file]));
+      const hits = await searchDocuments(docs.filter(d => latest.get(d.id)?.version === d.version), term, store.embed);
+      files = hits.map(hit => ({ ...latest.get(hit.id), ...hit }));
+    }
+    const { usedBytes, retentionDays } = await state();
+    return { files, usedBytes, maxBytes, maxFileBytes, retentionDays };
+  }
+
+  async function saveConversation(input) {
+    const request = parse(threadInput, input);
+    requireWrite();
+    const usage = await state();
+    const prior = request.id && await thread(request.id);
+    if (prior) checkVersion(prior, request.version);
+    const now = Date.now();
+    const messages = request.messages.map(m => ({ ...m, id: randomUUID(), createdAt: now, source }));
+    const conversation = {
+      id: request.id ?? randomUUID(), title: prior?.title ?? request.title, source: prior?.source ?? source,
+      createdAt: prior?.createdAt ?? now, updatedAt: now, version: (prior?.version ?? 0) + 1,
+      messages: [...(prior?.messages ?? []), ...messages],
+    };
+    const size = measure(conversation);
+    check(conversation.messages.length <= 100 && size <= 180 * 1024, 'Start a new conversation after 100 messages or 180 KiB.', 413);
+    usage.threadBytes += size - (prior ? measure(prior) : 0);
+    if (!prior) usage.threadCount++;
+    check(usage.threadCount <= 100 && usage.threadBytes <= 2 * 1024 * 1024,
+      'This profile can hold 100 conversations and 2 MiB of messages.', 409);
+    await verifyMemories(messages.flatMap(m => m.memoryIds));
+    const refs = messages.flatMap(m => m.files);
+    const fileIds = [...new Set(refs.map(r => r.id))];
+    check(fileIds.length <= 48, 'Link at most 48 distinct files in one request.');
+    for (let i = 0; i < fileIds.length; i += 6) {
+      const batch = await Promise.all(fileIds.slice(i, i + 6).map(current));
+      for (const file of batch) check(!refs.some(r => r.id === file.id && r.version > file.version), 'Unknown file revision.', 404);
+    }
+    const { id, title, updatedAt } = conversation;
+    const links = { id, title, updatedAt, messages: conversation.messages.map(({ id, files, memoryIds }) => ({ id, files, memoryIds })) };
+    await db.commit(usage, [['thread#' + id, conversation], ['links#' + id, links]], connection);
+    return { conversation };
+  }
+  async function conversations(query = '') {
+    const q = keyword(query);
+    const conversations = (await db.list('thread#')).filter(t => !q || [t.title, t.source, ...t.messages.map(m => m.text)]
+      .some(text => text.toLowerCase().includes(q))).sort(newest)
+      .map(t => ({ ...t, messages: t.messages.map(m => ({ ...m, text: m.text.slice(0, 160) })) }));
+    return { conversations };
+  }
+  async function removeConversation(threadId) {
+    const usage = await state();
+    const row = await thread(parse(id, threadId));
+    usage.threadBytes -= measure(row);
+    usage.threadCount--;
+    await db.commit(usage, [['thread#' + threadId], ['links#' + threadId]]);
+    return { deleted: true };
+  }
+  async function graph() {
+    const [files, conversations] = await Promise.all([db.list('file#'), db.list('links#')]);
+    return { files: files.filter(live).map(({ id, name, updatedAt, memoryIds }) => ({ id, name, updatedAt, memoryIds })), conversations };
+  }
+  async function settings(userId, update) {
+    const grants = store.remoteConnections ? await store.remoteConnections() : store.grants(userId);
+    const active = grants.filter(g => g.profileId === profileId && !g.revokedAt && g.expiresAt > Date.now());
+    const usage = await state();
+    if (update !== undefined) {
+      const item = parse(settingsInput, update);
+      const changes = [];
+      if ('enabled' in item) {
+        const grant = active.find(g => g.id === item.id);
+        check(grant, 'Choose an active connection in this profile.', 404);
+        changes.push(['access#' + item.id, item.enabled
+          ? { id: item.id, permission: grant.permission, createdAt: grant.createdAt } : null]);
+      } else usage.retentionDays = item.retentionDays;
+      await db.commit(usage, changes);
+    }
+    const access = await db.list('access#');
+    return { retentionDays: usage.retentionDays, connections: active.map(({ id, label, permission, createdAt }) =>
+      ({ id, label, permission, enabled: access.some(a => a.id === id && a.createdAt === createdAt && a.permission === permission) })) };
+  }
+  return { files, saveFile, history, download, link, removeFile, conversations, saveConversation,
+    conversation: async threadId => ({ conversation: await thread(parse(id, threadId)) }), removeConversation, settings, graph };
+}

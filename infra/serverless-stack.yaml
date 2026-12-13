@@ -336,6 +336,12 @@ Resources:
 
   RuntimeAccess:
     Type: AWS::IAM::Policy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Read, save and permanently remove individual private attachment revisions for the signed-in profile.
+        must:
+          - Limit object deletion to artifacts and keep published skills separate.
+          - Require TLS for attachment access and never grant public access.
     Properties:
       PolicyName: WorkspaceRuntime
       Roles: [!Ref RuntimeRole]
@@ -365,6 +371,11 @@ Resources:
           - Effect: Allow
             Action: [s3:GetObject, s3:PutObject]
             Resource: !Sub '${WorkspaceFiles.Arn}/skills/*'
+          - Effect: Allow
+            Action: [s3:GetObjectVersion, s3:PutObject, s3:DeleteObject, s3:DeleteObjectVersion]
+            Resource: !Sub '${WorkspaceFiles.Arn}/artifacts/*'
+            Condition:
+              Bool: {'aws:SecureTransport': 'true'}
           - Effect: Allow
             Action: ['kms:Decrypt', 'kms:Encrypt', 'kms:ReEncryptFrom', 'kms:ReEncryptTo', 'kms:GenerateDataKey', 'kms:GenerateDataKeyWithoutPlaintext', 'kms:DescribeKey']
             Resource: !GetAtt EncryptionKey.Arn

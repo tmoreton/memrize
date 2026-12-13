@@ -6,9 +6,21 @@ https://github.com/strands-agents/stash
 GitHub mark from Primer Octicons
 https://github.com/primer/octicons
 
-MIT License
-
 Copyright (c) 2026 GitHub Inc.
+
+unpdf
+https://github.com/unjs/unpdf
+Copyright (c) 2023-PRESENT Johann Schopplich
+
+yauzl
+https://github.com/thejoshwolfe/yauzl
+Copyright (c) 2014 Josh Wolfe
+
+pend
+https://github.com/andrewrk/node-pend
+Copyright (c) 2014 Andrew Kelley
+
+MIT License (Primer Octicons, unpdf, yauzl and pend)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -27,3 +39,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+PDF.js (bundled with unpdf)
+Copyright Mozilla Foundation
+Apache License 2.0, reproduced in LICENSE.
+https://github.com/mozilla/pdf.js
+
+sax
+https://github.com/isaacs/sax-js
+Blue Oak Model License 1.0.0
+https://blueoakcouncil.org/license/1.0.0

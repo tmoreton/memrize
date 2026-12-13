@@ -23,9 +23,9 @@ const currentNote = projection();
 const vectorCandidate = projection('embedding');
 
 export function embeddings(client = new BedrockRuntimeClient({})) {
-  return async text => {
+  return async (text, { abortSignal } = {}) => {
     const response = await client.send(new InvokeModelCommand({ modelId, contentType: 'application/json',
-      accept: 'application/json', body: JSON.stringify({ inputText: text, dimensions, normalize: true }) }));
+      accept: 'application/json', body: JSON.stringify({ inputText: text, dimensions, normalize: true }) }), { abortSignal });
     const { embedding } = JSON.parse(new TextDecoder().decode(response.body));
     if (embedding?.length !== dimensions || !embedding.every(Number.isFinite)) throw new Error('Invalid embedding from Bedrock.');
     return embedding;

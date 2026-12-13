@@ -1,5 +1,6 @@
 // Run with AWS credentials for the deployment. Creates an isolated, unmailed Cognito test account.
 import assert from 'node:assert/strict';
+import { checkFiles } from './check-files.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AdminCreateUserCommand, AdminDeleteUserCommand, InitiateAuthCommand, RespondToAuthChallengeCommand,
   CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
@@ -128,6 +129,10 @@ try {
   assert.ok(handoff.prompt.includes(id) && !handoff.prompt.includes('Updated content.'));
   assert.equal((await reader.callTool({ name: 'get_memory', arguments: { id: handoff.id } })).structuredContent.memory.body, 'Updated content.');
   assert.equal((await other.callTool({ name: 'prepare_handoff', arguments: { id } })).isError, true);
+  if (config.files) {
+    assert.match(markup, /id="files-view"/u);
+    await checkFiles({ api, path, personal, writer, writerId, reader, readerId, memoryId: id });
+  }
   if (config.skills) {
     const bundle = { name: 'smoke-skill', files: [{ path: 'SKILL.md', data: Buffer.from('---\nname: smoke-skill\ndescription: Test a hosted skill.\n---\n# Synthetic skill').toString('base64') }] };
     const pinned = await api(path + '/skills', 'POST', bundle);

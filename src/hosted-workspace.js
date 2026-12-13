@@ -44,7 +44,9 @@ export function createHostedWorkspace(origin = process.env.MEMORY_PUBLIC_ORIGIN)
 
   const client = DynamoDBDocumentClient.from(new DynamoDBClient({ region }));
   const embed = embeddings();
-  const skills = process.env.MEMRIZE_FILES_BUCKET && new CloudSkills(new S3Client({ region }), process.env.MEMRIZE_FILES_BUCKET);
+  const bucket = process.env.MEMRIZE_FILES_BUCKET;
+  const files = bucket && { client: new S3Client({ region }), bucket };
+  const skills = files && new CloudSkills(files.client, bucket);
   const cognito = new CognitoIdentityProviderClient({ region });
   const publicSignup = process.env.MEMORY_PUBLIC_SIGNUP === 'true';
   const linkTable = process.env.MEMORY_EMAIL_LINK_TABLE;
@@ -58,6 +60,7 @@ export function createHostedWorkspace(origin = process.env.MEMORY_PUBLIC_ORIGIN)
     store(userId) {
       const store = new DynamoStore(client, table, userId, embed);
       store.skills = skills;
+      store.fileStorage = files;
       return store;
     },
     async invite(address) {

@@ -4,11 +4,13 @@ Two agents connected to the same memrize.ai account and profile can read the sam
 
 ## Verify the cloud installer
 
-The SHA-256 checksum of `https://memrize.ai/connect.py` is `3475b0230ee2d3972239d18e224ab3fb44d27659f2f72fbc39ae7e865ead7bac`. Save the download to a file and run `shasum -a 256 FILE` on macOS or `sha256sum FILE` on Linux. Compare the entire digest before running the file. Each self-hosted installer contains its workspace address, so this checksum applies only to the public cloud.
+The SHA-256 checksum of `https://memrize.ai/connect.py` is `b27faa94b73943aeca0c5925163f8fb82a28dcc840ab02943c283d249a382253`. Save the download to a file and run `shasum -a 256 FILE` on macOS or `sha256sum FILE` on Linux. Compare the entire digest before running the file. Each self-hosted installer contains its workspace address, so this checksum applies only to the public cloud.
 
 You can also review the [installer source](../public/connect.py), the [MCP client it includes](../public/agent_client.py) and the [code that assembles the download](../src/agent-scripts.js).
 
 ## Start a handoff from Codex or Claude Code
+
+For a project handoff with messages, files and linked decisions, see [Files and conversation capture](capture.md). Each participating connection needs separate approval for that profile’s files and conversations.
 
 Ask the agent with your decision to follow the [agent setup guide](https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent) and prepare a handoff. On macOS or Linux with curl and Python 3.9+, a Codex sender can begin setup with the following command. A persistent connection uses the installed CLI and its user settings.
 

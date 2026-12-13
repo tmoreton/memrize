@@ -1,4 +1,5 @@
 import { skillName, skillVersion, publishableSkill } from './skills.js';
+import { FileError, library } from './files.js';
 import { agentScript } from './agent-scripts.js';
 import { agentClientNames, validSessionMode } from '../public/setup.js';
 import { servePublicPage } from './public-pages.js';
@@ -32,6 +33,7 @@ const assets = new Map([
   ['/chatgpt', ['chatgpt.html', 'text/html; charset=utf-8']],
   ['/chatgpt.js', ['chatgpt.js', 'text/javascript; charset=utf-8']],
   ['/memory-text.js', ['memory-text.js', 'text/javascript; charset=utf-8']],
+  ['/files.js', ['files.js', 'text/javascript; charset=utf-8']],
   ['/memory-graph.js', ['memory-graph.js', 'text/javascript; charset=utf-8']],
   ['/memory-map.js', ['memory-map.js', 'text/javascript; charset=utf-8']],
   ['/map-layout.js', ['map-layout.js', 'text/javascript; charset=utf-8']],
@@ -66,6 +68,8 @@ const hostedSessionInput = z.union([
   z.strictObject({ refreshToken: z.string().min(1).max(3900) }),
 ]);
 const maxBytes = 32 * 1024;
+const uploadLimit = 4 * 1024 * 1024 + 256 * 1024;
+const conversationLimit = 256 * 1024;
 const loginInput = z.strictObject({ email, password });
 const invitePassword = z.strictObject({ token: secret, password });
 const invitationInput = z.strictObject({ email });
@@ -135,6 +139,51 @@ async function readJson(request, limit = maxBytes) {
   } catch {
     throw new HttpError(400, 'The request needs valid UTF-8 JSON.');
   }
+}
+
+async function readMcp(request) {
+  const input = await readJson(request, uploadLimit);
+  const name = input?.method === 'tools/call' && input?.params?.name;
+  const limit = name === 'save_file' ? uploadLimit : name === 'save_conversation' ? conversationLimit : maxBytes;
+  assert(Buffer.byteLength(JSON.stringify(input)) <= limit, 413, 'The request is too large.');
+  return input;
+}
+
+async function fileRoute(request, response, url, parts, store, user, profileId, origin) {
+  const api = library(store, profileId);
+  const method = request.method;
+  const [, , , collection, resource, version] = parts;
+  const query = url.searchParams.get('query') ?? '';
+  if (method !== 'GET') assert(request.headers.origin === origin, 403, 'Make changes from your workspace.');
+  if (parts.length === 4) {
+    if (collection === 'file-graph' && method === 'GET') return send(response, 200, await api.graph());
+    if (collection === 'file-settings' && ['GET', 'PUT'].includes(method)) {
+      return send(response, 200, await api.settings(user.id, method === 'PUT' ? await readJson(request) : undefined));
+    }
+    if (collection === 'files') {
+      if (method === 'GET') return send(response, 200, await api.files(query));
+      if (method === 'POST') return send(response, 201, await api.saveFile(await readJson(request, uploadLimit)));
+    }
+    if (collection === 'conversations') {
+      if (method === 'GET') return send(response, 200, await api.conversations(query));
+      if (method === 'POST') return send(response, 201, await api.saveConversation(await readJson(request, conversationLimit)));
+    }
+  }
+  if (collection === 'files' && parts.length === 5) {
+    if (method === 'GET') return send(response, 200, await api.history(resource));
+    if (method === 'PATCH') return send(response, 200, await api.link(resource, await readJson(request)));
+    if (method === 'DELETE') return send(response, 200, await api.removeFile(resource));
+  }
+  if (collection === 'files' && parts.length === 6 && method === 'GET') {
+    const result = await api.download(resource, Number(version));
+    // Bound JSON escaping in the Lambda envelope alongside a full base64 original.
+    return send(response, 200, { ...result, text: result.text.slice(0, 80000) });
+  }
+  if (collection === 'conversations' && parts.length === 5) {
+    if (method === 'GET') return send(response, 200, await api.conversation(resource));
+    if (method === 'DELETE') return send(response, 200, await api.removeConversation(resource));
+  }
+  throw new HttpError(404, 'Library route not found.');
 }
 
 function send(response, status, data) {
@@ -279,7 +328,7 @@ async function remoteMcp(request, response, hosted, deviceOnly = false) {
   const canRead = () => authorizedRemoteConnection(store, connectionKey, authentication);
   const connection = await canRead();
   assert(connection, 403, 'Use an active connection from Agent connections in the workspace.');
-  return await serveHostedMcp(request, response, await readJson(request), store, connection, canRead, hosted.origin);
+  return await serveHostedMcp(request, response, await readMcp(request), store, connection, canRead, hosted.origin);
 }
 
 async function remoteConnections(request, response, parts, store, user, remote, now) {
@@ -349,6 +398,9 @@ export function createApp(defaultStore, { hosted } = {}) {
       const origin = validatedHost(request, server, hosted);
       const url = new URL(request.url, origin);
       const path = url.pathname;
+      if (['/app', '/connect', '/'].includes(path)) {
+        response.setHeader('Content-Security-Policy', response.getHeader('Content-Security-Policy') + "; img-src 'self' blob:");
+      }
       const parts = path.split('/').slice(1);
       const method = request.method;
       const now = Date.now();
@@ -497,6 +549,7 @@ export function createApp(defaultStore, { hosted } = {}) {
       }
       if (method === 'GET' && path === '/health') return send(response, 200, { status: 'ok' });
       if (method === 'GET' && path === '/api/config') return send(response, 200, {
+        files: Boolean(store?.db || store?.fileStorage),
         hosted: Boolean(hosted), skills: Boolean(store?.skills), desktop: Boolean(hosted?.desktopEnabled), remote: Boolean(hosted?.remote),
       });
       if (path === '/mcp') {
@@ -505,7 +558,7 @@ export function createApp(defaultStore, { hosted } = {}) {
           response.setHeader('Allow', 'POST');
           return send(response, 405);
         }
-        const payload = await readJson(request);
+        const payload = await readMcp(request);
         return await serveMcp(request, response, payload, store, grant, hash, origin);
       }
       if (parts[0] === 'api' && parts[1] === 'agent' && parts[2] === 'memories') {
@@ -659,6 +712,9 @@ export function createApp(defaultStore, { hosted } = {}) {
         const profileId = parse(id, parts[2]);
         const profile = await store.profile(user.id, profileId, parts[3] === 'agent-access');
         assert(profile, 404, 'Profile not found.');
+        if (['files', 'conversations', 'file-graph', 'file-settings'].includes(parts[3])) {
+          return await fileRoute(request, response, url, parts, store, user, profileId, origin);
+        }
         if (parts[3] === 'skills' && store.skills) {
           if (parts.length === 4 && method === 'GET') {
             return send(response, 200, { skills: await store.skills.list(user.id, profileId, { details: url.searchParams.get('details') === '1' }) });
@@ -822,7 +878,9 @@ export function createApp(defaultStore, { hosted } = {}) {
       throw new HttpError(404, 'Route not found.');
     } catch (error) {
       if (response.headersSent) return response.end();
-      if (error instanceof HttpError || error instanceof EmailLinkError) return send(response, error.status, { error: error.message });
+      if (error instanceof HttpError || error instanceof EmailLinkError || error instanceof FileError) {
+        return send(response, error.status, { error: error.message });
+      }
       // Log the exception type without parameters, credentials, or memory text.
       console.error(`Request failed (${error.name})`);
       return send(response, 500, { error: 'Something went wrong. Try again.' });

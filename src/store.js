@@ -49,6 +49,11 @@ export class Store {
         profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
         shared_at INTEGER NOT NULL, last_lookup INTEGER, last_memory TEXT, sample_search INTEGER, sample_id TEXT
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS library (
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        key TEXT NOT NULL, record TEXT NOT NULL, bytes BLOB,
+        PRIMARY KEY (profile_id, key)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS memories (
         id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
         title TEXT NOT NULL, body TEXT NOT NULL,

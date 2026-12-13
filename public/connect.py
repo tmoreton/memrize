@@ -418,9 +418,10 @@ def session_action(argv):
         return
     if args.tool not in {tool["name"] for tool in tools}:
         raise RuntimeError("This tool is unavailable with the session’s approved permissions.")
-    data = sys.stdin.buffer.read(32769)
-    if len(data) > 32768:
-        raise ValueError("Tool arguments exceed 32 KiB.")
+    limit = {"save_file": 4352, "save_conversation": 256}.get(args.tool, 32)
+    data = sys.stdin.buffer.read(limit * 1024 + 1)
+    if len(data) > limit * 1024:
+        raise ValueError(f"Tool arguments exceed {limit} KiB.")
     arguments = json.loads(data)
     if not isinstance(arguments, dict):
         raise ValueError("Pass tool arguments as a JSON object.")

@@ -6,6 +6,10 @@ memrize.ai is an open-source memory workspace for project decisions, preferences
 
 Follow the [Claude Code and Codex walkthrough](https://memrize.ai/guides/share-memory-claude-code-codex#verified-handoff) to see a verified handoff, or try [one project brief in ChatGPT and your coding agents](https://memrize.ai/guides/share-project-brief-chatgpt-claude-code-codex). The [guides](https://memrize.ai/guides) also cover client profiles, local setup, and when to use repository instructions or shared memory.
 
+## Files and conversations
+
+Open **Files** in any profile to upload a document, view its revisions, or save a conversation. Link messages to the exact files they used or produced, and connect them to decisions in the graph. File access starts off for every agent. See [capture and cross-agent handoffs](docs/capture.md) and [storage and search limits](docs/storage.md#file-library).
+
 ## Run locally
 
 Install Node.js 22.13 or later with npm on Apple silicon macOS or x64/ARM64 Linux with glibc. The npm install includes the upstream Strands Stash binary for these platforms. To have a coding agent set up a private workspace on this computer, paste this into a chat with local terminal access.

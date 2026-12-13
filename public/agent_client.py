@@ -36,7 +36,7 @@ def save(path, data):
 
 def rpc(conn, method, params=None, timeout=3):
     payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
-    request = Request(conn["url"], data=json.dumps(payload).encode(), headers={
+    request = Request(conn["url"], data=json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(), headers={
         "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
         "Authorization": "Bearer " + conn["token"]})
     with build_opener(NoRedirect()).open(request, timeout=timeout) as response:

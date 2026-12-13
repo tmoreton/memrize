@@ -59,6 +59,7 @@
             <div class="view-switch" role="group" aria-label="Memory view">
               <button type="button" id="graph" data-view="graph" aria-pressed="true" aria-controls="map"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 12 3-7m3 0 3 7M7 14h6"/><circle cx="10.5" cy="4.5" r="2.5"/><circle cx="5" cy="14" r="2.5"/><circle cx="15.5" cy="14" r="2.5"/></svg>Graph</button>
               <button type="button" id="list-view" data-view="list" aria-pressed="false" aria-controls="memory-list"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5"/></svg>List</button>
+              <button type="button" id="files-view" data-view="files" aria-pressed="false" aria-controls="files-panel" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 8h16"/></svg>Files</button>
               <button type="button" id="json-view" data-view="json" aria-pressed="false" aria-controls="json-panel"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 3C3 3 8 10 3 10c5 0 0 7 5 7m4-14c5 0 0 7 5 7-5 0 0 7-5 7"/></svg>JSON</button>
             </div>
             <div class="toolbar">
@@ -102,6 +103,7 @@
           </section>
           <p id="map-hint" class="muted" hidden>Open a memory to edit or link it. Drag to move around. Larger points reflect pins, connections and recent edits.</p>
           <section id="json-panel" aria-label="Profile JSON" hidden><pre id="json-data" tabindex="0"></pre></section>
+          <section id="files-panel" aria-label="Files and conversations" hidden></section>
           <div id="memory-list" class="memory-list" hidden></div>
           <button id="more" type="button" class="button secondary load-more" hidden>Load more</button>
         </section>

@@ -88,7 +88,7 @@ export function memoryMap(root, open) {
       n.radius = Math.min(19, 5.5 + n.score * 1.8);
     }
     layer.replaceChildren(...nodes.map(n => n.button));
-    const kinds = ['Note', 'Fact', 'Preference', 'Workflow', 'Skill'].filter(kind => rows.some(row => row.kind === kind));
+    const kinds = ['Note', 'Fact', 'Preference', 'Workflow', 'Skill', 'File', 'Conversation'].filter(kind => rows.some(row => row.kind === kind));
     find('.map-key').replaceChildren(...kinds.map(kind => {
       const label = document.createElement('span');
       label.dataset.kind = kind;
@@ -112,7 +112,8 @@ export function memoryMap(root, open) {
       const peer = from === node ? to : to === node ? from : null;
       if (peer) {
         const prefix = peer.relation.textContent;
-        peer.relation.textContent = (prefix ? prefix + ' · ' : '') + relationshipLabel(edge, node.row.id);
+        const label = edge.labels ? edge.labels[edge.from === node.row.id ? 0 : 1] : relationshipLabel(edge, node.row.id);
+        peer.relation.textContent = (prefix ? prefix + ' · ' : '') + label;
       }
     }
     draw();
