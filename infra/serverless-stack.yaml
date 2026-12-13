@@ -15,6 +15,27 @@ Parameters:
     Type: String
     Default: ''
     AllowedPattern: '(|[a-z0-9][-a-z0-9.]*\.[a-z]{2,})'
+  RegionalEdgeOrigin:
+    Type: String
+    Description: Optional regional API Gateway ApexTarget. Never use the viewer hostname here.
+    Default: ''
+    AllowedPattern: '(|d-[a-z0-9]+\.execute-api\.[a-z0-9-]+\.amazonaws\.com)'
+  RegionalEdgeToken:
+    Type: String
+    NoEcho: true
+    Description: Random origin header used only to authenticate CloudFront viewer addresses.
+    Default: ''
+    AllowedPattern: '(|[a-zA-Z0-9]{48,96})'
+  RegionalEdgeCachePolicyId:
+    Type: String
+    Description: CloudFront managed CachingDisabled policy ID.
+    Default: ''
+    AllowedPattern: '(|[a-f0-9-]{36})'
+  RegionalEdgeHeadersPolicyId:
+    Type: String
+    Description: CloudFront managed SecurityHeadersPolicy ID.
+    Default: ''
+    AllowedPattern: '(|[a-f0-9-]{36})'
   RegionalCodexCallbackId:
     Type: String
     Default: ''
@@ -69,6 +90,16 @@ Parameters:
     AllowedPattern: '(|releases/[a-f0-9]{64}\.zip)'
 
 Rules:
+  RegionalEdgeSettings:
+    RuleCondition: !Not [!Equals [!Ref RegionalEdgeOrigin, '']]
+    Assertions:
+      - Assert: !And
+          - !Not [!Equals [!Ref RegionalWorkspaceDomain, '']]
+          - !Not [!Equals [!Ref CloudFrontCertificateArn, '']]
+          - !Not [!Equals [!Ref RegionalEdgeToken, '']]
+          - !Not [!Equals [!Ref RegionalEdgeCachePolicyId, '']]
+          - !Not [!Equals [!Ref RegionalEdgeHeadersPolicyId, '']]
+        AssertDescription: Supply the regional domain, viewer certificate, origin token and managed policies.
   RegionalDomainSettings:
     Assertions:
       - Assert: !Or [!Equals [!Ref RegionalWorkspaceDomain, ''], !Equals [!Ref WorkspaceDomain, '']]
@@ -89,6 +120,8 @@ Conditions:
   RegionalMcp: !And [!Condition RegionalDomain, !Condition HasRemoteMcp]
   CustomDomain: !Not [!Equals [!Ref WorkspaceDomain, '']]
   UseEdge: !And [!Condition CustomDomain, !Not [!Equals [!Ref ReleaseKey, '']]]
+  UseRegionalEdge: !And [!Condition RegionalDomain, !Not [!Equals [!Ref RegionalEdgeOrigin, '']], !Condition HasRelease]
+  HasDistribution: !Or [!Condition UseEdge, !Condition UseRegionalEdge]
   OpenSignup: !Equals [!Ref PublicSignup, 'true']
   HasRelease: !Not [!Equals [!Ref ReleaseKey, '']]
   PersonalizedEmail: !And [!Condition MagicLinks, !Condition HasRelease]
@@ -706,6 +739,7 @@ Resources:
           MEMRIZE_FILES_BUCKET: !Ref WorkspaceFiles
           MEMORY_PUBLIC_ORIGIN: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
           MEMORY_REGIONAL_DOMAIN: !If [RegionalDomain, !Ref RegionalWorkspaceDomain, !Ref 'AWS::NoValue']
+          MEMORY_REGIONAL_EDGE_TOKEN: !If [UseRegionalEdge, !Ref RegionalEdgeToken, !Ref 'AWS::NoValue']
           MEMORY_PUBLIC_SIGNUP: !Ref PublicSignup
           # Leave tracking off by default. Only the official public site renders the consent controls.
           MEMRIZE_GA4_ID: !Ref AnalyticsMeasurementId
@@ -742,6 +776,53 @@ Resources:
       ApiId: !Ref Api
       RouteKey: $default
       Target: !Sub 'integrations/${Integration}'
+
+  RegionalOriginRequests:
+    Type: AWS::CloudFront::OriginRequestPolicy
+    Condition: UseRegionalEdge
+    Properties:
+      OriginRequestPolicyConfig:
+        Name: !Sub '${AWS::StackName}-${AWS::Region}-regional-viewer'
+        # API Gateway selects the custom domain from Host. Forward credentials and query
+        # strings to the HTTPS origin without putting them into a shared cache.
+        CookiesConfig: {CookieBehavior: all}
+        QueryStringsConfig: {QueryStringBehavior: all}
+        HeadersConfig:
+          HeaderBehavior: allViewerAndWhitelistCloudFront
+          Headers: [CloudFront-Viewer-Address]
+
+  RegionalDistribution:
+    Type: AWS::CloudFront::Distribution
+    Condition: UseRegionalEdge
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub 'HTTPS redirects and uncached workspace traffic for ${RegionalWorkspaceDomain}'
+        Aliases: [!Ref RegionalWorkspaceDomain, !Sub 'www.${RegionalWorkspaceDomain}']
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        ViewerCertificate:
+          AcmCertificateArn: !Ref CloudFrontCertificateArn
+          MinimumProtocolVersion: TLSv1.2_2025
+          SslSupportMethod: sni-only
+        Origins:
+          - Id: regional-api
+            DomainName: !Ref RegionalEdgeOrigin
+            OriginCustomHeaders:
+              - HeaderName: X-Memrize-Edge
+                HeaderValue: !Ref RegionalEdgeToken
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+        DefaultCacheBehavior:
+          TargetOriginId: regional-api
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+          CachedMethods: [GET, HEAD]
+          CachePolicyId: !Ref RegionalEdgeCachePolicyId
+          OriginRequestPolicyId: !Ref RegionalOriginRequests
+          ResponseHeadersPolicyId: !Ref RegionalEdgeHeadersPolicyId
 
   SiteAccess:
     Type: AWS::CloudFront::OriginAccessControl
@@ -803,14 +884,16 @@ Outputs:
   WorkspaceUrl:
     Value: !If [RegionalDomain, !Sub 'https://${RegionalWorkspaceDomain}', !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]]
   DistributionDomain:
-    Condition: UseEdge
-    Value: !GetAtt Distribution.DomainName
+    Condition: HasDistribution
+    Value: !If [UseRegionalEdge, !GetAtt RegionalDistribution.DomainName, !GetAtt Distribution.DomainName]
   DistributionId:
-    Condition: UseEdge
-    Value: !Ref Distribution
+    Condition: HasDistribution
+    Value: !If [UseRegionalEdge, !Ref RegionalDistribution, !Ref Distribution]
   DistributionArn:
-    Condition: UseEdge
-    Value: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
+    Condition: HasDistribution
+    Value: !Sub
+      - 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Id}'
+      - Id: !If [UseRegionalEdge, !Ref RegionalDistribution, !Ref Distribution]
   GatewayTarget:
     Condition: CustomDomain
     Value: !GetAtt ApiDomain.RegionalDomainName

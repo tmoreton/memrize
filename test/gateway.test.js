@@ -364,6 +364,36 @@ test('browser session handoff requires same-origin JSON and a valid ID token', a
   assert.equal((await handler(event('/api/auth/session', { ...post, headers: { origin, 'content-type': 'text/plain' } }))).statusCode, 415);
 });
 
+test('regional sign-in limits use the verified CloudFront viewer, with a safe direct-origin fallback', async () => {
+  const regional = 'https://memory.test';
+  const token = 'a'.repeat(64);
+  const ips = [];
+  const emailLinks = { start: async (_address, ip) => { ips.push(ip); } };
+  const serve = createGatewayHandler({ apiDomain, apiId, hosted: { ...auth, emailLinks },
+    publicWorkspace: { ...auth, origin: regional, emailLinks }, regionalEdgeToken: token });
+  async function signIn(address, key, direct = false) {
+    const request = event('/api/auth/email/start', { method: 'POST', headers: {
+      origin: direct ? origin : regional, 'content-type': 'application/json',
+      'x-memory-source-ip': '198.51.100.9', 'x-forwarded-for': '198.51.100.9',
+      'x-memrize-edge': key, 'cloudfront-viewer-address': address,
+    }, body: Buffer.from('{"email":"user@example.test"}').toString('base64') });
+    if (!direct) request.requestContext.domainName = 'memory.test';
+    assert.equal((await serve(request)).statusCode, 202);
+    return ips.at(-1);
+  }
+  assert.equal(await signIn('198.51.100.2:52001', token), '198.51.100.2');
+  assert.equal(await signIn('198.51.100.2:52002', token), '198.51.100.2');
+  assert.equal(await signIn('[2001:db8::7]:54321', token), '2001:db8::7');
+  assert.equal(await signIn('2001:db8::7:443', token), '2001:db8::7');
+  assert.equal(await signIn('198.51.100.2:443', token, true), '192.0.2.1');
+  for (const key of [undefined, 'fake', 'b'.repeat(64)]) {
+    assert.equal(await signIn('198.51.100.2:443', key), '192.0.2.1');
+  }
+  for (const invalid of [undefined, 'bad:443', '192.0.2.2', '192.0.2.2:65536', '192.0.2.2:1,192.0.2.3:2']) {
+    assert.equal(await signIn(invalid, token), '192.0.2.1');
+  }
+});
+
 test('regional domain serves its own setup and discovery while existing clients keep their original audience', async () => {
   const regional = 'https://memory.test';
   const setup = address => hostedAuthentication({ origin: address, domain, clientId: 'browser', userPoolId: 'us-west-2_fixture', remoteClientId: 'remote' });

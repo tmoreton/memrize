@@ -115,6 +115,18 @@ Set `RegionalWorkspaceDomain` on the workspace stack. Set `RegionalCodexCallback
 node --input-type=module -e 'import {codexCallbackId} from "./src/remote-connection.js"; console.log(codexCallbackId(process.argv[1]))' https://memory.example.com
 ```
 
+#### Redirect HTTP on the regional domain
+
+The regional API serves HTTPS directly. To accept plain HTTP links, enable the optional CloudFront distribution on the **workspace** stack. Keep both regional API mappings and their certificates. The distribution forwards the original host, cookies, credentials and query strings over HTTPS without caching workspace responses.
+
+1. Request an ACM certificate in `us-east-1` covering the apex and `www`. Leave the DNS validation records in place for renewal.
+2. Set `RegionalEdgeOrigin` to the regional domain stack’s `ApexTarget`, and `CloudFrontCertificateArn` to the issued certificate ARN. Supply the IDs of the CloudFront managed policies `Managed-CachingDisabled` and `Managed-SecurityHeadersPolicy` as `RegionalEdgeCachePolicyId` and `RegionalEdgeHeadersPolicyId`. Do not use the public site name as the origin because that would route back to CloudFront.
+3. Pass a fresh, cryptographically random 64-character alphanumeric value as the masked `RegionalEdgeToken` parameter through a secure deployment client. Keep it out of Git, command history and logs. Treat read access to the distribution configuration and Lambda environment as sensitive. CloudFront overwrites that origin header. Only requests with the matching value can supply a viewer address for sign-in rate limits. Retain existing parameters on subsequent releases.
+4. Once the distribution is deployed, use the `DistributionArn` and `AccessLogsBucketArn` outputs with `infra/serverless-edge-logs.yaml` in `us-east-1`, using the configured `EdgeLogSourceName` as the logging stack name. Standard logs omit cookies, addresses, paths and query strings.
+5. Before changing DNS, run `node scripts/check-redirects.mjs https://memory.example.com DIST.cloudfront.net` with the actual site and `DistributionDomain`. Point the apex ALIAS and the `www` CNAME to that distribution only after the checks pass. Repeat the check without the distribution argument after DNS propagation, then run `node scripts/check-public.mjs https://memory.example.com`.
+
+To roll back routing, restore the apex ALIAS to `ApexTarget` and the `www` CNAME to `WwwTarget`. Keep CloudFront active until cached DNS answers expire. The original generated API address and OAuth audience are unchanged.
+
 ### Optional custom domain and private enrollment
 
 The following procedure uses two custom hostnames and an invitation-only Cognito pool. Use it for a separate private deployment. The stack retains existing enrollment settings on update unless you explicitly change `PublicSignup`.
