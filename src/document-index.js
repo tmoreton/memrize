@@ -138,10 +138,12 @@ export async function indexDocument({ name, mime, bytes, ocrPages, ocrTruncated 
     const selected = chunks.length <= 8 ? chunks :
       Array.from({ length: 8 }, (_, i) => chunks[Math.round(i * (chunks.length - 1) / 7)]);
     const deadline = Date.now() + 3500;
-    for (let i = 0; i < selected.length && Date.now() < deadline; i += 3) {
-      await Promise.all(selected.slice(i, i + 3).map(async chunk => {
-        const vector = await vectorFor(embed, chunk.text.slice(0, 3200), deadline);
-        if (vector) chunk.vector = vector;
+    // Share identical model inputs within this document while retaining every citation.
+    const groups = [...Map.groupBy(selected, chunk => chunk.text.slice(0, 3200))];
+    for (let i = 0; i < groups.length && Date.now() < deadline; i += 3) {
+      await Promise.all(groups.slice(i, i + 3).map(async ([text, matches]) => {
+        const vector = await vectorFor(embed, text, deadline);
+        if (vector) for (const chunk of matches) chunk.vector = vector;
       }));
     }
   }

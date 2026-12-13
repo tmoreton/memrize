@@ -35,7 +35,7 @@ async function checkLargeFile(api, path) {
 
 
 // Run only inside check-hosted's unmailed, disposable smoke account.
-export async function checkFiles({ api, path, personal, writer, writerId, reader, readerId, memoryId }) {
+export async function checkFiles({ api, path, personal, writer, writerId, reader, readerId, memoryId, hosted = false }) {
   const access = (id, enabled) => api(path + '/file-settings', 'PUT', { id, enabled });
   const call = async (client, name, args) => {
     const result = await client.callTool({ name, arguments: args });
@@ -90,6 +90,10 @@ export async function checkFiles({ api, path, personal, writer, writerId, reader
     testFiles.add(copy.id);
     assert.equal(copy.changed, true);
     assert.equal((await api(path + '/sources', 'POST', source)).changed, false);
+    const saved = (await api(path + '/files')).usedBytes;
+    assert.ok(saved > 0);
+    assert.deepEqual((await api('/profiles/' + personal.id + '/file-settings')).accountStorage,
+      { usedBytes: saved, reservedBytes: 0, limitBytes: hosted ? 500 * 1024 * 1024 : null });
     await access(readerId, false);
     assert.ok((await reader.callTool({ name: 'search_workspace', arguments: { query: 'both revisions' } })).isError);
     assert.ok((await reader.callTool({ name: 'get_file', arguments: { id: file.id } })).isError);
@@ -100,6 +104,8 @@ export async function checkFiles({ api, path, personal, writer, writerId, reader
     await access(readerId, false);
   }
   assert.equal((await api(path + '/files')).usedBytes, 0);
+  assert.deepEqual((await api(path + '/file-settings')).accountStorage,
+    { usedBytes: 0, reservedBytes: 0, limitBytes: hosted ? 500 * 1024 * 1024 : null });
   assert.deepEqual(await api(path + '/file-graph'), { files: [], conversations: [] });
-  console.log('Verified private file storage, revisions, citations, message links, handoff, isolation, revocation and deletion.');
+  console.log('Verified account storage, private files, revisions, citations, message links, handoff, isolation, revocation and deletion.');
 }

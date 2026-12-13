@@ -1,3 +1,4 @@
+import { keywordRevision } from './keyword-index.js';
 // One-time operator Lambda. The public workspace has no handler or IAM grants for this operation.
 import { createHash } from 'node:crypto';
 import { BedrockAgentCoreClient, GetMemoryRecordCommand } from '@aws-sdk/client-bedrock-agentcore';
@@ -64,7 +65,7 @@ export async function handler({ cursor, mode = 'verify' }) {
     if (typeof body !== 'string' || (row.contentDigest && contentDigest({ ...row, body }) !== row.contentDigest)) {
       throw new Error('Missing memory body or content digest mismatch.');
     }
-    const entry = timelineItem(row.pk, profile, row);
+    const entry = timelineItem(row.pk, profile, { ...row, body });
     const scope = row.pk + '#' + profile;
     const { Item: ref } = await db.send(new GetCommand({ TableName: table, Key: {pk: row.pk, sk: entry.sk}, ConsistentRead: true }));
     const ready = row.body === body && row.embedding?.length === dimensions && row.memoryScope === scope &&
@@ -80,7 +81,7 @@ export async function handler({ cursor, mode = 'verify' }) {
           UpdateExpression: 'SET #body = :body, memoryScope = :scope, embedding = :vec' +
             (mode === 'finish' ? ' REMOVE ' + legacyFields.join(', ') : ''),
           ExpressionAttributeNames: names, ExpressionAttributeValues: values } },
-        { Put: { TableName: table, Item: entry } },
+        { Put: { TableName: table, Item: entry } }, keywordRevision(table, row.pk, profile),
       ] }));
       counts.copied++;
     } catch (err) {

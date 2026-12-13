@@ -12,6 +12,84 @@ export const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 export const blockBytes = 96 * 1024;
 const conflict = () => new FileError('The library changed. Refresh and try again.', 409);
 const disabled = () => new FileError('This connection cannot change the file library.', 403);
+const accountKey = 'QUOTA#FILES';
+const accountLimit = 500 * 1024 * 1024;
+
+async function transact(store, operations) {
+  try {
+    return await store.transact(operations);
+  } catch (error) {
+    // Simultaneous profile writes can also contend on the account row.
+    // Only a definite cancellation is safe to treat like a lost condition.
+    if (error.name === 'TransactionCanceledException' &&
+        error.CancellationReasons?.some(reason => reason.Code === 'TransactionConflict') &&
+        error.CancellationReasons.every(reason => ['None', 'TransactionConflict', 'ConditionalCheckFailed'].includes(reason.Code))) return false;
+    throw error;
+  }
+}
+
+// Older profiles have separate counters and can already have staged uploads.
+// Bootstrap once, using only those small records. All size-changing writes
+// require this row first, so a simultaneous initializer can only win before
+// (and never overwrite) the first transaction changing the aggregate.
+async function hostedStorage(store) {
+  const current = await store.read(accountKey);
+  if (current) return current;
+  const profiles = await store.profiles(store.userId);
+  const total = { allocatedBytes: 0, reservedBytes: 0 };
+  for (let i = 0; i < profiles.length; i += 8) {
+    await Promise.all(profiles.slice(i, i + 8).map(async ({ id }) => {
+      const prefix = 'LIBRARY#' + id + '#';
+      const state = await store.read(prefix + 'state');
+      if (!state) return;
+      const uploads = await store.readPrefix(prefix + 'upload#');
+      const pending = uploads.reduce((sum, item) => sum + item.size, 0);
+      total.allocatedBytes += state.usedBytes + pending;
+      total.reservedBytes += pending;
+    }));
+  }
+  if (await transact(store, [store.put(accountKey, total)])) return total;
+  const winner = await store.read(accountKey);
+  if (!winner) throw conflict();
+  return winner;
+}
+
+export async function accountStorage(store, owner) {
+  if (store.db) {
+    // Local workspaces have no aggregate cap. Compute this only when the
+    // owner opens settings, without adding a persistent SQLite counter.
+    const totals = store.db.prepare(`SELECT
+      coalesce(sum(CASE WHEN key = 'state' THEN json_extract(record,'$.usedBytes') END),0) AS usedBytes,
+      coalesce(sum(CASE WHEN key != 'state' THEN json_extract(record,'$.size') END),0) AS reservedBytes
+      FROM profiles p JOIN library l ON p.id=l.profile_id
+      WHERE p.user_id=? AND (key='state' OR (key >= 'upload#' AND key < 'upload$'))`).get(owner);
+    return { ...totals, limitBytes: null };
+  }
+  if (owner !== store.userId) throw disabled();
+  const { allocatedBytes, reservedBytes } = await hostedStorage(store);
+  return { usedBytes: allocatedBytes - reservedBytes, reservedBytes, limitBytes: accountLimit };
+}
+
+// Preflight before extraction or S3 writes. The conditional update below is
+// authoritative across profiles, including two overlapping Lambda requests.
+// A transfer from reserved to saved does not charge a second time.
+async function allocation(store, { used = 0, reserved = 0 }) {
+  if (store.db) return;
+  const net = used + reserved;
+  const { allocatedBytes } = await hostedStorage(store);
+  if (net > 0 && allocatedBytes + net > accountLimit) {
+    throw new FileError('The account file limit would be exceeded. The owner can check storage under Files → Access & retention.', 409);
+  }
+  const values = { ':net': net, ':reserved': reserved, ':bound': net > 0 ? accountLimit - net : -net };
+  let condition = net > 0 ? 'allocatedBytes <= :bound' : 'allocatedBytes >= :bound';
+  if (reserved < 0) {
+    condition += ' AND reservedBytes >= :release';
+    values[':release'] = -reserved;
+  }
+  return { Update: { TableName: store.table, Key: store.key(accountKey),
+    UpdateExpression: 'SET allocatedBytes = allocatedBytes + :net, reservedBytes = reservedBytes + :reserved',
+    ConditionExpression: condition, ExpressionAttributeValues: values } };
+}
 
 // All metadata changes in a profile compare and rotate a single generation.
 // This makes the quota, links and version checks one conditional transaction.
@@ -29,7 +107,7 @@ export function records(store, profileId) {
     return local.prepare('SELECT record FROM library WHERE profile_id = ? AND key >= ? AND key < ? ORDER BY key')
       .all(profileId, prefix, prefix + '\uffff').map(row => JSON.parse(row.record));
   };
-  async function commit(state, changes, connection) {
+  async function commit(state, changes, connection, charge) {
     const generation = randomUUID();
     const rows = [...changes, ['state', { ...state, generation }]];
     if (local) return store.transaction(() => {
@@ -60,7 +138,8 @@ export function records(store, profileId) {
         ExpressionAttributeNames: { '#permission': 'permission' },
         ExpressionAttributeValues: { ':p': profileId, ':now': Date.now(), ':permission': connection.permission } } });
     }
-    if (!await store.transact(operations)) throw conflict();
+    if (charge) operations.push(charge);
+    if (!await transact(store, operations)) throw conflict();
   }
 
   // Each version is written once to an opaque, unique key. Never follow a
@@ -117,5 +196,5 @@ export function records(store, profileId) {
     }));
     if (response.Errors?.length) throw new FileError('Could not remove every file version. Cleanup will retry.', 503);
   }
-  return { read, list, commit, upload, download, purge };
+  return { read, list, commit, upload, download, purge, allocation: delta => allocation(store, delta) };
 }

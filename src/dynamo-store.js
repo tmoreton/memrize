@@ -1,3 +1,4 @@
+import { keywordMatches, keywordRevision } from './keyword-index.js';
 import { embeddings, listVectorMemories, loadRows, suggestVectorMemories, timelineItem, timelineKey } from './vector-memory.js';
 import { availableCaptureId, candidate, captureId, newConnectionAutoSave, priorCapture, retiredCapture } from './auto-save.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -99,6 +100,11 @@ export class DynamoStore {
 
   async transact(operations, previous) {
     const TransactItems = [...operations];
+    const changed = new Set();
+    for (const operation of operations) {
+      const key = operation.Put?.Item ?? operation.Delete?.Key;
+      if (key?.pk === this.pk && key.sk?.startsWith('MEMORY#')) changed.add(key.sk.split('#')[1]);
+    }
     // Imports contain at most 25 notes. Bound embedding concurrency within each transaction.
     for (let start = 0; start < operations.length; start += 4) {
       await Promise.all(operations.slice(start, start + 4).map(async (operation, i) => {
@@ -116,12 +122,22 @@ export class DynamoStore {
         }
       }));
     }
-    try {
-      await this.client.send(new TransactWriteCommand({ TransactItems }));
-      return true;
-    } catch (error) {
-      if (canceled(error)) return false;
-      throw error;
+    // A single invalidation per affected profile, even for a 25-note batch.
+    for (const profile of changed) TransactItems.push(keywordRevision(this.table, this.pk, profile));
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.client.send(new TransactWriteCommand({ TransactItems }));
+        return true;
+      } catch (error) {
+        if (canceled(error)) return false;
+        // Unrelated notes can contend on the same revision marker. Retry
+        // only explicit conflicts, retaining all guards and paid embeddings.
+        const reasons = error.CancellationReasons;
+        if (!changed.size || attempt >= 3 || error.name !== 'TransactionCanceledException'
+            || !reasons?.some(r => r.Code === 'TransactionConflict')
+            || !reasons.every(r => ['None', 'TransactionConflict'].includes(r.Code))) throw error;
+        await delay((15 + Math.random() * 25) * 2 ** attempt);
+      }
     }
   }
 
@@ -400,6 +416,10 @@ export class DynamoStore {
       this.put(profileKey(id), { id, name, createdAt: now, captureIndexVersion }),
     ]);
     return written ? { id, name } : null;
+  }
+
+  keywordMatches(profile, query, terms, loaded) {
+    return keywordMatches(this, profile, query, terms, loaded, loadRows);
   }
 
   async listMemories(profileId, options) {

@@ -37,12 +37,12 @@ export function stableId(parts) {
 // Keep tokenization and ordering identical for dashboard searches and agent recall.
 const filler = new Set('a an the and i my me our we you your please tell what whats which who when where why how is are was were do does did can could would should to for with of in on at about use using remember have has this that'.split(' '));
 
-function words(text) {
+export function words(text) {
   return text.normalize('NFD').toLowerCase().replace(/\p{M}/gu, '')
     .replace(/['’]s\b/gu, '').match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
-function singular(term) {
+export function singular(term) {
   if (term === 'named') return 'name';
   if (term === 'repositories') return 'repository';
   if (/^[a-z]{3,}s$/u.test(term) && !/(ss|us|is)$/u.test(term)) return term.slice(0, -1);
@@ -122,6 +122,10 @@ export function searchTerms(query) {
 const semanticThreshold = 0.43;
 const corroboratedThreshold = 0.41;
 
+export function lexicalMinimum(terms) {
+  return Math.min(terms.length, Math.max(2, Math.ceil(terms.length * 2 / 3)));
+}
+
 export function rankMemories(rows, terms, query = '', similarity = () => 0) {
   const queryWords = words(query);
   const phrase = queryWords.length > 1 ? ' ' + queryWords.join(' ') + ' ' : null;
@@ -151,7 +155,7 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
       if (score) matched++;
       quality += score;
     }
-    const lexical = matched > 0 && matched >= Math.min(terms.length, Math.max(2, Math.ceil(terms.length * 2 / 3)));
+    const lexical = matched > 0 && matched >= lexicalMinimum(terms);
     const cosine = Math.min(1, Math.max(0, similarity(row) || 0));
     const exactTitle = queryWords.length > 0 && queryWords.join(' ') === titleWords.join(' ');
     if (!exactTitle && !lexical && cosine < (quality >= 3 ? corroboratedThreshold : semanticThreshold)) return 0;

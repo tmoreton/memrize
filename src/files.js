@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { id } from './contracts.js';
 import { indexDocument, maxFileBytes, plainTextDocument, revisionBounds, searchDocuments } from './document-index.js';
-import { digest, FileError, records } from './file-storage.js';
+import { accountStorage, digest, FileError, records } from './file-storage.js';
 import { uploadSessions } from './file-uploads.js';
 import * as pages from './file-pages.js';
 
@@ -116,6 +116,19 @@ export function library(store, profileId, source = 'Workspace', connection) {
     check(bytes.length && bytes.toString('base64') === data, 'Provide a nonempty file in base64.');
     return saveBytes(request, bytes, null, sync);
   }
+  // A provider may change its validator without changing the file. Refresh
+  // only the owner binding, preserving concurrent links and revision history.
+  async function refreshSource(prior, validator) {
+    check(!connection, 'Only the owner can refresh a sync source.', 403);
+    const previous = prior.sync.validator;
+    const refresh = ['etag', 'blob', 'version'].some(k => previous?.[k] !== validator[k]);
+    const usage = refresh && await state();
+    const latest = await current(prior.id);
+    check(latest.version === prior.version && latest.sync?.key === prior.sync.key,
+      'The file changed during sync. Try again.', 409);
+    if (refresh) await db.commit(usage, [['file#' + prior.id, { ...latest, sync: { ...latest.sync, validator } }]]);
+    return { id: prior.id, version: prior.version, name: prior.name, changed: false };
+  }
   async function saveBytes(request, bytes, upload, sync) {
     requireWrite(Boolean(request.id));
     check(bytes.length && bytes.length <= maxFileBytes, 'Files can be up to 16 MiB.', 413);
@@ -125,6 +138,7 @@ export function library(store, profileId, source = 'Workspace', connection) {
     check(version <= 30, 'This file has 30 revisions. Save a new file.', 409);
     const memoryIds = request.memoryIds ?? previous?.memoryIds ?? [];
     if (request.memoryIds) await verifyMemories(memoryIds);
+    const charge = await db.allocation({ used: bytes.length, reserved: upload ? -upload.size : 0 });
     const mime = /^[\w.+-]+\/[\w.+-]+$/u.test(request.mime) ? request.mime.toLowerCase() : 'application/octet-stream';
     const sha = digest(bytes);
     const { chunks, summary, truncated } = await indexDocument({ name: request.name, mime, bytes }, store.embed);
@@ -141,6 +155,7 @@ export function library(store, profileId, source = 'Workspace', connection) {
     usage.usedBytes += bytes.length;
     if (!previous) usage.fileCount++;
     check(usage.fileCount <= 100 && usage.usedBytes <= maxBytes, 'This profile can hold 100 files and 100 MiB including revisions.', 409);
+    if (!upload) await uploads.checkReservations(usage.usedBytes);
     const now = Date.now();
     const id = request.id ?? randomUUID();
     const expiresAt = previous ? previous.expiresAt : usage.retentionDays ? now + usage.retentionDays * 86400000 : null;
@@ -158,7 +173,7 @@ export function library(store, profileId, source = 'Workspace', connection) {
     let cleanup;
     try {
       if (upload) cleanup = await releaseUpload(upload.id, changes);
-      await db.commit(usage, changes, connection);
+      await db.commit(usage, changes, connection, charge);
     } catch (error) {
       // Never erase the winner on an ambiguous network error or a competing write.
       if (object && (error instanceof FileError || (await db.read(revisionKey(id, version)))?.object?.Key !== object.Key)) {
@@ -251,6 +266,7 @@ export function library(store, profileId, source = 'Workspace', connection) {
     const file = await db.read('file#' + parse(id, fileId));
     check(file && (!expired || !live(file)), 'File not found.', 404);
     const revisions = await db.list('revision#' + fileId + '#');
+    const charge = await db.allocation({ used: -revisions.reduce((sum, { file }) => sum + file.size, 0) });
     const changes = [['file#' + fileId], ['index#' + fileId]];
     for (const { file: rev } of revisions) {
       changes.push([revisionKey(fileId, rev.version)]);
@@ -259,11 +275,11 @@ export function library(store, profileId, source = 'Workspace', connection) {
     usage.fileCount--;
     const receipt = { id: fileId, objects: revisions.map(r => r.object).filter(Boolean) };
     if (receipt.objects.length) changes.push(['purge#' + fileId, receipt]);
-    await db.commit(usage, changes);
+    await db.commit(usage, changes, undefined, charge);
     if (receipt.objects.length) await purge(receipt);
     return { deleted: true };
   }
-  async function files(query = '') {
+  async function files(query = '', embedQuery = store.embed) {
     const term = keyword(query);
     await uploads.cleanupUploads();
     const all = await db.list('file#');
@@ -277,7 +293,7 @@ export function library(store, profileId, source = 'Workspace', connection) {
     if (term && files.length) {
       const docs = await db.list('index#');
       const latest = new Map(files.map(file => [file.id, file]));
-      const hits = await searchDocuments(docs.filter(d => latest.get(d.id)?.version === d.version), term, store.embed);
+      const hits = await searchDocuments(docs.filter(d => latest.get(d.id)?.version === d.version), term, embedQuery);
       files = hits.map(hit => ({ ...latest.get(hit.id), ...hit }));
     }
     const { usedBytes, retentionDays } = await state();
@@ -342,6 +358,8 @@ export function library(store, profileId, source = 'Workspace', connection) {
     return { files: files.filter(live).map(({ id, name, updatedAt, memoryIds }) => ({ id, name, updatedAt, memoryIds })), conversations };
   }
   async function settings(userId, update) {
+    check(!connection && (store.db ? store.profile(userId, profileId) : store.userId === userId),
+      'Only the owner can manage these settings.', 403);
     const grants = store.remoteConnections ? await store.remoteConnections() : store.grants(userId);
     const active = grants.filter(g => g.profileId === profileId && !g.revokedAt && g.expiresAt > Date.now());
     const usage = await state();
@@ -357,11 +375,12 @@ export function library(store, profileId, source = 'Workspace', connection) {
       await db.commit(usage, changes);
     }
     const access = await db.list('access#');
-    return { retentionDays: usage.retentionDays, connections: active.map(({ id, label, permission, createdAt }) =>
+    return { retentionDays: usage.retentionDays, ...(update === undefined && { accountStorage: await accountStorage(store, userId) }),
+      connections: active.map(({ id, label, permission, createdAt }) =>
       ({ id, label, permission, enabled: access.some(a => a.id === id && a.createdAt === createdAt && a.permission === permission) })) };
   }
   const { uploadChunk, assembleUpload, finishUpload, cancelUpload } = uploads;
-  return { files, saveFile, beginUpload, uploadChunk, assembleUpload, releaseUpload, finishUpload, cancelUpload,
+  return { files, saveFile, refreshSource, beginUpload, uploadChunk, assembleUpload, releaseUpload, finishUpload, cancelUpload,
     history, download, downloadPart, filePage, reindex, link, removeFile, conversations, saveConversation,
     conversation: async threadId => ({ conversation: await thread(parse(id, threadId)) }), removeConversation, settings, graph };
 }

@@ -132,7 +132,7 @@ try {
   assert.equal((await other.callTool({ name: 'prepare_handoff', arguments: { id } })).isError, true);
   if (config.files) {
     assert.match(markup, /id="files-view"/u);
-    await checkFiles({ api, path, personal, writer, writerId, reader, readerId, memoryId: id });
+    await checkFiles({ hosted: true, api, path, personal, writer, writerId, reader, readerId, memoryId: id });
     await checkBackup({ api, profile: personal, cleanup });
     console.log('Verified unified search, revocation, versioned source sync and profile backup.');
   }

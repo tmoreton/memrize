@@ -1,3 +1,5 @@
+import { keywordBytes } from './keyword-index.js';
+import { countEmbedding } from './usage.js';
 import { BedrockRuntimeClient, InvokeModelCommand } from '@aws-sdk/client-bedrock-runtime';
 import { BatchGetCommand, QueryCommand, SearchVectorsCommand } from '@aws-sdk/lib-dynamodb';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -26,7 +28,8 @@ export function embeddings(client = new BedrockRuntimeClient({})) {
   return async (text, { abortSignal } = {}) => {
     const response = await client.send(new InvokeModelCommand({ modelId, contentType: 'application/json',
       accept: 'application/json', body: JSON.stringify({ inputText: text, dimensions, normalize: true }) }), { abortSignal });
-    const { embedding } = JSON.parse(new TextDecoder().decode(response.body));
+    const { embedding, inputTextTokenCount } = JSON.parse(new TextDecoder().decode(response.body));
+    countEmbedding(inputTextTokenCount);
     if (embedding?.length !== dimensions || !embedding.every(Number.isFinite)) throw new Error('Invalid embedding from Bedrock.');
     return embedding;
   };
@@ -38,7 +41,7 @@ export function timelineKey(profile, row) {
 
 export function timelineItem(pk, profile, row) {
   return { pk, sk: timelineKey(profile, row), memoryKey: 'MEMORY#' + profile + '#' + row.id,
-    kind: row.kind, version: row.version };
+    kind: row.kind, version: row.version, ...(row.body != null && { kw1: keywordBytes(row) }) };
 }
 
 export async function loadRows(store, profile, keys, { includeEmbedding = false } = {}) {
@@ -73,6 +76,7 @@ async function timeline(store, profile, kind, offset, limit, since) {
   let cursor;
   do {
     const reply = await store.client.send(new QueryCommand({ TableName: store.table, ConsistentRead: true,
+      ProjectionExpression: 'memoryKey',
       KeyConditionExpression: 'pk = :pk AND sk BETWEEN :start AND :end', ScanIndexForward: false,
       ExpressionAttributeValues: { ':pk': store.pk, ':start': prefix + (since ? String(since).padStart(15, '0') : ''),
         ':end': prefix + '\uffff', ...(kind && { ':kind': kind }) },
@@ -87,7 +91,7 @@ async function timeline(store, profile, kind, offset, limit, since) {
   return items;
 }
 
-export async function listVectorMemories(store, profile, { query, kind, offset, limit }) {
+export async function listVectorMemories(store, profile, { query, kind, offset, limit, embedQuery }) {
   if (!query) {
     const refs = await timeline(store, profile, kind, offset, limit + 1);
     const rows = await loadRows(store, profile, refs.map(ref => ref.memoryKey));
@@ -96,7 +100,7 @@ export async function listVectorMemories(store, profile, { query, kind, offset, 
   }
   let vector;
   try {
-    vector = await store.embed(query);
+    vector = await (embedQuery ? embedQuery(query) : store.embed(query));
   } catch (error) {
     if (error.name === 'AbortError') throw error;
     console.warn('Embedding unavailable. Falling back to profile text search.');
@@ -155,7 +159,13 @@ async function searchRows(store, profile, { query, kind, offset, limit }, vector
   // so an exact title at position 26 can beat a plausible hit at position 1.
   const candidates = await loadRows(store, profile, keys, { includeEmbedding: true });
   if (includeRecent && (!hits || hits.SearchResults?.length >= vectorLimit || recent.length === recentLimit)) {
-    await addTextMatches(store, profile, kind, terms, query, candidates);
+    const extra = await store.keywordMatches?.(profile, query, terms, candidates);
+    if (extra) {
+      const missing = [...extra].filter(key => !candidates.has(key));
+      for (const [key, row] of await loadRows(store, profile, missing)) candidates.set(key, row);
+    } else {
+      await addTextMatches(store, profile, kind, terms, query, candidates);
+    }
   }
   const similarity = row => vector ? row.embedding?.reduce((sum, n, i) => sum + n * vector[i], 0) ?? 0 : 0;
   const ordered = rankMemories([...candidates.values()].filter(row => !kind || row.kind === kind), terms, query, similarity);

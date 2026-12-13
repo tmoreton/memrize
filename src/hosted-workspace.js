@@ -1,3 +1,4 @@
+import { metered } from './usage.js';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { AdminCreateUserCommand, CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
@@ -42,10 +43,10 @@ export function createHostedWorkspace(origin = process.env.MEMORY_PUBLIC_ORIGIN)
     throw new Error('Memory Workspace requires its HTTPS origin, Cognito pool, and storage configuration.');
   }
 
-  const client = DynamoDBDocumentClient.from(new DynamoDBClient({ region }));
+  const client = metered(DynamoDBDocumentClient.from(new DynamoDBClient({ region })));
   const embed = embeddings();
   const bucket = process.env.MEMRIZE_FILES_BUCKET;
-  const files = bucket && { client: new S3Client({ region }), bucket };
+  const files = bucket && { client: metered(new S3Client({ region })), bucket };
   const skills = files && new CloudSkills(files.client, bucket);
   const cognito = new CognitoIdentityProviderClient({ region });
   const publicSignup = process.env.MEMORY_PUBLIC_SIGNUP === 'true';

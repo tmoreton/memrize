@@ -161,16 +161,60 @@ test('PowerPoint indexes slide text in presentation order without reading other 
 
 test('larger documents include later citations under a bounded embedding budget', async () => {
   const calls = [];
-  const doc = await indexDocument(file('demo.md', 'line text\n'.repeat(6000) + 'Tail citation'), async text => {
+  const lines = Array.from({ length: 6000 }, (_, i) => 'line ' + i + '\n').join('');
+  const doc = await indexDocument(file('demo.md', lines + 'Tail citation'), async text => {
     calls.push(text);
     return Array(512).fill(0.12345);
   });
   assert.equal(calls.length, 8);
+  assert.equal(doc.chunks.filter(chunk => chunk.vector).length, 8);
   assert.match(calls.at(-1), /Tail citation/u);
   const [match] = await searchDocuments([{ id: 'f', version: 1, name: 'demo.md', ...doc }], 'citation');
   assert.match(match.location, /6001/u);
   assert.equal(doc.truncated, false);
   assert.ok(Buffer.byteLength(JSON.stringify(doc)) < 320_000);
+});
+
+test('repeated embedding inputs share one call per document and preserve individual citations', async () => {
+  const prefix = 'a'.repeat(3200);
+  const ocrPages = [prefix + '1', prefix + '2', 'B', 'C', 'D', 'B', 'E', 'F'];
+  const input = { ...file('scan.pdf', 'scan'), ocrPages };
+  const calls = [];
+  let active = 0, peak = 0;
+  const document = await indexDocument(input, async text => {
+    const value = calls.push(text) / 10;
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setImmediate(resolve));
+    active--;
+    return [value];
+  });
+  assert.deepEqual(calls, [prefix, 'B', 'C', 'D', 'E', 'F']);
+  assert.equal(peak, 3);
+  assert.deepEqual(document.chunks, ocrPages.map((text, i) => ({
+    text, location: 'OCR · Page ' + (i + 1), vector: [(calls.indexOf(text.slice(0, 3200)) + 1) / 10],
+  })));
+
+  let attempts = 0;
+  const fallback = await indexDocument({ ...input, ocrPages: Array(8).fill('B') }, async () => {
+    attempts++;
+    throw new Error('unavailable');
+  });
+  assert.equal(attempts, 1);
+  assert.equal(fallback.chunks.length, 8);
+  assert.ok(fallback.chunks.every(chunk => chunk.text === 'B' && !chunk.vector));
+});
+
+test('deduplicated batches share one document deadline', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const calls = [], ocrPages = ['A', 'B', 'C', 'D', 'A'];
+  const document = await indexDocument({ ...file('scan.pdf', 'scan'), ocrPages }, async text => {
+    calls.push(text);
+    if (text === 'C') now += 3500;
+    return [1];
+  });
+  assert.deepEqual(calls, ['A', 'B', 'C']);
+  assert.deepEqual(document.chunks.map(chunk => chunk.vector), [[1], [1], [1], undefined, [1]]);
 });
 
 test('exact phrases cross passage boundaries and preserve both citations', async () => {

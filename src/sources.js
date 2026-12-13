@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { library, FileError } from './files.js';
+import { library, FileError, maxFileBytes } from './files.js';
 import { digest } from './file-storage.js';
 
 const input = z.strictObject({
@@ -15,14 +15,19 @@ const formats = new Map([
   ['application/vnd.google-apps.presentation', ['application/pdf', '.pdf']],
 ]);
 const tooLarge = () => new FileError('The source exceeds the download limit.', 413);
+const changed = () => new FileError('The file changed during sync. Try again.', 409);
+const tag = /^(?:W\/)?"[a-zA-Z0-9._:-]{1,128}"$/u;
 
 // Fixed origins and encoded path segments. Never replay credentials across
 // redirects, log upstream bodies or accept caller-selected HTTP headers.
-async function read(fetcher, url, token, accept, maximum = 16 * 1024 * 1024) {
+async function read(fetcher, url, token, accept, maximum = maxFileBytes, previousTag) {
   try {
+    const conditional = tag.test(previousTag);
     const response = await fetcher(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(8000),
-      headers: { Accept: accept, 'User-Agent': 'Memrize-source-sync', ...(token && { Authorization: 'Bearer ' + token }) } });
-    if (!response.ok) {
+      headers: { Accept: accept, 'User-Agent': 'Memrize-source-sync', ...(token && { Authorization: 'Bearer ' + token }),
+        ...(conditional && { 'If-None-Match': previousTag }) } });
+    if (conditional && response.status === 304) return null;
+    if (response.status !== 200) {
       await response.body?.cancel();
       if (response.status === 404) throw new FileError('Source missing or inaccessible. Saved copies are unchanged.', 404);
       if ([401, 403].includes(response.status)) throw new FileError('Check the token, read permissions and provider rate limit.', 403);
@@ -40,7 +45,8 @@ async function read(fetcher, url, token, accept, maximum = 16 * 1024 * 1024) {
       chunks.push(chunk);
     }
     if (!bytes) throw new FileError('The source file is empty.');
-    return Buffer.concat(chunks);
+    const etag = response.headers.get('etag');
+    return { data: Buffer.concat(chunks), ...(tag.test(etag) && (!token || !etag.includes(token)) && { etag }) };
   } catch (error) {
     if (error instanceof FileError) throw error;
     throw new FileError('The source could not be downloaded. Check the path and try again.', 502);
@@ -56,42 +62,69 @@ function githubPath(source) {
   return [owner.toLowerCase(), repo.toLowerCase(), ...segments];
 }
 
-async function github(fetcher, { source, ref, token }) {
+async function github(fetcher, { source, ref, token }, prior) {
   const [owner, repo, ...segments] = githubPath(source);
   const url = new URL('https://api.github.com/repos/' + owner + '/' + repo + '/contents/' + segments.map(encodeURIComponent).join('/'));
   if (ref) url.searchParams.set('ref', ref);
   // Reject directories and submodules before downloading their JSON listing.
-  const meta = await metadata(fetcher, url, token, 'application/vnd.github.object+json', 2 * 1024 * 1024);
+  const response = await read(fetcher, url, token, 'application/vnd.github.object+json', 2 * 1024 * 1024, prior?.sync.validator?.etag);
+  if (!response) return { validator: prior.sync.validator };
+  const meta = metadata(response.data);
   if (meta.type !== 'file' || meta.submodule_git_url || !meta.sha) throw new FileError('Select a single GitHub file.');
-  const data = await read(fetcher, url, token, 'application/vnd.github.raw+json');
+  if (!Number.isSafeInteger(meta.size) || meta.size < 1 || typeof meta.sha !== 'string' || !/^[a-f0-9]{40}$/u.test(meta.sha)) throw changed();
+  if (meta.size > maxFileBytes) throw tooLarge();
+  const validator = { blob: meta.sha, ...(response.etag && { etag: response.etag }) };
+  if (prior?.sync.validator?.blob === meta.sha && prior.size === meta.size) return { validator };
+  // GitHub includes small files in the metadata. Larger files require a
+  // separate raw request, whose bytes must still match the selected blob.
+  let data;
+  if (meta.encoding === 'base64') {
+    if (typeof meta.content !== 'string') throw changed();
+    const content = meta.content.replace(/[\r\n]/gu, '');
+    data = Buffer.from(content, 'base64');
+    if (data.toString('base64') !== content) throw changed();
+  } else {
+    data = (await read(fetcher, url, token, 'application/vnd.github.raw+json')).data;
+  }
   const blob = createHash('sha1').update('blob ' + data.length + '\0').update(data).digest('hex');
-  if (meta.size !== data.length || meta.sha !== blob) throw new FileError('The file changed during sync. Try again.', 409);
-  return { data, name: segments.at(-1) };
+  if (meta.size !== data.length || meta.sha !== blob) throw changed();
+  return { data, name: segments.at(-1), validator };
 }
 
-async function metadata(fetcher, url, token, accept = 'application/json', max = 32 * 1024) {
-  const body = await read(fetcher, url, token, accept, max);
+function metadata(body) {
   try {
     const result = JSON.parse(body.toString());
-    if (result && typeof result === 'object') return result;
+    if (result && typeof result === 'object' && !Array.isArray(result)) return result;
   } catch { /* Never include a provider response in a user error. */ }
   throw new FileError('The provider returned invalid file details.', 502);
 }
 
-async function drive(fetcher, { source, token }) {
+async function drive(fetcher, { source, token }, prior) {
   const base = 'https://www.googleapis.com/drive/v3/files/' + source;
-  const meta = await metadata(fetcher, base + '?supportsAllDrives=true&fields=name,mimeType,trashed,capabilities(canDownload)', token);
-  if (meta.trashed || !meta.capabilities?.canDownload || typeof meta.name !== 'string') {
+  const fields = 'name,mimeType,trashed,capabilities(canDownload),version,sha256Checksum';
+  const meta = metadata((await read(fetcher, base + '?supportsAllDrives=true&fields=' + fields, token, 'application/json', 32768)).data);
+  if (meta.trashed || meta.capabilities?.canDownload !== true || typeof meta.name !== 'string' || typeof meta.mimeType !== 'string') {
     throw new FileError('Choose an available Drive file with download permission.', 403);
   }
   const format = formats.get(meta.mimeType);
-  if (!format && meta.mimeType?.startsWith('application/vnd.google-apps.')) {
+  if (!format && meta.mimeType.startsWith('application/vnd.google-apps.')) {
     throw new FileError('Select an individual file, Google Doc, Sheet or Slides presentation.');
   }
   const [mime, extension] = format ?? [meta.mimeType, ''];
-  const name = meta.name.replace(/[/\\\p{Cc}\p{Cf}]/gu, '_').trim().slice(0, 180 - extension.length);
+  const stem = meta.name.replace(/[/\\\p{Cc}\p{Cf}]/gu, '_').trim().slice(0, 180 - extension.length);
+  const name = stem.endsWith(extension) ? stem : stem + extension;
+  // Drive exposes a string int64 version even for native documents. A blob
+  // checksum can also confirm a metadata-only edit or a pre-upgrade copy.
+  const version = typeof meta.version === 'string' && /^\d{1,19}$/u.test(meta.version) ? meta.version : null;
+  const validator = version ? { version } : {};
+  const sha = meta.sha256Checksum;
+  if (sha != null && (typeof sha !== 'string' || !/^[a-f0-9]{64}$/u.test(sha))) throw changed();
+  if (prior && name === prior.name && mime === prior.mime &&
+      (sha ? sha === prior.sync.digest : version && version === prior.sync.validator?.version)) return { validator };
   const url = base + (format ? '/export?mimeType=' + encodeURIComponent(mime) : '?alt=media&supportsAllDrives=true');
-  return { name: name.endsWith(extension) ? name : name + extension, mime, data: await read(fetcher, url, token, '*/*') };
+  const { data } = await read(fetcher, url, token, '*/*');
+  if (sha && digest(data) !== sha) throw changed();
+  return { name, mime, data, validator };
 }
 
 export async function sources(store, profileId) {
@@ -115,12 +148,13 @@ export async function syncSource(store, profileId, body, fetcher = fetch) {
   if (prior && prior.version !== prior.sync.version) {
     throw new FileError('A local revision exists. Save it separately before syncing this source to a new file.', 409);
   }
-  const remote = await (provider === 'github' ? github : drive)(fetcher, parsed.data);
+  const { validator, ...remote } = await (provider === 'github' ? github : drive)(fetcher, parsed.data, prior);
+  if (!remote.data) return api.refreshSource(prior, validator);
   const sha = digest(remote.data);
-  if (prior?.sync.digest === sha && prior.name === remote.name) {
-    return { id: prior.id, version: prior.version, name: prior.name, changed: false };
+  if (prior && prior.sync.digest === sha && prior.name === remote.name && (!remote.mime || remote.mime === prior.mime)) {
+    return api.refreshSource(prior, validator);
   }
   const { file } = await api.saveFile({ ...remote, ...(prior && { id: prior.id, version: prior.version }) },
-    { key, source: path, provider, ref, digest: sha, version: (prior?.version ?? 0) + 1 });
+    { key, source: path, provider, ref, digest: sha, validator, version: (prior?.version ?? 0) + 1 });
   return { id: file.id, version: file.version, name: file.name, changed: true };
 }

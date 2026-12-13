@@ -172,6 +172,7 @@ async function restoreFile(store, db, profile, { file, sha256, ocr }, uploadId, 
   state.usedBytes += bytes.length;
   if (!current) state.fileCount++;
   check(state.fileCount <= 100 && state.usedBytes <= 100 * 1024 * 1024, 'File quota exceeded.');
+  const charge = await db.allocation({ used: bytes.length, reserved: -bytes.length });
   const ocrPages = ocr?.text.split('\n\n');
   if (ocrPages?.length > 12) ocrPages.push(ocrPages.splice(11).join('\n\n'));
   const { chunks, summary, truncated } = await indexDocument({ name: file.name, mime: file.mime, bytes,
@@ -185,7 +186,7 @@ async function restoreFile(store, db, profile, { file, sha256, ocr }, uploadId, 
   const object = await db.upload(bytes, sha256);
   try {
     changes.push([key, { file: metadata, sha: sha256, object, text: ocr?.text ?? chunks.map(c => c.text).join('\n\n'), ...bounds }, bytes]);
-    await db.commit(state, changes);
+    await db.commit(state, changes, undefined, charge);
   } catch (error) {
     if (object && (await db.read(key))?.object?.Key !== object.Key) await db.purge([object]);
     throw error;

@@ -6,6 +6,7 @@ import { digest, FileError } from './file-storage.js';
 // Divisible by three so original data can be reconstructed by concatenating
 // the base64 parts, with padding confined to the last part.
 export const chunkBytes = 2097150;
+const maxStagedBytes = 32 * 1024 * 1024;
 const partKey = (upload, index) => 'part#' + upload.id + '#' + index;
 const chunkInput = z.strictObject({
   index: z.number().int().nonnegative(),
@@ -39,7 +40,8 @@ export function uploadSessions({ db, state, connection, requireWrite, purge, che
     if (expired && (!upload || upload.expiresAt > Date.now())) return;
     const changes = [];
     const receipt = release(upload, changes);
-    await db.commit(usage, changes, expired ? undefined : connection);
+    const charge = await db.allocation({ reserved: -upload.size });
+    await db.commit(usage, changes, expired ? undefined : connection, charge);
     if (receipt.objects.length) await purge(receipt);
     return { deleted: true };
   }
@@ -49,17 +51,25 @@ export function uploadSessions({ db, state, connection, requireWrite, purge, che
     }
   }
 
+  async function checkReservations(committed, additional = 0) {
+    // A direct write can only crowd out existing reservations in the last
+    // 32 MiB of a profile. Avoid another query for smaller libraries.
+    if (!additional && committed + maxStagedBytes <= maxBytes) return;
+    const active = await db.list('upload#');
+    const reserved = active.reduce((sum, item) => sum + item.size, 0);
+    if (additional) check(active.length < 4 && reserved + additional <= maxStagedBytes, 'Finish or cancel another upload first.', 409);
+    check(committed + reserved + additional <= maxBytes, 'This upload would exceed the 100 MiB profile quota.', 409);
+  }
+
   async function begin({ size, sha256, ...request }) {
     await cleanupUploads();
     const usage = await state();
-    const active = await db.list('upload#');
-    const reserved = active.reduce((sum, item) => sum + item.size, 0);
-    check(active.length < 4 && reserved + size <= 32 * 1024 * 1024, 'Finish or cancel another upload first.', 409);
-    check(usage.usedBytes + reserved + size <= maxBytes, 'This upload would exceed the 100 MiB profile quota.', 409);
+    await checkReservations(usage.usedBytes, size);
     const id = randomUUID(), parts = Math.ceil(size / chunkBytes);
     const expiresAt = Date.now() + 3600000;
     const record = { id, owner, request, size, sha256: sha256 ?? null, expiresAt, parts: Array(parts).fill(null) };
-    await db.commit(usage, [['upload#' + id, record]], connection);
+    const charge = await db.allocation({ reserved: size });
+    await db.commit(usage, [['upload#' + id, record]], connection, charge);
     return { uploadId: id, chunkBytes, parts, expiresAt };
   }
 
@@ -102,6 +112,6 @@ export function uploadSessions({ db, state, connection, requireWrite, purge, che
     return saveBytes(upload.request, await assemble(upload), upload);
   }
 
-  return { session, release, cleanupUploads, begin, uploadChunk, assembleUpload, finishUpload,
+  return { session, release, cleanupUploads, checkReservations, begin, uploadChunk, assembleUpload, finishUpload,
     cancelUpload: uploadId => cancelUpload(uploadId) };
 }

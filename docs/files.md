@@ -4,6 +4,14 @@ Open **Files** in the profile that should hold your documents. Upload a file or 
 
 A profile can hold 100 files and 100 MiB across all revisions. Each file can have up to 30 revisions of up to 16 MiB each. [Access and retention](storage.md#file-library) apply to every revision. A connection needs explicit [file access](capture.md) in this profile to read files or conversations.
 
+## Check storage
+
+Open **Files → Access & retention** to see how much space your files, revisions and pending uploads use across all profiles. Only the account owner can see this total. Hosted accounts have a **500 MiB** file limit across profiles. Self-hosted SQLite workspaces keep the individual profile limits with no combined cap.
+
+An upload reserves its declared size until you finish or cancel it. Open **Files** in the original profile to reclaim expired uploads. Revisions, synced files and files restored from backups count toward the same limit. Conversations, search indexes and OCR text are excluded.
+
+If an existing account is over the limit, you can still view and download saved files. To make space for new files or revisions, cancel unfinished uploads or delete files you no longer need. Deleting a file removes every revision.
+
 ## Find the passage
 
 Search for a filename or text in the current revision. Opening a match highlights the passage in the preview. **Jump to match** returns to it. For a semantic match or a passage outside the preview, the preview shows the cited excerpt. Conversation matches open the matching message.
@@ -37,6 +45,7 @@ These routes are relative to `/api/profiles/{profileId}` and use the signed-in w
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| GET | `/file-settings` | Read owner settings and `accountStorage` with `usedBytes`, `reservedBytes` and `limitBytes` (null on SQLite) |
 | POST | `/file-uploads` | Start an upload |
 | POST | `/file-uploads/{uploadId}` | Store one part with `index` and `data` |
 | POST | `/file-uploads/{uploadId}/complete` | Verify and save the revision |

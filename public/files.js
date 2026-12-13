@@ -761,9 +761,19 @@ export function fileWorkspace({ panel, api, element: el, button, dialog, field, 
       controls: [area] });
     async function render() {
       try {
-        const { connections, retentionDays } = await api(path);
+        const { connections, retentionDays, accountStorage } = await api(path);
         if (!area.isConnected) return;
         area.replaceChildren();
+        if (!connectionId && accountStorage) {
+          const { usedBytes, reservedBytes, limitBytes } = accountStorage;
+          const total = usedBytes + reservedBytes;
+          const label = limitBytes ? size(total) + ' of ' + size(limitBytes) : size(total) + ' total';
+          area.append(row(heading('Account storage'), el('strong', {}, label)),
+            hint(size(usedBytes) + ' in files and revisions across all profiles · ' + size(reservedBytes) + ' reserved for uploads'));
+          if (limitBytes && total >= limitBytes) {
+            area.append(hint('To add files, remove unneeded files or cancel pending uploads. Your saved files remain available.'));
+          }
+        }
         const connectionsToShow = connections.filter(item => !connectionId || item.id === connectionId);
         area.append(heading('Agent connections'));
         if (!connectionsToShow.length) area.append(hint('No eligible agent connections for this profile.'));

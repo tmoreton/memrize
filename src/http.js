@@ -1,3 +1,4 @@
+import { attributeUsage } from './usage.js';
 import { sources, syncSource } from './sources.js';
 import { reviewQueue, reviewInput, approveReview } from './review.js';
 import { backupRoute } from './backup.js';
@@ -280,6 +281,7 @@ async function serveDesktopApi(request, response, url, hosted) {
   assert(subject, 401, 'Sign in using the memrize.ai desktop helper.');
   assert(request.method === 'GET', 405, 'The desktop connection is read-only.');
   const store = hosted.store(subject);
+  attributeUsage(subject);
   // resolve the owner and profile on the server for every call.
   const profile = await store.agentProfile();
   assert(profile, 403, 'Share a profile from Agent connections in the workspace first.');
@@ -350,7 +352,9 @@ async function remoteMcp(request, response, hosted, deviceOnly = false) {
   const canRead = () => authorizedRemoteConnection(store, connectionKey, authentication);
   const connection = await canRead();
   assert(connection, 403, 'Use an active connection from Agent connections in the workspace.');
-  return await serveHostedMcp(request, response, await readMcp(request), store, connection, canRead, hosted.origin);
+  const payload = await readMcp(request);
+  attributeUsage(subject, payload?.method === 'tools/call' ? payload.params?.name : undefined);
+  return await serveHostedMcp(request, response, payload, store, connection, canRead, hosted.origin);
 }
 
 async function remoteConnections(request, response, parts, store, user, remote, now) {
@@ -563,6 +567,7 @@ export function createApp(defaultStore, { hosted } = {}) {
         assert(path !== '/mcp' && parts[1] !== 'agent' && parts[1] !== 'invitations'
           && !parts.includes('connections'), 404, 'Route not found.');
         store = hosted.store(hostedUser.id);
+        attributeUsage(hostedUser.id);
       }
       if (method === 'GET' && assets.has(path)) {
         const [file, type] = assets.get(path);

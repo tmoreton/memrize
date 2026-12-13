@@ -1,3 +1,4 @@
+import { measureRequest } from './usage.js';
 import { timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import serverlessExpress from '@codegenie/serverless-express';
@@ -65,6 +66,6 @@ export function createGatewayHandler({ hosted, apiId, apiDomain, publicWorkspace
       const query = event.rawQueryString ? '?' + event.rawQueryString : '';
       return { statusCode: 308, headers: { location: publicWorkspace.origin + path + query, 'cache-control': 'no-store' }, body: '' };
     }
-    return hosts.get(domain)(event, context);
+    return measureRequest(event, () => hosts.get(domain)(event, context));
   };
 }
