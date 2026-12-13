@@ -13,6 +13,8 @@ Parameters:
     Type: String
   ApiId:
     Type: String
+  UserPoolId:
+    Type: String
   AssetsBucket:
     Type: String
   AssetsKeyArn:
@@ -106,6 +108,14 @@ Resources:
                 Effect: Allow
                 Action: apigateway:GET
                 Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${ApiId}'
+                Condition:
+                  ForAnyValue:StringEquals:
+                    aws:CalledVia: cloudformation.amazonaws.com
+              # InvokeSignInMessage uses the pool ARN as the source.
+              - Sid: ResolveSignInMessageSource
+                Effect: Allow
+                Action: cognito-idp:DescribeUserPool
+                Resource: !Sub 'arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/${UserPoolId}'
                 Condition:
                   ForAnyValue:StringEquals:
                     aws:CalledVia: cloudformation.amazonaws.com
