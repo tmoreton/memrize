@@ -1,24 +1,6 @@
 // Each explicit model makes two billable requests, or one with --challenge.
 // Score only the grounded model output, before the overview's local fallback.
-import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 import { organizeWithBedrock } from '../src/profile-model.js';
-
-// This US inference profile is for synthetic tests only. Ergo rejects
-// temperature, shares the token budget with reasoning and returns a
-// separate reasoning block. Keep the ordinary answer validation intact.
-function benchmarkClient(modelId) {
-  if (modelId !== 'us.amazon.ergo-1.0') return;
-  const runtime = new BedrockRuntimeClient({ maxAttempts: 2 });
-  return { async send(command, options) {
-    command.input.inferenceConfig = { maxTokens: 8192 };
-    const response = await runtime.send(command, options);
-    const message = response.output?.message;
-    if (Array.isArray(message?.content)) {
-      message.content = message.content.filter(block => !(block.reasoningContent && Object.keys(block).length === 1));
-    }
-    return response;
-  } };
-}
 
 const fixtures = [
   {
@@ -51,7 +33,6 @@ const challenge = {
 };
 
 async function measure(modelId, samples) {
-  const client = benchmarkClient(modelId);
   const score = { modelId, correctLinks: 0, expectedLinks: 0, wrongLinks: 0, groupedItems: 0, relevantItems: 0,
     noiseIncluded: 0, noiseItems: 0, groups: 0, sentenceLabels: 0, failedProfiles: 0, latencyMs: [] };
   for (const { bodies, noise, links } of samples) {
@@ -63,7 +44,7 @@ async function measure(modelId, samples) {
     const start = performance.now();
     let result;
     try {
-      result = await organizeWithBedrock(entries, { modelId, client });
+      result = await organizeWithBedrock(entries, { modelId });
     } catch {
       score.failedProfiles++;
       continue;

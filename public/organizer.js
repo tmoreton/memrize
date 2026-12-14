@@ -73,12 +73,16 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
       ...(archive ? [hint('Only role-labeled transcripts and supported JSON exports up to 512 KiB qualify. Queuing copies filtered text into the temporary inbox.')] : []),
       ...(remaining ? [hint(count(remaining, 'message') + ' remaining. Preview again after this batch to queue more.')] : []),
       ...(eligible ? [hint(model ? 'Amazon Bedrock receives eligible text and relevant memories when the organizer runs. Privacy filters can miss personal information.'
-        : 'The organizer currently uses rules only. Changing to Amazon Bedrock before the next run will also apply to these messages.')] : []),
+        : 'The inbox currently uses rules. Enabling Bedrock extraction before the next run will also apply to these messages.'),
+        hint('If profile analysis is on, Bedrock can receive filtered saved memories and suggestions from this batch.')] : []),
       group(...(eligible ? [queue] : []), back));
     back.focus();
   }
 
   function settings(data) {
+    const profileAvailable = data.profileModelAvailable ?? data.modelAvailable;
+    const profileName = data.profileModelName ?? 'Amazon Bedrock';
+    const analysis = data.scheduled ? 'Runs nightly on new or changed evidence, or on demand.' : 'Runs on demand.';
     const enabled = el('input', { type: 'checkbox', name: 'enabled' });
     const model = el('input', { type: 'checkbox', name: 'model' });
     const reflect = el('input', { type: 'checkbox', name: 'reflect' });
@@ -96,7 +100,8 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
     function change() {
       retention.disabled = !enabled.checked;
       model.disabled = !enabled.checked || !data.modelAvailable;
-      reflect.disabled = autoPromote.disabled = model.disabled || !model.checked;
+      reflect.disabled = !enabled.checked || !profileAvailable;
+      autoPromote.disabled = model.disabled || !model.checked;
       warning.hidden = enabled.checked || !data.enabled;
       save.disabled = !enabled.checked && !data.enabled;
       save.textContent = warning.hidden ? 'Save settings' : 'Turn off and clear inbox';
@@ -113,10 +118,14 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
       hint('New automatic captures and user messages from synced or agent-saved conversations go into a temporary inbox. Use --mode inbox to sync without saving transcripts. This requires file access.'),
       field('Keep pending messages for up to', retention),
       choice(model, 'Use Amazon Bedrock', data.modelAvailable
-        ? 'Each run sends filtered inbox text and relevant memories to the model. Leave off to use rules only.'
-        : 'This workspace uses rules only. No extraction model is configured.'),
+        ? (data.modelName ?? 'Bedrock') + ' looks for facts in filtered inbox text and relevant memories. Each batch can incur model charges. Leave off for rules only in the inbox.'
+        : 'The inbox uses rules only. No extraction model is configured.'),
+      ...(profileAvailable ? [
+        choice(reflect, 'Connect topics across this profile', profileName + ' groups filtered saved memories and pending suggestions for Overview.' +
+          (data.profileModelUS ? ' Bedrock can process this data across US Regions.' : '') +
+          ' ' + analysis + ' Model charges apply even when the inbox uses rules.'),
+      ] : []),
       ...(data.modelAvailable ? [
-        choice(reflect, 'Connect topics across this profile', 'Send filtered saved memories and pending suggestions to Amazon Bedrock to group related topics and find connections for Overview.'),
         choice(autoPromote, 'Save corroborated facts', 'Automatically save matching first-person statements from two different saved conversations. Conflicts and single-source suggestions still need review.'),
       ] : []),
       warning, group(save, ...((data.enabled || data.lastRun || data.recent.length) ? [back] : [])));
@@ -135,7 +144,8 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
 
   function overview(data) {
     const { enabled, lastRun, recent, suggestions } = data;
-    const mode = data.model ? 'Amazon Bedrock' : 'Rules only';
+    const inbox = data.model ? data.modelName ?? 'Amazon Bedrock' : 'Rules only';
+    const mode = data.reflect ? inbox + ' for inbox · ' + (data.profileModelName ?? 'Bedrock') + ' for Overview' : inbox;
     const setup = button(enabled ? 'Settings' : 'Set up', () => settings(data));
     const run = button('Run now', () => request({ action: 'run' }), 'primary');
     const summary = enabled ? count(data.pending, 'message') + ' waiting' : 'Organizer off';

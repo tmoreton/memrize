@@ -43,12 +43,12 @@ The preview counts filtered user messages up to 8,000 characters each. It exclud
 
 **Use Amazon Bedrock** sends filtered inbox text and up to 12 relevant, filtered notes from this profile to the configured model during extraction. By default, model-only suggestions need review. Proposed corrections always require approval. The model cannot edit or delete memories. A failed extraction leaves the batch available for retry until expiry.
 
-With Bedrock enabled, **Organize → Settings** offers two independent choices. Both start off.
+**Organize → Settings** offers two additional choices. Both start off.
 
-- **Connect topics across this profile** sends filtered saved memories and pending suggestions to Bedrock to group subjects and suggest connections in Overview. Each pass covers up to 60 sources and 16,000 characters of note text. Nightly runs check for new evidence. Choose **Update overview** for a manual pass, even with an empty inbox.
-- **Save corroborated facts** can save a pending suggestion automatically when matching first-person statements appear in two distinct saved conversations. Repeated messages from one conversation, inbox-only captures and history files cannot corroborate a fact. Conflicts still need review.
+- **Connect topics across this profile** sends filtered saved memories and pending suggestions to Bedrock to group subjects and suggest connections in Overview. Each pass covers up to 60 sources and 16,000 characters of note text. Nightly runs check for new evidence. Choose **Update overview** for a manual pass, even with an empty inbox. You can leave inbox extraction on rules and still use analysis. The analysis model only sees eligible memories and suggestions, so it can miss facts that rules skipped. Amazon Ergo can process these records across US AWS Regions.
+- **Save corroborated facts** requires model-based inbox extraction. It can save a pending suggestion automatically when matching first-person statements appear in two distinct saved conversations. Repeated messages from one conversation, inbox-only captures and history files cannot corroborate a fact. Conflicts still need review.
 
-For local development, leave `MEMORY_CONSOLIDATION_MODEL` unset for rules only. To offer the option, configure a regional model ID and AWS access before starting the server.
+For local development, leave both `MEMORY_CONSOLIDATION_MODEL` and `MEMORY_PROFILE_MODEL` unset for rules only. The first sets the inbox model and the second overrides the profile model. See [deployment settings](deployment.md#optional-hosted-memory-organizer) for permissions and model tests.
 
 ## Preview and start
 

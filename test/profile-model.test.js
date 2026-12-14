@@ -3,6 +3,7 @@ import test from 'node:test';
 import { organizeWithBedrock } from '../src/profile-model.js';
 
 const modelId = 'synthetic-model';
+const ergo = 'us.amazon.ergo-1.0';
 const rows = [
   { title: 'Project · Orchard', kind: 'Fact', body: 'I maintain Orchard.' },
   { title: 'Database', kind: 'Workflow', body: 'We use SQLite for Orchard.' },
@@ -14,7 +15,7 @@ const project = group('Projects', 'Project · Orchard', 'm0', 'm2');
 const tool = group('Workflows', 'Database · SQLite', 'm1');
 const part = { from: 'm1', to: 'm0', type: 'part_of' };
 const reply = (text, stopReason = 'end_turn') => ({ stopReason, output: { message: { content: [{ text }] } } });
-const run = (entries, result) => organizeWithBedrock(entries, { modelId, client: {
+const run = (entries, result, id = modelId) => organizeWithBedrock(entries, { modelId: id, client: {
   send: () => reply(JSON.stringify(result)),
 } });
 
@@ -38,6 +39,60 @@ test('profile pass links existing evidence across captures without sending priva
       group('About', 'Name · Avery', 3)],
     edges: [{ ...part, from: 1, to: 0 }],
   });
+});
+
+test('only the US Ergo profile uses its reasoning budget and longer manual deadline', async t => {
+  const deadlines = [], requests = [];
+  t.mock.method(AbortSignal, 'timeout', ms => { deadlines.push(ms); return new AbortController().signal; });
+  for (const key of ['MEMORY_TABLE', 'MEMORY_CONSOLIDATION_WORKER']) {
+    const value = process.env[key];
+    t.after(() => { if (value === undefined) delete process.env[key]; else process.env[key] = value; });
+    delete process.env[key];
+  }
+  const request = modelId => organizeWithBedrock(rows, { modelId, client: { send({ input }) {
+    requests.push(input.inferenceConfig);
+    return reply('{"groups":[]}');
+  } } });
+  await request(ergo);
+  process.env.MEMORY_TABLE = 'synthetic';
+  await request(ergo);
+  await request(modelId);
+  process.env.MEMORY_CONSOLIDATION_WORKER = '1';
+  await request(ergo);
+  assert.deepEqual(deadlines, [17000, 11000, 7000, 60000]);
+  assert.deepEqual(requests, [{ maxTokens: 8192 }, { maxTokens: 8192 },
+    { maxTokens: 2048, temperature: 0 }, { maxTokens: 8192 }]);
+});
+
+test('Ergo only skips standalone reasoning blocks and still requires a single complete answer', async () => {
+  const reasoning = { reasoningContent: { redactedContent: new Uint8Array() } };
+  const text = { text: JSON.stringify({ groups: [project, tool], edges: [part] }) };
+  const request = (content, id = ergo, stopReason = 'end_turn') => organizeWithBedrock(rows, { modelId: id,
+    client: { send: () => ({ stopReason, output: { message: { content } } }) } });
+  assert.deepEqual(await request([reasoning, text]), await request([text], modelId));
+  for (const content of [[reasoning], [reasoning, text, text], [{ ...reasoning, ...text }],
+    [reasoning, { toolUse: {} }, text], [reasoning, null], null]) {
+    await assert.rejects(request(content), { status: 502 });
+  }
+  await assert.rejects(request([reasoning, text], modelId), { status: 502 });
+  await assert.rejects(request([reasoning, text], ergo, 'max_tokens'), { status: 502 });
+});
+
+test('sentence labels from Ergo shorten to grounded captions while retaining distinct project links', async () => {
+  const entries = ['I work on Redwood.', 'I work on Marigold.', 'I use Figma for Redwood.',
+    'We use Figma for Marigold.', 'We chose SQLite for Marigold.', 'I teach physics.']
+    .map((body, i) => ({ body, title: 'Imported note', kind: i < 2 ? 'Fact' : 'Workflow' }));
+  const result = await run(entries, {
+    groups: [group('Projects', 'Redwood', 'm0'), group('Projects', 'Marigold', 'm1'),
+      group('Workflows', 'Workflow · I use Figma for Redwood.', 'm2'),
+      group('Workflows', 'Workflow · We use Figma for Marigold.', 'm3'),
+      group('Decisions', 'Decision · We chose SQLite for Marigold.', 'm4'),
+      group('Facts', 'Fact · I teach physics', 'm5')],
+    edges: [{ ...part, from: 'm2' }, { ...part, from: 'm3', to: 'm1' }, { ...part, from: 'm4', to: 'm1' }],
+  }, ergo);
+  assert.deepEqual(result.groups.map(g => g.title), ['Project · Redwood', 'Project · Marigold',
+    'Workflow · Figma for Redwood', 'Workflow · Figma for Marigold', 'Database · SQLite for Marigold']);
+  assert.deepEqual(result.edges.map(e => [e.from, e.to]), [[2, 0], [3, 1], [4, 1]]);
 });
 
 test('profile pass refuses sensitive and oversized requests before sending, even with an injected client', async () => {

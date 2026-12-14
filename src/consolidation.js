@@ -22,6 +22,10 @@ const request = z.discriminatedUnion('action', [
 ]);
 
 const modelAvailable = () => Boolean(process.env.MEMORY_CONSOLIDATION_MODEL);
+const profileModel = () => process.env.MEMORY_PROFILE_MODEL || process.env.MEMORY_CONSOLIDATION_MODEL;
+// Only expose public model names. Operators can configure a private identifier.
+const modelName = id => id === 'us.amazon.ergo-1.0' ? 'Amazon Ergo 1.0'
+  : id === 'amazon.nova-lite-v1:0' ? 'Amazon Nova Lite' : 'Amazon Bedrock';
 const available = store => Boolean(store.db || process.env.MEMORY_CONSOLIDATION_REGISTRY === '1');
 const scheduled = store => Boolean(store.nightlyOrganizer || process.env.MEMORY_CONSOLIDATION_SCHEDULED === '1');
 const match = (index, ref) => ref && sameRevision(index.get(ref.id), ref) && active(index.get(ref.id));
@@ -48,7 +52,8 @@ async function settings(store, profile, input) {
   const { enabled, model, retentionDays, reflect, autoPromote } = input;
   if (enabled && !available(store)) throw new FileError('The hosted organizer needs a workspace update.', 503);
   if (model && (!enabled || !modelAvailable())) throw new FileError('Enable a configured model first.');
-  if ((reflect || autoPromote) && !model) throw new FileError('Enable a model before using these options.');
+  if (reflect && (!enabled || !profileModel())) throw new FileError('Enable an organizer with a configured profile model first.');
+  if (autoPromote && !model) throw new FileError('Enable inbox extraction with Amazon Bedrock to save corroborated facts.');
   Object.assign(config, { enabled, model, retentionDays, reflect, autoPromote });
   if (!reflect) {
     delete config.reflections;
@@ -101,6 +106,9 @@ async function overview(store, profile) {
   });
   const { enabled, model, retentionDays, lastRun, previousRuns = [] } = config;
   return { available: available(store), enabled, model, modelAvailable: modelAvailable(), scheduled: scheduled(store),
+    modelName: modelName(process.env.MEMORY_CONSOLIDATION_MODEL),
+    profileModelAvailable: !!profileModel(), profileModelName: modelName(profileModel()),
+    profileModelUS: profileModel() === 'us.amazon.ergo-1.0',
     reflect: !!config.reflect, autoPromote: !!config.autoPromote, lastReflection: config.lastReflection ?? null,
     retentionDays, lastRun, previousRuns, recent, suggestions, pending: messageCount(config) };
 }

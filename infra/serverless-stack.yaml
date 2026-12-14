@@ -91,7 +91,7 @@ Parameters:
     Default: 'false'
   ProfileModelId:
     Type: String
-    Description: Optional regional Bedrock model for profile analysis. Leave empty to reuse the consolidation model.
+    Description: Regional profile model or us.amazon.ergo-1.0 for US cross-Region inference. Leave blank to reuse the extraction model.
     Default: ''
     AllowedPattern: '(|[a-z0-9][a-z0-9._-]{1,125}(:[0-9]+)?)'
   ConsolidationModelId:
@@ -142,6 +142,7 @@ Conditions:
   ScheduleConsolidation: !And [!Condition HasRelease, !Equals [!Ref NightlyConsolidation, 'true']]
   HasConsolidationModel: !Not [!Equals [!Ref ConsolidationModelId, '']]
   HasProfileModel: !Not [!Equals [!Ref ProfileModelId, '']]
+  UseErgo: !Equals [!Ref ProfileModelId, 'us.amazon.ergo-1.0']
   PersonalizedEmail: !And [!Condition MagicLinks, !Condition HasRelease]
   HasRemoteMcp: !Not [!Equals [!Ref CodexCallbackId, '']]
 
@@ -393,7 +394,26 @@ Resources:
               - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:project/default'
               - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'
               - !If [HasConsolidationModel, !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ConsolidationModelId}', !Ref 'AWS::NoValue']
-              - !If [HasProfileModel, !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ProfileModelId}', !Ref 'AWS::NoValue']
+              - !If
+                - HasProfileModel
+                - !If
+                  - UseErgo
+                  - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.ergo-1.0'
+                  - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ProfileModelId}'
+                - !Ref 'AWS::NoValue'
+          - !If
+            - UseErgo
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:bedrock:us-east-1::foundation-model/amazon.ergo-1.0'
+                - !Sub 'arn:${AWS::Partition}:bedrock:us-east-2::foundation-model/amazon.ergo-1.0'
+                - !Sub 'arn:${AWS::Partition}:bedrock:us-west-1::foundation-model/amazon.ergo-1.0'
+                - !Sub 'arn:${AWS::Partition}:bedrock:us-west-2::foundation-model/amazon.ergo-1.0'
+              Condition:
+                StringEquals:
+                  bedrock:InferenceProfileArn: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.ergo-1.0'
+            - !Ref 'AWS::NoValue'
           - Effect: Allow
             Action: s3:ListBucket
             Resource: !GetAtt WorkspaceFiles.Arn
@@ -852,7 +872,26 @@ Resources:
               - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:project/default'
               - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'
               - !If [HasConsolidationModel, !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ConsolidationModelId}', !Ref 'AWS::NoValue']
-              - !If [HasProfileModel, !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ProfileModelId}', !Ref 'AWS::NoValue']
+              - !If
+                - HasProfileModel
+                - !If
+                  - UseErgo
+                  - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.ergo-1.0'
+                  - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ProfileModelId}'
+                - !Ref 'AWS::NoValue'
+          - !If
+            - UseErgo
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:bedrock:us-east-1::foundation-model/amazon.ergo-1.0'
+                - !Sub 'arn:${AWS::Partition}:bedrock:us-east-2::foundation-model/amazon.ergo-1.0'
+                - !Sub 'arn:${AWS::Partition}:bedrock:us-west-1::foundation-model/amazon.ergo-1.0'
+                - !Sub 'arn:${AWS::Partition}:bedrock:us-west-2::foundation-model/amazon.ergo-1.0'
+              Condition:
+                StringEquals:
+                  bedrock:InferenceProfileArn: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.ergo-1.0'
+            - !Ref 'AWS::NoValue'
 
   ConsolidationWorker:
     Type: AWS::Lambda::Function

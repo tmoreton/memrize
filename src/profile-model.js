@@ -38,6 +38,7 @@ const labels = { About: 'About', Projects: 'Project', Preferences: 'Preference',
 const identity = /^(?:Name|Role|Location|Workplace|About me|Time ?zone|Job title|Team|Company)$/iu;
 const preference = /\b(?:prefer|favou?rite|dislike)\b/iu;
 const uncertain = /[?]|\b(?:maybe|might|could|if|perhaps|please|not|never|no longer|instead of|don't|don’t|would like|i want|i need|we need|can you|next steps?)\b/iu;
+const plain = text => normalize(text).replace(/[.!]$/u, '');
 
 // Match the whole phrase. A previous model caption can never substantiate
 // a name, and "Pine" cannot supply evidence for "Pineapple" or vice versa.
@@ -47,7 +48,7 @@ function mentions(body, value) {
 }
 
 function project(body, value) {
-  const text = normalize(body).replace(/[.!]$/u, '');
+  const text = plain(body);
   const title = historyTitle(body);
   if (title.startsWith('Project · ') && normalize(title.slice('Project · '.length)) === value) return true;
   const match = /\b(?:(?:i|we)(?: am| are|['’]m|['’]re)? (?:developing|building|working on|maintain|work on|created|built|lead)|(?:my|our|the) (?:app|project|product|service) (?:is|named|called)) (.+)$/u.exec(text);
@@ -69,9 +70,17 @@ function caption({ title, topic }, rows) {
   if (rows.some(row => uncertain.test(row.body) || !mentions(row.body, value))) return;
   const first = rows[0];
   const [subject, phrase] = historyTitle(first.body).split(' · ');
+  // Use the parser's literal subject phrase when the model copies a whole
+  // sentence. If there is no shorter evidence, leave the original note alone.
+  const copied = rows.some(row => plain(row.body) === plain(value));
+  const grounded = durableHistory(first.body) && phrase && rows.every(row => mentions(row.body, phrase));
+  if (copied) {
+    if (!grounded || rows.some(row => plain(row.body) === plain(phrase))) return;
+    value = phrase;
+  }
   // A model sometimes labels a complete statement as a generic fact.
   // Preserve the source parser's more specific, established classifications.
-  if (durableHistory(first.body) && phrase && rows.every(row => mentions(row.body, phrase))) {
+  if (grounded) {
     if (identity.test(subject)) {
       topic = 'About';
       value = phrase;
@@ -141,22 +150,28 @@ export async function organizeWithBedrock(entries, { client, modelId = process.e
   if (!input.data.length) return { groups: [], edges: [] };
   if (!modelId) throw new FileError('A profile model has not been configured.', 503);
   const data = JSON.stringify(input.data.map((row, i) => ({ ref: 'm' + i, ...row })));
+  // Ergo rejects temperature and counts reasoning toward the output limit.
+  const ergo = modelId === 'us.amazon.ergo-1.0';
   const command = new ConverseCommand({
     modelId, system: [{ text: instructions }],
     messages: [{ role: 'user', content: [{ text: data }] }],
-    inferenceConfig: { maxTokens: 2048, temperature: 0 },
+    inferenceConfig: ergo ? { maxTokens: 8192 } : { maxTokens: 2048, temperature: 0 },
   });
   const sdk = client ?? (runtime ??= new BedrockRuntimeClient({ maxAttempts: 2 }));
-  const timeout = process.env.MEMORY_CONSOLIDATION_WORKER === '1' ? 60000 : 7000;
+  // Leave room for evidence checks and writes in the 15 s hosted request.
+  const manualTimeout = ergo ? (process.env.MEMORY_TABLE ? 11000 : 17000) : 7000;
+  const timeout = process.env.MEMORY_CONSOLIDATION_WORKER === '1' ? 60000 : manualTimeout;
   let response;
   try {
     response = await sdk.send(command, { abortSignal: AbortSignal.timeout(timeout) });
   } catch {
     throw new FileError('The profile model is unavailable or took too long. Try again later.', 503);
   }
-  const content = response?.output?.message?.content;
+  const blocks = response?.output?.message?.content;
   const invalid = () => new FileError('The model returned an invalid profile overview.', 502);
-  if (response?.stopReason !== 'end_turn' || content?.length !== 1 || typeof content[0]?.text !== 'string') throw invalid();
+  if (response?.stopReason !== 'end_turn' || !Array.isArray(blocks)) throw invalid();
+  const content = ergo ? blocks.filter(b => !b?.reasoningContent || Object.keys(b).length !== 1) : blocks;
+  if (content.length !== 1 || typeof content[0]?.text !== 'string' || Object.keys(content[0]).length !== 1) throw invalid();
   let parsed;
   try {
     const text = content[0].text.trim();

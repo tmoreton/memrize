@@ -80,7 +80,7 @@ export function evidenceFor(rows, config, now = Date.now()) {
 function annotations(entries, config) {
   const current = new Map(entries.map(e => [e.key, e]));
   const grouped = new Set(), links = [];
-  if (config.reflect && config.model) for (const page of config.reflections ?? []) {
+  if (config.reflect) for (const page of config.reflections ?? []) {
     const refs = page.refs.map(key => current.get(key));
     const intact = new Set();
     for (const { members, topic, label, start, size } of page.groups) {

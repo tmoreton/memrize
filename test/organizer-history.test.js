@@ -304,7 +304,8 @@ test('the organizer requires separate opt-ins for profile analysis and history r
   assert.equal(focused.tag, 'section');
   assert.equal(focused, scrolled);
   get('Settings').click();
-  assert.ok(get('reflect').disabled && get('autoPromote').disabled);
+  assert.equal(get('reflect').disabled, false);
+  assert.equal(get('autoPromote').disabled, true);
   check('model');
   assert.equal(get('reflect').checked, false);
   assert.equal(get('autoPromote').checked, false);
@@ -324,7 +325,9 @@ test('the organizer requires separate opt-ins for profile analysis and history r
   get('Settings').click();
   get('model').checked = false;
   get('model').dispatchEvent(new Event('change'));
-  assert.ok(get('reflect').disabled && get('autoPromote').disabled);
+  assert.equal(get('reflect').disabled, false);
+  assert.equal(get('reflect').checked, true);
+  assert.equal(get('autoPromote').disabled, true);
   await get('Save settings').click();
-  assert.deepEqual(calls.at(-1), options);
+  assert.deepEqual(calls.at(-1), { ...options, reflect: true });
 });

@@ -83,13 +83,15 @@ test('continuations respect the Lambda time budget and batch ceiling, even under
 });
 
 test('worker, schedule and invocation permission are optional, with no HTTP, S3 or table scan access', () => {
-  const { Parameters, Resources } = parse(readFileSync(new URL('../infra/serverless-stack.yaml', import.meta.url), 'utf8'),
+  const { Parameters, Resources, Conditions } = parse(readFileSync(new URL('../infra/serverless-stack.yaml', import.meta.url), 'utf8'),
     { logLevel: 'silent' });
   assert.equal(Parameters.NightlyConsolidation.Default, 'false');
   assert.equal(Parameters.ConsolidationModelId.Default, '');
   assert.equal(Parameters.ProfileModelId.Default, '');
   const modelId = new RegExp('^' + Parameters.ProfileModelId.AllowedPattern + '$', 'u');
   assert.ok(modelId.test('mistral.mistral-large-3-675b-instruct'));
+  assert.ok(modelId.test('us.amazon.ergo-1.0'));
+  assert.deepEqual(Conditions.UseErgo, ['ProfileModelId', 'us.amazon.ergo-1.0']);
   assert.ok(!modelId.test('model*') && !modelId.test('other/region'));
   for (const name of ['Workspace', 'ConsolidationWorker']) {
     const vars = Resources[name].Properties.Environment.Variables;
@@ -99,8 +101,15 @@ test('worker, schedule and invocation permission are optional, with no HTTP, S3 
   for (const name of ['RuntimeAccess', 'ConsolidationAccess']) {
     const policy = Resources[name].Properties.PolicyDocument;
     const invoke = policy.Statement.find(statement => statement.Action === 'bedrock:InvokeModel');
-    assert.deepEqual(invoke.Resource.at(-1), ['HasProfileModel',
-      'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ProfileModelId}', 'AWS::NoValue']);
+    const profile = 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.ergo-1.0';
+    assert.deepEqual(invoke.Resource.at(-1), ['HasProfileModel', ['UseErgo', profile,
+      'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ProfileModelId}'], 'AWS::NoValue']);
+    const regions = ['us-east-1', 'us-east-2', 'us-west-1', 'us-west-2'];
+    assert.deepEqual(policy.Statement.find(item => item[0] === 'UseErgo'), ['UseErgo', {
+      Effect: 'Allow', Action: 'bedrock:InvokeModel',
+      Resource: regions.map(region => 'arn:${AWS::Partition}:bedrock:' + region + '::foundation-model/amazon.ergo-1.0'),
+      Condition: { StringEquals: { 'bedrock:InferenceProfileArn': profile } },
+    }, 'AWS::NoValue']);
   }
   for (const name of ['ConsolidationWorker', 'ConsolidationSchedule', 'ConsolidationRole', 'ConsolidationAccess', 'InvokeConsolidation']) {
     assert.equal(Resources[name].Condition, 'ScheduleConsolidation');

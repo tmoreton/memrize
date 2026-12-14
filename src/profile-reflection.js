@@ -81,7 +81,7 @@ function compact(selection, result) {
 export async function reflectProfile(store, profile, { organize = organizeWithBedrock, scheduled = false } = {}) {
   const db = records(store, profile);
   const { state, config } = await organizerState(db);
-  if (!config.enabled || !config.model || !config.reflect) {
+  if (!config.enabled || !config.reflect) {
     if (scheduled) return;
     throw new FileError('Enable profile analysis in organizer settings first.', 409);
   }
@@ -103,7 +103,7 @@ export async function reflectProfile(store, profile, { organize = organizeWithBe
     const [latest, active] = await Promise.all([organizerState(db), store.db
       ? store.db.prepare('SELECT 1 FROM profiles WHERE id=? AND archived_at IS NULL').get(profile)
       : store.profile(store.userId, profile)]);
-    if (!active || !latest.config.enabled || !latest.config.model || !latest.config.reflect ||
+    if (!active || !latest.config.enabled || !latest.config.reflect ||
         latest.state.generation !== state.generation) throw stale();
   };
   await verify();

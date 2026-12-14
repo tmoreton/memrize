@@ -377,6 +377,56 @@ function configureModel(t) {
   t.after(() => { delete process.env.MEMORY_CONSOLIDATION_MODEL; });
 }
 
+for (const cloud of [false, true]) test('rules-only inbox and independent nightly analysis skip idle model calls on ' +
+  (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
+  const { store, id, manage, enableFiles, send } = await fixture(t, cloud);
+  await enableFiles();
+  for (const key of ['MEMORY_CONSOLIDATION_MODEL', 'MEMORY_PROFILE_MODEL']) {
+    const before = process.env[key];
+    t.after(() => { if (before === undefined) delete process.env[key]; else process.env[key] = before; });
+    delete process.env[key];
+  }
+  const analyze = { ...options, reflect: true };
+  await assert.rejects(manage(analyze), { status: 400 });
+  process.env.MEMORY_PROFILE_MODEL = 'us.amazon.ergo-1.0';
+  const initial = await manage(options);
+  assert.equal(initial.profileModelAvailable, true);
+  assert.equal(initial.profileModelName, 'Amazon Ergo 1.0');
+  assert.equal(initial.profileModelUS, true);
+  assert.equal(initial.modelAvailable, false);
+  assert.equal(initial.reflect, false);
+  await assert.rejects(manage({ ...analyze, enabled: false }), { status: 400 });
+  await assert.rejects(manage({ ...analyze, model: true }), { status: 400 });
+  assert.equal((await manage(analyze)).model, false);
+  process.env.MEMORY_CONSOLIDATION_MODEL = 'amazon.nova-lite-v1:0';
+  assert.equal((await manage()).modelName, 'Amazon Nova Lite');
+  await assert.rejects(manage({ ...analyze, autoPromote: true }), { status: 400 });
+  let calls = 0;
+  const organize = async entries => {
+    calls++;
+    assert.deepEqual(entries.map(e => e.body), ['I use SQLite for Orchard.']);
+    return { groups: [{ title: 'Database · SQLite', topic: 'Workflows', members: [0] }], edges: [] };
+  };
+  const nightly = () => runConsolidation(store, id, { scheduled: true, organize, extract: () => assert.fail('paid extraction') });
+  await nightly();
+  assert.equal(calls, 0);
+  await send(payload(['I use SQLite for Orchard.', 'We need to just test it.']));
+  await nightly();
+  await nightly();
+  assert.equal(calls, 1);
+  assert.equal((await readOverview(store, id)).entities[0].title, 'Database · SQLite');
+  await manage(options);
+  await assert.rejects(reflectProfile(store, id, { organize }), { status: 409 });
+  await nightly();
+  assert.equal(calls, 1);
+  assert.equal((await readOverview(store, id)).entities[0].title, 'Database · SQLite for Orchard');
+  delete process.env.MEMORY_PROFILE_MODEL;
+  const fallback = await manage(analyze);
+  assert.equal(fallback.profileModelName, 'Amazon Nova Lite');
+  assert.equal(fallback.profileModelUS, false);
+  assert.equal(fallback.model, false);
+});
+
 for (const cloud of [false, true]) test('profile analysis is scoped, reversible, grounded and versioned on ' +
   (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
   const { store, id, other, manage, enableFiles, send } = await fixture(t, cloud);
@@ -394,7 +444,7 @@ for (const cloud of [false, true]) test('profile analysis is scoped, reversible,
   assert.deepEqual(await overview(), { enabled: false });
   await manage({ ...options, model: true });
   await assert.rejects(manage({ action: 'reflect' }), { status: 409 });
-  await assert.rejects(manage({ ...options, reflect: true }), { status: 400 });
+  await assert.rejects(manage({ ...options, autoPromote: true }), { status: 400 });
   await manage(settings);
   const text = 'My studio specializes in accessible design.';
   await send(payload([text]));

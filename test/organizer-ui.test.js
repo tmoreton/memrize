@@ -68,6 +68,31 @@ test('workspace capability gates both the organizer and model controls', async (
   await rulesOnly.ready;
   rulesOnly.check('enabled', true);
   assert.equal(rulesOnly.get('model').disabled, true);
+  assert.equal(rulesOnly.get('reflect'), undefined);
+});
+
+test('profile analysis discloses US routing and is independent of inbox extraction', async () => {
+  const data = { ...settings, modelAvailable: false, scheduled: true,
+    profileModelAvailable: true, profileModelName: 'Amazon Ergo 1.0', profileModelUS: true };
+  const ui = open(data, input => ({ ...data, ...input }));
+  await ui.ready;
+  assert.equal(ui.get('reflect').disabled, true);
+  ui.check('enabled', true);
+  assert.equal(ui.get('reflect').disabled, false);
+  assert.equal(ui.get('reflect').checked, false);
+  assert.equal(ui.get('model').disabled, true);
+  assert.equal(ui.get('autoPromote'), undefined);
+  assert.match(ui.text(), /Amazon Ergo 1.0.*across US Regions.*Runs nightly.*charges apply/u);
+  ui.check('reflect', true);
+  await ui.get('Save settings').click();
+  assert.deepEqual(ui.calls, [{ action: 'settings', enabled: true, model: false, retentionDays: 7, reflect: true }]);
+  assert.match(ui.text(), /Rules only for inbox · Amazon Ergo 1.0 for Overview/u);
+  assert.ok(ui.get('Update overview'));
+  ui.get('Settings').click();
+  ui.check('enabled', false);
+  assert.equal(ui.get('reflect').disabled, true);
+  await ui.get('Turn off and clear inbox').click();
+  assert.deepEqual(ui.calls[1], { action: 'settings', enabled: false, model: false, retentionDays: 7 });
 });
 
 test('review shows correction direction and sends only server IDs, refreshing the graph on changes', async () => {
