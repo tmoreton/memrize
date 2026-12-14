@@ -1,4 +1,5 @@
 import { decisionId, stableId } from './workspace-records.js';
+import { directPreference } from '../public/history-read.js';
 
 // Apply the default only when creating a connection. Existing grants keep their stored choice.
 export function newConnectionAutoSave(permission, requested = true) {
@@ -25,12 +26,15 @@ export function candidate(statement) {
   const plain = body.replace(/[’‘]/gu, "'").replace(/\.$/u, '').trim().replace(/ +/gu, ' ');
   if (!/^[\p{L}][\p{L} '\-]*$/u.test(plain) ||
       /\b(?:maybe|perhaps|probably|possibly|usually|sometimes|today|tonight|tomorrow|temporary|temporarily|currently|actually unsure|think|guess|example|secret|token|key|password|if|unless|or|and|but|because|until|for now|this week|this month|at the moment|right now|unknown|unsure|not sure|not|please|should|might|would|could)\b/iu.test(plain)) return null;
+  const input = kind => ({ title: body.slice(0, 120), body, kind });
+  const preference = directPreference(body);
+  if (preference) return { subject: preference[0], value: preference[1], input: input('Preference') };
   for (const [pattern, kind, subject] of patterns) {
     const match = pattern.exec(plain.toLowerCase());
     if (!match) continue;
     const value = kind === 'Workflow' ? match[1] : match[2];
     if (!/^[\p{L}]+(?:[ '\-][\p{L}]+){0,3}$/u.test(value)) return null;
-    return { subject: subject(match[1]), value: value.replace(/ theme$/u, ' mode'), input: { title: body.slice(0, 120), body, kind } };
+    return { subject: subject(match[1]), value: value.replace(/ theme$/u, ' mode'), input: input(kind) };
   }
   return null;
 }

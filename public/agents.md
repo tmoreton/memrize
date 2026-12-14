@@ -58,8 +58,9 @@ For a one-hour session without changing client settings, use `agent --session --
 | Task | Shortest path |
 | --- | --- |
 | Read a note | Use `get_memory` with a known `id`. Otherwise call `search_memory` with the question in `query` and choose a matching ID. |
-| Recover project context | Use `get_project_context` with `query` or `get_related_memories` with a note ID. Separate suggestions from confirmed links. Flag conflicts. Use superseded notes for history only. |
-| Save a requested note | Call `remember` with `title`, `body`, `kind` (Note, Preference, Fact or Workflow) and `"deduplicate": true`. Reuse the returned ID. |
+| Recover project context | Use `get_context` for up to three full notes or `get_project_context` for previews. Include the selected project note's `projectId` to restrict the query to that note and confirmed direct members. Flag conflicts. Use superseded notes for history only. |
+| Save a requested note | Call `remember` with `title`, `body`, `kind` (Note, Preference, Fact or Workflow), `"deduplicate": true` and a new UUID as `requestId`. Reuse the returned note ID. |
+| Check a lost save acknowledgement | Use `get_save_status` with the same `requestId` and connection. `pending` confirms delivery to the Organizer. Treat `unknown` as unconfirmed. Avoid repeating the save. |
 | Edit a note | Read with `get_memory`. Send the ID, current version, title, body and kind to `edit_memory`. If stale, reread and reconcile changes before retrying. |
 | Link or replace | After confirmation, call `link_memories` with `from`, `to` and `type` or `supersede_memory` with `previousId` and `replacementId`. |
 | Hand off a note | Give the user the prompt from `prepare_handoff` with the saved ID. The receiving agent opens that ID with `get_memory`. A loopback address works on the workspace computer. |

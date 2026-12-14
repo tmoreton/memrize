@@ -13,7 +13,10 @@ import { reflectProfile } from '../src/profile-reflection.js';
 import { localSweep } from '../src/local-organizer.js';
 import { sweep } from '../src/consolidation-worker.js';
 import { mapOverview } from '../public/map-overview.js';
-import { registryKey } from '../src/organizer-inbox.js';
+import { captureStatement, registryKey } from '../src/organizer-inbox.js';
+import { forgottenClaims } from '../src/organizer-history.js';
+import { stableId } from '../src/workspace-records.js';
+import { saveReceipt, saveRequest } from '../src/save-receipts.js';
 
 const options = { action: 'settings', enabled: true, model: false, retentionDays: 7 };
 const run = { action: 'run' };
@@ -59,6 +62,110 @@ async function fixture(t, cloud) {
 }
 
 const endpoint = process.env.MEMRIZE_FILES_EMULATOR;
+for (const cloud of [false, true]) test('direct and rules-only capture agree on answer length and seat preferences on ' +
+  (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
+  const { store, id, grant, manage } = await fixture(t, cloud);
+  const capture = body => captureStatement(store, id, body, grant);
+  const groups = [
+    ['I prefer brief answers.', 'I  prefer short replies.', 'I prefer detailed responses.'],
+    ['I prefer aisle seats.', 'I prefer an aisle seat.', 'I prefer window seats.'],
+  ];
+  for (const [text, similar, different] of groups) {
+    const saved = await capture(text);
+    assert.equal(saved.status, 'saved');
+    assert.deepEqual(await capture(similar), { status: 'duplicate', id: saved.id });
+    assert.deepEqual(await capture(different), { status: 'conflict', id: saved.id });
+    assert.equal((await store.memory(id, saved.id)).body, text);
+  }
+
+  const { store: second, id: profile, grant: writer, manage: organize } = await fixture(t, cloud);
+  const stage = body => captureStatement(second, profile, body, writer);
+  await organize(options);
+  assert.equal((await stage('I prefer aisle seats today.')).status, 'skipped');
+  for (const text of groups.flat()) assert.equal((await stage(text)).status, 'pending');
+  assert.equal((await organize()).pending, 6);
+  const result = await organize(run);
+  assert.equal(result.pending, 0);
+  assert.equal(result.lastRun.added, 2);
+  assert.equal(result.lastRun.duplicates, 2);
+  assert.deepEqual(result.suggestions.map(s => s.action), ['contradicts', 'contradicts']);
+  assert.deepEqual((await second.organizerRows(profile)).map(row => row.body).sort(), groups.map(([text]) => text).sort());
+  assert.equal((await manage()).enabled, false);
+});
+
+test('the organizer still honors pre-index deletion records for direct preferences', async t => {
+  const { store, id, grant, manage } = await fixture(t);
+  await manage(options);
+  const text = 'I prefer brief answers.';
+  const db = records(store, id);
+  const oldKey = 'organizer-forgot#' + stableId([id, 'i prefer brief answers']);
+  await db.commit(await db.read('state'), [[oldKey, {}]]);
+  assert.ok((await forgottenClaims(store, id))(text));
+  assert.equal((await captureStatement(store, id, text, grant)).status, 'pending');
+  assert.equal((await manage(run)).lastRun.added, 0);
+  assert.equal((await store.organizerRows(id)).length, 0);
+});
+
+for (const cloud of [false, true]) test('save receipts commit with the original note or queue entry on ' +
+  (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
+  const { store, id, other, grant, manage } = await fixture(t, cloud);
+  const auto = (key, body) => saveRequest(store, grant, key, 'auto_save_memory', body);
+  const capture = (key, body) => captureStatement(store, id, body, grant, auto(key, body));
+  const manual = (key, input) => {
+    const request = saveRequest(store, grant, key, 'remember', input);
+    return cloud ? store.writeRemoteMemory(grant, input, undefined, request) : store.createAgentMemory('hash', input, request);
+  };
+  async function check(key, operation, expected) {
+    const { fingerprint, ...ack } = await saveReceipt(store, grant, key);
+    assert.match(fingerprint, /^[a-f0-9]{64}$/u);
+    assert.deepEqual(ack, { operation, ...expected }); // No note text, grant or undo token.
+  }
+  const key = randomUUID(), statement = 'I prefer dark mode.';
+  const saved = await capture(key, statement);
+  const ack = { status: 'saved', id: saved.id };
+  assert.ok(saved.receipt);
+  await check(key, 'auto_save_memory', ack);
+  assert.deepEqual(await auto(key, statement).prior(), ack);
+  assert.deepEqual(await auto(key, 'I prefer aisle seats.').prior(), { status: 'mismatch' });
+  assert.ok(!await saveReceipt(store, { ...grant, id: randomUUID() }, key));
+  assert.ok(!await saveReceipt(store, { ...grant, profileId: other.id }, key));
+  for (const [body, status] of [['I prefer dark theme.', 'duplicate'], ['I prefer light mode.', 'conflict'],
+    ['I prefer dark mode today.', 'skipped']]) {
+    const requestId = randomUUID();
+    const result = await capture(requestId, body);
+    assert.deepEqual(result, status === 'skipped' ? { status } : { status, id: saved.id });
+    await check(requestId, 'auto_save_memory', result);
+  }
+
+  // Bypass the caller's preflight read to simulate a losing concurrent request.
+  const collision = async write => {
+    if (cloud) assert.equal(await write(), null);
+    else await assert.rejects(async () => write(), /UNIQUE constraint failed/u);
+  };
+  const input = { title: 'Station', kind: 'Note', body: 'Use platform six.', deduplicate: true };
+  assert.deepEqual(await saveRequest(store, grant, key, 'remember', input).prior(), { status: 'mismatch' });
+  await collision(() => capture(key, 'I prefer aisle seats.'));
+  await collision(() => manual(key, input));
+  assert.deepEqual((await store.organizerRows(id)).map(row => row.id), [saved.id]);
+  await check(key, 'auto_save_memory', ack);
+  const first = randomUUID(), second = randomUUID();
+  const memory = await manual(first, input);
+  await check(first, 'remember', { status: 'saved', id: memory.id });
+  assert.equal((await manual(second, input)).id, memory.id);
+  await check(second, 'remember', { status: 'duplicate', id: memory.id });
+
+  await manage(options);
+  const queued = randomUUID(), text = 'I prefer aisle seats.';
+  await assert.rejects(capture(key, text), cloud ? { status: 409 } : /UNIQUE constraint failed/u);
+  assert.equal((await manage()).pending, 0);
+  assert.deepEqual(await capture(queued, text), { status: 'pending' });
+  assert.equal((await manage()).pending, 1);
+  await check(key, 'auto_save_memory', ack);
+  await check(queued, 'auto_save_memory', { status: 'pending' });
+  assert.equal((await manage(run)).lastRun.added, 1);
+  assert.deepEqual(await auto(queued, text).prior(), { status: 'pending' });
+});
+
 for (const cloud of [false, true]) test('organizer works across capture, graph, review and forgetting on ' +
   (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
   const { store, id, other, owner, grant, api, enableFiles, manage, send } = await fixture(t, cloud);

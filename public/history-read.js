@@ -274,7 +274,7 @@ export function parseHistory(name, text) {
 const categories = [
   ['Open task', 'Note', /^(?:todo|to do|pending|next steps?|follow[- ]?up|remaining work|action item|unfinished|still need to)\b|^(?:we|i) (?:still )?need to\b/iu],
   ['Decision', 'Workflow', /^(?:decision|decided|architecture|we (?:have )?(?:decided|chose|selected|agreed|switched|migrated|adopted|replaced)|let['’]s (?:use|switch|choose|keep)|switch(?:ing)? (?:from|to)|replac(?:e|ed|ing))\b/iu],
-  ['Preference', 'Preference', /^(?:preference|i (?:now )?(?:prefer|like|love|dislike|always use|do not like|don['’]t like)|my favou?rite)\b/iu],
+  ['Preference', 'Preference', /^(?:preference|i +(?:now )?(?:prefer|like|love|dislike|always use|do not like|don['’]t like)|my favou?rite)\b/iu],
   ['Requirement', 'Workflow', /^(?:requirements?|must|always|never|ensure|do not|we (?:require|need)|i (?:want|need))\b|\b(?:must|shall|is required to|depends on|needs to|requires)\b/iu],
   ['Workflow', 'Workflow', /^(?:workflow|(?:i|we) (?:now )?(?:use|build|deploy|run|test|ship|store|keep)|(?:the |this |our )?(?:repo(?:sitory)?|app|project|backend|frontend|team|service) uses)\b/iu],
   ['Fact', 'Fact', /^(?:fact|my [^.!?\n]{1,60} (?:is|are)|i (?:live in|work (?:at|as|for)|am|have)|our [^.!?\n]{1,60} (?:is|are)|the (?:database|framework|package manager|project|deadline) is)\b/iu],
@@ -405,8 +405,18 @@ export function projectReference(body) {
   if (name && !/^(?:this )?(?:repo(?:sitory)?|project)$/u.test(name)) return name;
 }
 
+// Keep direct capture and history comparison in sync. Qualifiers, examples,
+// requests and preferences for specific contexts are deliberately out of scope.
+export function directPreference(body) {
+  const text = body.toLowerCase().trim().replace(/\.$/u, '').replace(/ +/gu, ' ');
+  const length = /^i prefer (brief|short|concise|long|detailed) (?:answers|replies|responses)$/u.exec(text);
+  if (length) return ['response-length', ['long', 'detailed'].includes(length[1]) ? 'detailed' : 'brief'];
+  const seat = /^i prefer (?:(aisle|window|middle) seats|an (aisle) seat|a (window|middle) seat)$/u.exec(text);
+  if (seat) return ['seat-preference', seat[1] ?? seat[2] ?? seat[3]];
+}
+
 export function comparisonSubject(body) {
-  const pair = subject(body);
+  const pair = directPreference(body) ?? subject(body);
   if (!pair || !['database', 'package manager', 'editor', 'theme'].includes(pair[0])) return pair;
   return [pair[0] + '/' + (projectReference(body) ?? ''), pair[1]];
 }

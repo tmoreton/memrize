@@ -74,7 +74,7 @@ export async function stageConversation(db, thread, messages) {
 
 // A notes-only connection may stage its already approved excerpts but
 // cannot upload conversations. Never let a grant control consent or scope.
-export async function stageSync(store, profile, op, grant) {
+export async function stageSync(store, profile, op, grant, request) {
   const db = records(store, profile);
   const { state, config } = await organizerState(db);
   const capture = op.action === 'capture';
@@ -103,22 +103,24 @@ export async function stageSync(store, profile, op, grant) {
     guard.ConditionCheck.ConditionExpression += ' AND autoSave = :enabled';
     guard.ConditionCheck.ExpressionAttributeValues[':enabled'] = true;
   }
+  const outcome = { status: added ? 'pending' : 'skipped' };
   const check = notes && grant && {
     local() {
       const active = store.db.prepare("SELECT auto_save FROM grants WHERE id=? AND profile_id=? AND permission='write' AND revoked_at IS NULL AND expires_at>?")
         .get(grant.id, profile, Date.now());
       if (!active || capture && !active.auto_save) throw new FileError('Check the connection.', 403);
+      request?.local(outcome);
     },
-    hosted: store.db ? [] : [guard],
+    hosted: store.db ? [] : [guard, ...(request ? [request.hosted(outcome)] : [])],
   };
   await db.commit(state, changes, notes ? undefined : grant, undefined, check || undefined);
   return notes ? { added: 0, staged: added, ids: items.map(() => null) } : { added };
 }
 
-export async function captureStatement(store, profile, statement, grant) {
+export async function captureStatement(store, profile, statement, grant, request) {
   const staged = candidate(statement) && await stageSync(store, profile, {
     action: 'capture', notes: [{ body: statement, provider: grant ? 'Agent' : 'ChatGPT' }],
-  }, grant);
+  }, grant, request);
   if (staged) return { status: staged.staged ? 'pending' : 'skipped' };
-  return store.autoSave(profile, statement, grant?.label ?? 'ChatGPT', grant);
+  return store.autoSave(profile, statement, grant?.label ?? 'ChatGPT', grant, request);
 }

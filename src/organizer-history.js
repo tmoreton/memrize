@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { extractHistory, parseHistory, sensitive } from '../public/history-read.js';
 import { digest, FileError, records } from './file-storage.js';
 import { enqueue, organizerState, unavailable } from './organizer-inbox.js';
-import { forgottenKey, safeText } from './organizer-rules.js';
+import { forgottenKeys, safeText } from './organizer-rules.js';
 import { stableId } from './workspace-records.js';
 
 // Only the profile owner's organizer endpoint accepts this request. The
@@ -38,7 +38,7 @@ export async function forgottenClaims(store, profile) {
     for await (const page of pages) for (const item of page.Items ?? []) keys.add(item.sk.slice(scope.length));
   }
   if (!keys.size) return () => false;
-  const forgotten = body => keys.has(forgottenKey(profile, body));
+  const forgotten = body => forgottenKeys(profile, body).some(key => keys.has(key));
   // Withhold the whole turn rather than sending partial context. Match
   // both verbatim model quotes and the rule extractor's cleaned excerpts.
   return text => forgotten(text) || text.split(/(?<=[.!?])\s+|[\r\n]+/u).some(forgotten) ||

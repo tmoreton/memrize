@@ -31,6 +31,10 @@ test('completed questions require the subject and action, while keywords can com
     ['Travel plans', 'Kim is writing the itinerary.'],
     ['Publication', 'Ada is editing the newsletter.'],
     ['Artwork archive', 'File the prints alphabetically.'],
+    ['Plane', 'I prefer aisle seats.'],
+    ['Conversation', 'I prefer brief answers.'],
+    ['Reception', 'The seating chart has three long rows.'],
+    ['Team', 'Lee replies to support questions.'],
   ].map(([title, body], index) => {
     const row = db.createMemory(profile.id, { title, body, kind: 'Fact' }, 'user', 'Test', now + index);
     return { ...row, pk, sk: 'MEMORY#' + profile.id + '#' + row.id, embedding: [0.412] };
@@ -65,6 +69,12 @@ test('completed questions require the subject and action, while keywords can com
     ['Who reviews the budget?', 'Review team'],
     ['Who writes the itinerary?', 'Travel plans'],
     ['Who edits the newsletter?', 'Publication'],
+    ['What are my seating preferences?', 'Plane'],
+    ['seating preferences', 'Plane'],
+    ['How long should my replies be?', 'Conversation'],
+    ['long should replies be', 'Conversation'],
+    ['What is my preferred response length?', 'Conversation'],
+    ['What are the seating preferences for the museum?'],
   ]) {
     const options = { query, offset: 0, limit: 5 };
     const wanted = expected ? [expected] : [];

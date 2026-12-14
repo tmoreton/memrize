@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -177,7 +178,7 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   const personalAgent = await connect(base, personalGrant.token, 'personal');
   t.after(() => Promise.all([laptop.close(), desktop.close(), personalAgent.close()]));
   assert.deepEqual((await laptop.listTools()).tools.map(tool => tool.name).sort(),
-    ['get_memory', 'get_project_context', 'get_related_memories', 'get_skill', 'list_skills', 'prepare_handoff', 'search_memory']);
+    ['get_context', 'get_memory', 'get_project_context', 'get_related_memories', 'get_skill', 'list_skills', 'prepare_handoff', 'search_memory']);
   const skill = { name: 'workflow', files: [{ path: 'SKILL.md', data: Buffer.from('---\nname: workflow\ndescription: Test a workflow.\n---\nQA workflow').toString('base64') }] };
   const skillPath = '/profiles/' + work.id + '/skills';
   const pin = await api(skillPath, { ...owner, method: 'POST', body: skill });
@@ -361,6 +362,53 @@ test('ordinary questions rank relevant memories inside the selected profile', ()
   } finally { store.close(); }
 });
 
+test('MCP save acknowledgements are immutable, scoped and never replay a deleted note', async t => {
+  const store = new Store(':memory:');
+  const { base, server } = await service(store);
+  afterServer(t, server, store);
+  const now = Date.now(), expires = now + INVITE_MS;
+  store.initialInvite('receipts@example.test', 'invite', now, expires);
+  const owner = store.acceptInvite('invite', 'hash', digest(token()), now, expires);
+  const [profile] = store.profiles(owner.id);
+  async function writer(label) {
+    const bearer = 'mem_' + token();
+    const grant = store.createGrant(profile.id, { label, permission: 'write' }, digest(bearer), now, expires);
+    const client = await connect(base, bearer, label);
+    t.after(() => client.close());
+    return { grant, call: (name, args) => client.callTool({ name, arguments: args }) };
+  }
+  const { grant, call } = await writer('sender');
+  const other = await writer('other');
+  const requestId = randomUUID();
+  const status = () => call('get_save_status', { requestId });
+  const save = () => call('remember', { ...original, requestId });
+  assert.deepEqual((await status()).structuredContent, { status: 'unknown' });
+  const [first, retry] = await Promise.all([save(), save()]);
+  assert.deepEqual(first.structuredContent, retry.structuredContent);
+  const { memory, status: outcome } = first.structuredContent;
+  assert.equal(outcome, 'saved');
+  assert.equal(store.graphPage(profile.id).items.length, 1);
+  assert.deepEqual((await status()).structuredContent, { operation: 'remember', status: 'saved', id: memory.id });
+  assert.deepEqual((await other.call('get_save_status', { requestId })).structuredContent, { status: 'unknown' });
+  assert.ok((await call('remember', { ...original, requestId, title: 'Other' })).isError);
+  assert.ok((await call('auto_save_memory', { requestId, statement: 'I prefer brief answers.' })).isError);
+  assert.ok((await call('get_save_status', { requestId: 'do not store this text' })).isError);
+  assert.ok(store.deleteMemory(profile.id, memory.id));
+  assert.ok((await save()).isError);
+  assert.equal(store.graphPage(profile.id).items.length, 0);
+  const autoId = digest('turn');
+  const auto = () => call('auto_save_memory', { requestId: autoId, statement: 'I prefer brief answers.' });
+  const capture = (await auto()).structuredContent;
+  assert.equal(capture.status, 'saved');
+  assert.deepEqual((await auto()).structuredContent, capture);
+  assert.deepEqual((await call('get_save_status', { requestId: autoId })).structuredContent,
+    { operation: 'auto_save_memory', status: 'saved', id: capture.id });
+  store.setAutoSave(owner.id, grant.id, false, Date.now());
+  assert.ok((await call('get_save_status', { requestId: autoId })).isError);
+  store.revokeGrant(owner.id, grant.id);
+  await assert.rejects(status(), { code: 401 });
+});
+
 test('only the owner manages consolidation and MCP recall sees explicit saves immediately and inbox claims after processing', async t => {
   const store = new Store(':memory:');
   const { base, server } = await service(store);
@@ -384,8 +432,12 @@ test('only the owner manages consolidation and MCP recall sees explicit saves im
   assert.equal((await update(settings, 'http://elsewhere.test')).status, 403);
   assert.equal((await update({ ...settings, profileId: other.id })).status, 400);
   assert.equal((await update(settings)).data.enabled, true);
-  const auto = await agent.callTool({ name: 'auto_save_memory', arguments: { statement: 'I live in Denver.' } });
-  assert.equal(auto.structuredContent.status, 'pending');
+  const requestId = randomUUID();
+  const submit = () => agent.callTool({ name: 'auto_save_memory', arguments: { requestId, statement: 'I live in Denver.' } });
+  assert.deepEqual((await submit()).structuredContent, { status: 'pending' });
+  assert.deepEqual((await submit()).structuredContent, { status: 'pending' });
+  const queued = await agent.callTool({ name: 'get_save_status', arguments: { requestId } });
+  assert.deepEqual(queued.structuredContent, { status: 'pending', operation: 'auto_save_memory' });
   assert.deepEqual((await search(agent, 'Denver')).structuredContent.results, []);
   const explicit = await agent.callTool({ name: 'remember', arguments: {
     title: 'Tea order', kind: 'Preference', body: 'I prefer green tea.', deduplicate: true } });

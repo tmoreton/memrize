@@ -1,10 +1,11 @@
 import { UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { records } from './file-storage.js';
-import { sampleResult } from './workspace-records.js';
+import { sampleResult, summarizeMemory } from './workspace-records.js';
 
 export function recordGraphResults(store, connection, profile, data) {
   const rows = data.results ?? [...data.links, ...data.suggestions].map(item => item.memory);
-  return store.recordRead(connection, profile, null, data.results && sampleResult(rows), rows.map(row => row.id));
+  const sample = data.results && sampleResult(rows.map(row => row.preview === undefined ? summarizeMemory(row) : row));
+  return store.recordRead(connection, profile, null, sample, rows.map(row => row.id));
 }
 
 // Separate from file metadata and its generation. A read never contends with

@@ -39,6 +39,14 @@ const fields = {
 export const memoryRecord = z.strictObject({ ...fields, body: z.string().min(1).max(4_000) });
 export const memorySummary = z.strictObject({ ...fields, preview: z.string().max(320) });
 export const searchInput = z.strictObject({ query, limit: z.number().int().min(1).max(20).default(10) });
+export const projectInput = searchInput.extend({ projectId: id.optional() });
+export const contextInput = projectInput.extend({
+  query: query.optional(),
+  ids: z.array(id).min(1).max(3).refine(ids => new Set(ids).size === ids.length, 'Choose distinct notes.').optional(),
+  limit: z.number().int().min(1).max(3).default(3),
+  project: z.boolean().default(false),
+}).refine(input => input.ids ? input.projectId && !input.query : input.query,
+  'Provide a query, or a projectId and note IDs without a query.');
 export const searchOutput = z.strictObject({ profile: z.object({ id, name: text(40) }), results: z.array(memorySummary).max(20) });
 
 function agentText(value) {
@@ -67,3 +75,9 @@ export const projectOutput = z.object({
   results: z.array(linkedMemory).max(20),
   links: z.array(relationship).max(48),
 });
+
+export function contextOutput(editable) {
+  const note = desktopMemory.extend({ status: memoryStatus,
+    ...(editable && { version: z.number().int().positive() }) });
+  return projectOutput.extend({ projectId: id.optional(), results: z.array(note).max(3) });
+}

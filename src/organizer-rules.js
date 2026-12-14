@@ -1,4 +1,4 @@
-import { automaticHistoryTitle, comparisonSubject, durableHistory, extractHistory, historyTitle,
+import { automaticHistoryTitle, comparisonSubject, directPreference, durableHistory, extractHistory, historyTitle,
   projectReference, sensitive } from '../public/history-read.js';
 import { isSyncedHistory } from '../public/memory-text.js';
 import { candidate, retiredCapture } from './auto-save.js';
@@ -22,7 +22,16 @@ export function fingerprint(body) {
   const fact = candidate(text);
   return fact ? [fact.subject, fact.value].join('/') : text;
 }
-export const forgottenKey = (profile, body) => 'organizer-forgot#' + stableId([profile, fingerprint(body)]);
+const forgotten = (profile, key) => 'organizer-forgot#' + stableId([profile, key]);
+export const forgottenKey = (profile, body) => forgotten(profile, fingerprint(body));
+
+// Before direct preferences had subjects, forgetting one recorded the literal
+// canonical text. Keep checking those opaque keys when revisiting old messages.
+export function forgottenKeys(profile, body) {
+  const text = canonical(body);
+  const key = forgottenKey(profile, body);
+  return directPreference(text) ? [key, forgotten(profile, text)] : [key];
+}
 export const active = row => row && !retiredCapture(row);
 export const untouched = row => isSyncedHistory(row) && automaticHistoryTitle(row) && !row.graphVersion;
 export const safeText = text => Boolean(text?.trim()) && !sensitive(text) &&

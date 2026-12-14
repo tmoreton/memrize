@@ -49,7 +49,7 @@ const profileKey = id => `PROFILE#${id}`;
 const memoryPrefix = id => `MEMORY#${id}#`;
 const memoryKey = (profileId, id) => `${memoryPrefix(profileId)}${id}`;
 const capturePrefix = (profileId, subject) => `CAPTURE#${profileId}#${subject}#`;
-const captureIndexVersion = 1;
+export const captureIndexVersion = 2;
 
 function captureIndexItem(profileId, row) {
   const entry = candidate(row?.body);
@@ -322,7 +322,9 @@ export class DynamoStore {
 
   async captureCandidates(profileId, subject) {
     const profile = await this.read(profileKey(profileId));
-    if (profile?.captureIndexVersion !== captureIndexVersion) return this.readPrefix(memoryPrefix(profileId), {
+    // Version 1 is still complete for the original subjects while backfill runs.
+    const legacy = profile?.captureIndexVersion === 1 && !['response-length', 'seat-preference'].includes(subject);
+    if (!legacy && profile?.captureIndexVersion !== captureIndexVersion) return this.readPrefix(memoryPrefix(profileId), {
       ProjectionExpression: '#id, #body, #status', ExpressionAttributeNames: { '#id': 'id', '#body': 'body', '#status': 'status' },
     });
     // The existing index stores subjects, not lifecycle state. Resolve just
@@ -361,13 +363,18 @@ export class DynamoStore {
     return { examined: rows.length, indexed, next };
   }
 
-  async autoSave(profileId, statement, label, connection) {
+  async autoSave(profileId, statement, label, connection, request) {
     const checks = connection ? [{ ConditionCheck: { TableName: this.table, Key: this.key(remoteKey(connection.id)),
       ConditionExpression: 'profileId = :p AND autoSave = :yes AND attribute_not_exists(revokedAt) AND expiresAt > :now AND #permission IN (:w, :e)',
       ExpressionAttributeNames: { '#permission': 'permission' },
       ExpressionAttributeValues: { ':p': profileId, ':yes': true, ':now': Date.now(), ':w': 'write', ':e': 'edit' } } }] : [];
+    const receiptWrites = outcome => request ? [request.hosted(outcome)] : [];
+    const finish = async outcome => {
+      const writes = [...checks, ...receiptWrites(outcome)];
+      return !writes.length || await this.transact(writes) ? outcome : null;
+    };
     const entry = candidate(statement);
-    if (!entry) return { status: 'skipped' };
+    if (!entry) return request ? finish({ status: 'skipped' }) : { status: 'skipped' };
     const primary = captureId(profileId, entry);
     const existing = await this.memory(profileId, primary, true);
     // A restored capture may now share a subject with a newer note. Keep the
@@ -376,7 +383,7 @@ export class DynamoStore {
       ? [existing] : await this.captureCandidates(profileId, entry.subject);
     if (existing && !rows.some(row => row.id === primary)) rows.push(existing);
     const prior = priorCapture(entry, rows, primary);
-    if (prior) return !checks.length || await this.transact(checks) ? prior : null;
+    if (prior) return finish(prior);
     const occupied = new Set(rows.map(row => row.id));
     if (existing) {
       occupied.add(primary);
@@ -388,10 +395,15 @@ export class DynamoStore {
       sourceLabel: connection?.label ?? label, createdAt: now, updatedAt: now, autoReceipt: receipt });
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
-        if (await this.transact([...checks, put])) return { status: 'saved', id, receipt };
+        const saved = { status: 'saved', id, receipt };
+        if (await this.transact([...checks, put, ...receiptWrites(saved)])) return saved;
+        if (await request?.prior()) return null; // Return the winning receipt through the authenticated caller.
         if (checks.length && !await this.transact(checks)) return null;
         const winner = await this.memory(profileId, id);
-        if (winner) return priorCapture(entry, [winner], id) ?? null;
+        if (winner) {
+          const result = priorCapture(entry, [winner], id);
+          return result && request ? finish(result) : result ?? null;
+        }
       } catch (err) {
         if (!err.CancellationReasons?.some(r => r.Code === 'TransactionConflict') || attempt === 3) throw err;
       }
@@ -604,7 +616,7 @@ export class DynamoStore {
     } };
   }
 
-  async writeRemoteMemory(connection, { deduplicate, ...input }, memoryId) {
+  async writeRemoteMemory(connection, { deduplicate, ...input }, memoryId, request) {
     const now = Date.now();
     const check = this.connectionCheck(connection, now);
     if (memoryId) {
@@ -615,10 +627,14 @@ export class DynamoStore {
     const id = deduplicate ? decisionId(connection.profileId, input) : randomUUID();
     const memory = { ...input, id, source: 'agent', sourceLabel: connection.label,
       createdAt: now, updatedAt: now, version: 1 };
-    if (await this.transact([check, this.put(memoryKey(connection.profileId, id), memory)])) return memory;
+    const writes = [check, this.put(memoryKey(connection.profileId, id), memory)];
+    if (request) writes.push(request.hosted({ status: 'saved', id }));
+    if (await this.transact(writes)) return memory;
     if (!deduplicate || !await this.transact([check])) return null;
     const prior = await this.memory(connection.profileId, id);
-    return prior?.body.toLowerCase() === input.body.toLowerCase() ? prior : null;
+    if (prior?.body.toLowerCase() !== input.body.toLowerCase()) return null;
+    if (request && !await this.transact([check, request.hosted({ status: 'duplicate', id })])) return null;
+    return prior;
   }
 
   async editMemory(profileId, id, input, now, editor, checks = []) {

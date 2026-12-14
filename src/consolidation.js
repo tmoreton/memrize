@@ -5,7 +5,7 @@ import { records, FileError } from './file-storage.js';
 import { stableId } from './workspace-records.js';
 import { sameRevision } from './trash.js';
 import { day, expire, inboxKey, messageCount, organizerState, registryKey, unavailable } from './organizer-inbox.js';
-import { active, corroborates, fingerprint, forgottenKey, historyId, projectPairs, proposals, safeText, subjectOf, untouched } from './organizer-rules.js';
+import { active, corroborates, fingerprint, forgottenKeys, historyId, projectPairs, proposals, safeText, subjectOf, untouched } from './organizer-rules.js';
 import { organizerWrites, stale } from './organizer-writes.js';
 import { durableHistory } from '../public/history-read.js';
 import { historyRequest, currentArchive, forgottenClaims, revisitHistory } from './organizer-history.js';
@@ -151,8 +151,8 @@ async function readBatch(store, profile, db, config) {
 
 async function blocked(db, profile, note) {
   const id = historyId(profile, note.body);
-  const [receipt, forgotten] = await Promise.all([db.read('history-note#' + id), db.read(forgottenKey(profile, note.body))]);
-  return Boolean(receipt || forgotten);
+  const keys = ['history-note#' + id, ...forgottenKeys(profile, note.body)];
+  return (await Promise.all(keys.map(key => db.read(key)))).some(Boolean);
 }
 
 function remember(config, plan) {

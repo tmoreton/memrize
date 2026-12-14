@@ -436,7 +436,7 @@ export class Store {
     });
   }
 
-  createAgentMemory(hash, { deduplicate, ...input }) {
+  createAgentMemory(hash, { deduplicate, ...input }, request) {
     // Check the grant and insert under the same SQLite write lock.
     return this.transaction(() => {
       const now = Date.now();
@@ -444,7 +444,9 @@ export class Store {
       if (!['write', 'edit'].includes(grant?.permission)) return null;
       const id = deduplicate ? decisionId(grant.profileId, input) : randomUUID();
       const prior = deduplicate && this.memory(grant.profileId, id);
-      if (prior) return prior.body.toLowerCase() === input.body.toLowerCase() ? prior : null;
+      if (prior && prior.body.toLowerCase() !== input.body.toLowerCase()) return null;
+      request?.local({ status: prior ? 'duplicate' : 'saved', id });
+      if (prior) return prior;
       return this.createMemory(grant.profileId, input, 'agent', grant.label, now, id);
     });
   }
@@ -530,7 +532,7 @@ export class Store {
       AND expires_at > ? AND profile_id IN (SELECT id FROM profiles WHERE user_id = ?)`).run(Number(enabled), id, now, userId).changes > 0;
   }
 
-  autoSave(profileId, statement, label, connection) {
+  autoSave(profileId, statement, label, connection, request) {
     return this.transaction(() => {
       if (connection) {
         const active = this.db.prepare(`SELECT label FROM grants WHERE id = ? AND profile_id = ? AND permission = 'write'
@@ -539,19 +541,23 @@ export class Store {
         if (!active) return null;
         label = active.label;
       }
+      const finish = result => {
+        request?.local(result);
+        return result;
+      };
       const entry = candidate(statement);
-      if (!entry) return { status: 'skipped' };
+      if (!entry) return finish({ status: 'skipped' });
       const primary = captureId(profileId, entry);
       const rows = this.db.prepare(`SELECT id, memory_body(profile_id, stash_ref, body) AS body,
         json_extract(graph, '$.status') AS status FROM memories WHERE profile_id = ?`).iterate(profileId);
       const prior = priorCapture(entry, rows, primary);
-      if (prior) return prior;
+      if (prior) return finish(prior);
       const occupied = this.db.prepare('SELECT 1 FROM memories WHERE id = ?');
       const id = availableCaptureId(primary, key => occupied.get(key));
       const receipt = randomUUID();
       this.createMemory(profileId, entry.input, 'agent', label, Date.now(), id);
       this.db.prepare('UPDATE memories SET auto_receipt = ? WHERE id = ?').run(receipt, id);
-      return { status: 'saved', id, receipt };
+      return finish({ status: 'saved', id, receipt });
     });
   }
 

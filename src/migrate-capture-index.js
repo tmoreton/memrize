@@ -2,7 +2,7 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, QueryCommand, ScanCommand, TransactGetCommand } from '@aws-sdk/lib-dynamodb';
 import { candidate } from './auto-save.js';
-import { DynamoStore } from './dynamo-store.js';
+import { captureIndexVersion, DynamoStore } from './dynamo-store.js';
 
 const client = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const pageSize = 50;
@@ -15,7 +15,7 @@ async function profiles(db, table, cursor) {
     ProjectionExpression: 'pk, sk, captureIndexVersion',
   }));
   return { profiles: (page.Items ?? []).map(row => ({
-    userId: row.pk.slice('USER#'.length), profileId: row.sk.slice('PROFILE#'.length), ready: row.captureIndexVersion === 1,
+    userId: row.pk.slice('USER#'.length), profileId: row.sk.slice('PROFILE#'.length), ready: row.captureIndexVersion === captureIndexVersion,
   })), cursor: page.LastEvaluatedKey ?? null };
 }
 
@@ -34,7 +34,7 @@ async function validPair(store, profileId, id, indexKey) {
 
 async function verify(store, profileId, cursor) {
   const counts = { examined: 0, indexed: 0, notReady: 0, mismatches: 0 };
-  if (!cursor && (await store.read('PROFILE#' + profileId))?.captureIndexVersion !== 1) {
+  if (!cursor && (await store.read('PROFILE#' + profileId))?.captureIndexVersion !== captureIndexVersion) {
     return { counts: { ...counts, notReady: 1 }, cursor: null };
   }
   const phase = cursor?.phase ?? 'memories';
@@ -81,7 +81,7 @@ export async function migrateCaptureIndex({ mode, userId, profileId, cursor }, d
   if (cursor != null && (typeof cursor !== 'string' || !cursor.length || cursor.includes('#'))) {
     throw new Error('Invalid backfill cursor.');
   }
-  if (!cursor && (await store.read('PROFILE#' + profileId))?.captureIndexVersion === 1) {
+  if (!cursor && (await store.read('PROFILE#' + profileId))?.captureIndexVersion === captureIndexVersion) {
     return { counts: { examined: 0, indexed: 0, skipped: 1 }, cursor: null };
   }
   const { examined, indexed, next } = await store.backfillCaptureIndex(profileId, cursor);

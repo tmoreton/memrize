@@ -1,6 +1,6 @@
 import { candidate } from './auto-save.js';
 import { neighborIds, statusAfterRemoval } from './graph-storage.js';
-import { isHistoricalQuery, summarizeMemory } from './workspace-records.js';
+import { isHistoricalQuery, rankMemories, recallEligible, searchTerms, summarizeMemory } from './workspace-records.js';
 
 const symmetric = new Set(['contradicts', 'related_to']);
 const derived = new Set(['conflicting', 'superseded']);
@@ -145,33 +145,69 @@ export async function relatedMemories(store, profile, id) {
   return { status: row.status ?? 'active', links, suggestions: proposed };
 }
 
-// First find the best direct matches, then reserve space for confirmed
-// one-hop evidence. A neighbor never becomes a second starting point.
-export async function projectContext(store, profile, { query, limit }) {
+// The caller picks a saved note as the project anchor. Read only that note
+// and its direct members (at most 24), never organizer labels or suggestions.
+async function projectMembers(store, profile, projectId, ids) {
+  const anchor = (await rowsById(store, profile, [projectId])).get(projectId);
+  if (!anchor || !['active', 'pinned'].includes(anchor.status ?? 'active')) return new Map();
+  const edges = (anchor.links ?? []).filter(edge => edge.type === 'part_of' && edge.to === projectId
+    && (!ids || ids.includes(edge.from)));
+  const rows = await rowsById(store, profile, edges.map(edge => edge.from));
+  const members = new Map([[projectId, anchor]]);
+  for (const edge of edges) {
+    const member = rows.get(edge.from);
+    if (member?.links?.some(other => sameEdge(other, edge))) members.set(member.id, member);
+  }
+  return members;
+}
+
+// Rank inside an explicit project before applying the result limit. The
+// same membership boundary applies to every subsequent graph lookup.
+async function recall(store, profile, { query = '', limit, projectId, ids }, { graph, full }) {
   const historical = isHistoricalQuery(query);
-  const visible = row => row && (active(row) || (historical && row.status === 'superseded'));
-  const { items } = await store.listMemories(profile, { query, offset: 0, limit });
-  const seeds = await rowsById(store, profile, items.slice(0, Math.min(5, Math.ceil(limit / 2))).map(row => row.id));
-  const roots = [...seeds.values()].filter(visible);
-  const neighbors = await rowsById(store, profile, roots.flatMap(neighborIds).filter(id => !seeds.has(id)));
+  const visible = row => row && recallEligible(row, historical);
+  const scope = projectId ? await projectMembers(store, profile, projectId, ids) : null;
+  const items = ids ? ids.map(id => scope?.get(id)).filter(visible).slice(0, limit)
+    : scope ? rankMemories([...scope.values()], searchTerms(query), query).slice(0, limit)
+    : (await store.listMemories(profile, { query, offset: 0, limit })).items;
+  // Reserve room for confirmed one-hop evidence. A neighbor never becomes
+  // a second starting point. Fetch all full direct matches in one batch.
+  const count = graph && !ids ? Math.min(5, Math.ceil(limit / 2)) : limit;
+  const direct = scope ?? await rowsById(store, profile, items.slice(0, full ? limit : count).map(row => row.id));
+  const roots = items.slice(0, count).map(item => direct.get(item.id)).filter(visible);
+  if (!graph || limit === 1) return { results: roots, links: [] };
+  const neighbors = scope ?? await rowsById(store, profile, roots.flatMap(neighborIds).filter(id => !direct.has(id)));
   const selected = new Map();
   const links = [];
   const add = row => {
-    if (visible(row) && selected.size < limit && !selected.has(row.id)) selected.set(row.id, snippet(row));
+    if (visible(row) && selected.size < limit && !selected.has(row.id)) selected.set(row.id, row);
   };
-  for (const item of items) add(seeds.get(item.id));
+  for (const root of roots) add(root);
   const edges = roots.flatMap(row => row.links ?? []).sort((a, b) => {
     const priority = type => ['contradicts', 'supersedes', 'decided_because', 'depends_on', 'part_of', 'related_to'].indexOf(type);
     return priority(a.type) - priority(b.type);
   });
   for (const edge of edges) {
-    const from = seeds.get(edge.from) ?? neighbors.get(edge.from);
-    const to = seeds.get(edge.to) ?? neighbors.get(edge.to);
+    if (ids && (!selected.has(edge.from) || !selected.has(edge.to))) continue;
+    const from = direct.get(edge.from) ?? neighbors.get(edge.from);
+    const to = direct.get(edge.to) ?? neighbors.get(edge.to);
     if (!visible(from) || !visible(to) || ![from, to].every(row => row.links?.some(e => sameEdge(e, edge)))) continue;
     add(from);
     add(to);
     if (selected.has(from.id) && selected.has(to.id) && links.length < 48 && !links.some(e => sameEdge(e, edge))) links.push(edge);
   }
-  for (const item of items) if (!seeds.has(item.id)) add(item);
+  for (const item of items.slice(count)) add(full ? direct.get(item.id) : item);
   return { results: [...selected.values()], links };
+}
+
+export async function projectContext(store, profile, input) {
+  const { results, links } = await recall(store, profile, input, { graph: true, full: false });
+  return { results: results.map(snippet), links };
+}
+
+export async function getContext(store, profile, input) {
+  const { project, projectId } = input;
+  const { results, links } = await recall(store, profile, input, { graph: project || !!projectId, full: true });
+  const notes = results.map(({ id, title, kind, body, status = 'active', version }) => ({ id, title, kind, body, status, version }));
+  return { ...(projectId && { projectId }), results: notes, links };
 }

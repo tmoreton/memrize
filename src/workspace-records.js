@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { graphLinks } from './graph-storage.js';
+import { directPreference } from '../public/history-read.js';
 
 export const DEFAULT_PROFILES = Object.freeze(['Work', 'Personal']);
 
@@ -106,6 +107,8 @@ function phraseTerms(tokens, keepWords = false) {
 export function candidateTerms(terms, vocabulary = memoryAliases) {
   return [...new Set(terms.flatMap(term => {
     if (term === 'package-manager') return [...packageWords, 'package', 'install', 'dependency'];
+    if (term === 'response-length') return ['answer', 'reply', 'replies', 'response'];
+    if (term === 'seat-preference') return ['seat'];
     const variants = vocabulary.get(term) ?? [term];
     // One significant word is enough to retrieve a phrase candidate. Avoid
     // pulling every note containing "for" or "at" into an audience lookup.
@@ -167,6 +170,16 @@ function queryTerms(query, memory) {
   const text = memory && !subject ? memoryQuestion(topic) : topic;
   const tokens = phraseTerms(words(subject ? text.replace(packageQuestion, '') : text));
   const meaningful = tokens.filter(term => !filler.has(term));
+  // A short topic from chat can omit the question words. Preserve any
+  // qualifier such as a person's name or a particular trip by matching only
+  // standalone preference questions here.
+  if (memory) {
+    const focus = meaningful.join(' ');
+    if (/^(?:seat(?:ing)? preferences?|preferred seats?)$/u.test(focus)) return ['seat-preference'];
+    if (/^(?:long (?:answers?|reply|replies|responses?) be|(?:preferred )?(?:answer|reply|response) length(?: prefer)?)$/u.test(focus)) {
+      return ['response-length'];
+    }
+  }
   const terms = (meaningful.length || subject ? meaningful : tokens).map(singular);
   if (subject) {
     const focused = terms.filter(term => !['here', 'project', 'repo', 'repository'].includes(term));
@@ -238,6 +251,17 @@ function supportsAction({ term, inflected }, title, body) {
       && !['is', 'are', 'was', 'were'].includes(tokens[i + 1])));
 }
 
+function matchesConcept(term, row, title, body) {
+  if (term === 'package-manager') return packageQuestion.test(row.title + ' ' + row.body)
+    || packageWords.some(word => title.includes(word) || body.includes(word));
+  if (term !== 'seat-preference' && term !== 'response-length') return false;
+  if (directPreference(row.body)?.[0] === term) return true;
+  // Explicitly titled or manually written preferences are also valid evidence.
+  const label = term === 'seat-preference' ? /\b(?:seat(?:ing)? preferences?|preferred seats?)\b/iu
+    : /\b(?:answer|reply|response) length\b/iu;
+  return label.test(row.title) || label.test(row.body);
+}
+
 export function rankMemories(rows, terms, query = '', similarity = () => 0) {
   const queryWords = words(query);
   const phrase = queryWords.length > 1 ? ' ' + queryWords.join(' ') + ' ' : null;
@@ -262,14 +286,12 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
     let requiredHits = 0;
     let quality = 0;
     for (const term of terms) {
-      const concept = term === 'package-manager' && (packageQuestion.test(row.title + ' ' + row.body)
-        || packageWords.some(word => title.includes(word) || body.includes(word)));
       const variants = vocabulary.get(term);
       let score = 0;
       const literal = term === 'retained-snapshot' ? 'snapshot' : term;
       if (title.includes(literal)) score = 6;
       else if (body.includes(literal)) score = 5;
-      else if (concept) score = 4;
+      else if (matchesConcept(term, row, title, body)) score = 4;
       else if (variants) {
         // "Keep files in this folder" describes a location, not a duration.
         if (term === 'retention' && !timePeriod.test(row.title + ' ' + row.body)) continue;

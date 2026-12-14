@@ -4,6 +4,7 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { candidate, captureId } from '../src/auto-save.js';
 import { DynamoStore } from '../src/dynamo-store.js';
+import { migrateCaptureIndex } from '../src/migrate-capture-index.js';
 
 const profile = 'work';
 const owner = 'USER#owner';
@@ -66,7 +67,7 @@ test('an archived or superseded subject can be captured again without modifying 
     let transactions = 0;
     const store = storeWith((name, input) => {
       if (name === 'GetCommand') return { Item: input.Key.sk === 'PROFILE#work'
-        ? { id: profile, ...(ready && { captureIndexVersion: 1 }) } : rows.get(input.Key.sk) };
+        ? { id: profile, ...(ready && { captureIndexVersion: 2 }) } : rows.get(input.Key.sk) };
       if (name === 'QueryCommand') return { Items: ready ? [...rows.values()].map(row => ({ id: row.id })) : [...rows.values()] };
       if (name === 'BatchGetCommand') return { Responses: { test: input.RequestItems.test.Keys.map(k => rows.get(k.sk)) } };
       assert.equal(name, 'TransactWriteCommand');
@@ -171,6 +172,7 @@ test('legacy backfill survives a concurrent edit or delete and marks the profile
     }
     assert.equal(name, 'UpdateCommand');
     assert.deepEqual(input.Key, { pk: owner, sk: 'PROFILE#work' });
+    assert.equal(input.ExpressionAttributeValues[':version'], 2);
     ready = true;
     return {};
   });
@@ -191,5 +193,37 @@ test('a new profile starts with a ready subject index', async () => {
   });
   const result = await store.createProfile('owner', 'Research', 1);
   assert.equal(created.id, result.id);
-  assert.equal(created.captureIndexVersion, 1);
+  assert.equal(created.captureIndexVersion, 2);
+});
+
+test('the first index version cannot rule out older manually saved response or seating preferences', async () => {
+  for (const [body, next] of [['I prefer short replies.', 'I prefer brief answers.'], ['I prefer aisle seats.', 'I prefer an aisle seat.']]) {
+    const store = storeWith((name, input) => {
+      if (name === 'GetCommand') return input.Key.sk === 'PROFILE#work' ? { Item: { captureIndexVersion: 1 } } : {};
+      assert.equal(name, 'QueryCommand');
+      assert.equal(input.ExpressionAttributeValues[':prefix'], 'MEMORY#work#');
+      return { Items: [{ id: 'manual', body }] };
+    });
+    assert.deepEqual(await store.autoSave(profile, next, 'test'), { status: 'duplicate', id: 'manual' });
+  }
+});
+
+test('migration treats a version 1 profile as incomplete until the new preferences are indexed', async () => {
+  let version = 1;
+  const db = storeWith((name, input) => {
+    if (name === 'GetCommand') return { Item: { captureIndexVersion: version } };
+    if (name === 'QueryCommand') return { Items: [{ id: 'old', body: 'I prefer a window seat.' }] };
+    if (name === 'TransactWriteCommand') {
+      assert.equal(input.TransactItems.find(item => item.Put).Put.Item.sk, 'CAPTURE#work#seat-preference#old');
+    } else {
+      assert.equal(name, 'UpdateCommand');
+      version = input.ExpressionAttributeValues[':version'];
+    }
+    return {};
+  }).client;
+  const migrate = mode => migrateCaptureIndex({ mode, userId: 'owner', profileId: profile }, db, 'test');
+  assert.equal((await migrate('verify')).counts.notReady, 1);
+  assert.equal((await migrate('backfill')).counts.indexed, 1);
+  assert.equal(version, 2);
+  assert.equal((await migrate('backfill')).counts.skipped, 1);
 });

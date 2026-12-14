@@ -42,6 +42,10 @@ Profile JSON exports use `memeriz.v2`. Import maps the original IDs to the desti
 
 Hosted auto-save checks recognized subjects using strongly consistent reads in the workspace table. Saves, imports, edits, undo, and deletions maintain these entries in the memory transaction. New profiles use the index immediately. Older profiles continue checking their existing notes until their backfill completes.
 
+Index version 2 includes answer length and seat preferences. Version 1 profiles continue to use their existing index for other subjects. The two new subjects fall back to checking the profile's notes until the version 2 backfill completes.
+
+When a caller includes a request ID, the storage transaction records the original save outcome under a key derived from the profile, connection and request ID. The receipt stores a fingerprint, operation, status and optional note ID. It contains no note text or undo credential. It survives edits and note deletion to prevent accidental recreation. Deleting the profile removes its receipts.
+
 For an existing installation, deploy the updated runtime and wait for invocations of the previous release to finish. Deploy the temporary `infra/migrate-capture-index.yaml` stack with the runtime role, table and deployed release. Run `node scripts/backfill-capture-index.mjs backfill FUNCTION_NAME`, then run it with `verify` in place of `backfill`. Use the function name from the temporary stack's output. Both passes are restartable. Verification checks current memories and index entries in both directions. Remove the temporary stack after verification reports zero mismatches and zero profiles awaiting backfill. Keep index maintenance enabled on subsequent releases, including when rolling back unrelated changes.
 
 ## Upgrading an AgentCore installation
