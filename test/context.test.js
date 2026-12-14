@@ -17,7 +17,7 @@ function fixture(t) {
   store.initialInvite('test@example.test', 'invite', now, now + 60000);
   const owner = store.acceptInvite('invite', 'password', digest(token()), now, now + 60000);
   const [{ id: work }, { id: personal }] = store.profiles(owner.id);
-  const save = (title, body, profile = work) => store.createMemory(profile, { title, body, kind: 'Fact' }, 'user', owner.email, now).id;
+  const save = (title, body, profile = work, at = now) => store.createMemory(profile, { title, body, kind: 'Fact' }, 'user', owner.email, at).id;
   const link = async (from, to, type = 'part_of', action = 'link') =>
     assert.ok((await changeGraph(store, work, from, { action, from, to, type })).ok);
   const status = async (id, status) => assert.ok((await changeGraph(store, work, id, { action: 'status', status })).ok);
@@ -64,6 +64,66 @@ test('scope before ranking, expand only confirmed direct members and recheck exa
   assert.deepEqual(await read({ ids: [projectId, reason] }), { projectId, results: [], links: [] });
 });
 
+test('resume a named project after a long gap, prioritizing its current next step and decision', async t => {
+  const { store, work, personal, save, link, status } = fixture(t);
+  const past = days => Date.now() - days * 86_400_000;
+  const anchor = save('Project · Atlas', 'Rebuild the order service.', work, past(90));
+  const choice = save('Decision · Atlas · Database', 'Use Postgres.', work, past(84));
+  const old = save('Next step · Atlas · Schema', 'Review the schema.', work, past(83));
+  const next = save('Next step · Atlas · Import', 'Test the import.', work, past(81));
+  const detail = save('Accessibility', 'Check keyboard navigation.', work, past(80));
+  const archived = save('Next step · Atlas · Obsolete', 'Old plan.');
+  const conflict = save('Decision · Atlas · Hosting', 'Unresolved.');
+  const retired = save('Decision · Atlas · Legacy', 'No longer current.');
+  for (const id of [old, choice, detail, next, archived, conflict, retired]) await link(id, anchor);
+  await status(anchor, 'pinned');
+  await status(archived, 'archived');
+  await link(conflict, save('Alternative', 'Another host.'), 'contradicts');
+  await link(choice, retired, 'supersedes');
+  await link(save('Other project', 'Outside the project.'), anchor, 'related_to');
+  save('Project · Atlas', 'Different profile.', personal);
+  for (let i = 0; i < 80; i++) save('Atlas trip ' + i, 'Unrelated to Project Atlas.');
+  const read = args => getContext(store, work, { projectName: 'aTlas', ...args });
+  const ctx = await read();
+  assert.equal(ctx.projectId, anchor);
+  assert.deepEqual(ctx.results.map(row => row.id), [anchor, next, choice]);
+  assert.deepEqual(ctx.links, [next, choice].map(from => ({ from, to: anchor, type: 'part_of' })));
+  assert.deepEqual((await read({ query: 'keyboard navigation', limit: 2 })).results.map(row => row.id), [anchor, detail]);
+  assert.deepEqual((await read({ limit: 1 })).links, []);
+  await link(next, anchor, 'part_of', 'unlink');
+  assert.deepEqual((await read()).results.map(row => row.id), [anchor, old, choice]);
+  await status(anchor, 'archived');
+  assert.deepEqual(await read(), { results: [], links: [] });
+});
+
+test('project names resolve exactly and never expand an assigned scope or guess between matches', async t => {
+  const { store, work, save, link, status } = fixture(t);
+  const none = { results: [], links: [] };
+  const read = (projectName, projectId) => getContext(store, work, { projectName, projectId, limit: 3 });
+  const bare = save('Atlas', 'Just a note.');
+  save('Project Atlas Plus', 'Another project.');
+  assert.deepEqual(await read('Atlas'), none);
+  assert.equal((await read('Atlas', bare)).projectId, bare);
+  const anchor = save('Project: Atlas', 'Project description.');
+  assert.equal((await read('Atlas')).projectId, anchor);
+  const second = save('Project Atlas', 'Different project.');
+  assert.deepEqual(await read('Atlas'), none);
+  assert.equal((await read('Atlas', second)).projectId, second);
+  await status(second, 'archived');
+  const member = save('Milestone', 'Finish import.');
+  await link(member, bare);
+  assert.deepEqual(await read('Atlas'), none);
+  await status(anchor, 'archived');
+  assert.deepEqual((await read('Atlas')).results.map(row => row.id), [bare, member]);
+  save('Project · Atlas', 'Another match.');
+  for (let i = 1; i <= 21; i++) save('Atlas', 'An unrelated note.', work, Date.now() + i);
+  assert.deepEqual(await read('Atlas'), none);
+  store.listMemories = () => assert.fail('A project-bound lookup must never search the profile.');
+  assert.deepEqual(await read('Atlas Plus', bare), none);
+  assert.deepEqual(await read('Atlas', anchor), none);
+  assert.deepEqual((await read('Atlas', bare)).results.map(row => row.id), [bare, member]);
+});
+
 test('full recall reopens current rows in one batch and never uses stale previews or one-sided memberships', async () => {
   const rows = ['a', 'b', 'c'].map(id => ({ id, title: 'Atlas', body: 'Current', kind: 'Fact', version: 2 }));
   const batches = [];
@@ -83,6 +143,10 @@ test('full recall reopens current rows in one batch and never uses stale preview
   assert.deepEqual(ctx.links, []);
   assert.deepEqual((await getContext(store, 'work', { projectId: 'a', ids: ['b'], limit: 3 })).results, []);
   assert.deepEqual(batches.slice(1), [['a'], ['b']]);
+  store.listMemories = () => ({ items: [{ id: 'a', title: 'Project · Beta' }] });
+  assert.deepEqual(await getContext(store, 'work', { projectName: 'Beta' }), { results: [], links: [] });
+  store.listMemories = () => ({ items: rows });
+  assert.deepEqual(await getContext(store, 'work', { projectName: 'Atlas' }), { results: [], links: [] });
 });
 
 test('local MCP full context is grant-bound, audited, bounded and strips editor metadata', async t => {
@@ -122,7 +186,13 @@ test('local MCP full context is grant-bound, audited, bounded and strips editor 
   assert.deepEqual((await reader.call(exact)).structuredContent.results, [full.results[1]]);
   const editor = await connect('edit');
   assert.deepEqual((await editor.call(exact)).structuredContent.results, [{ ...full.results[1], version: 1 }]);
+  const named = save('Project · Café-2', 'A pilot program.');
+  const resumed = (await reader.call({ projectName: 'Cafe\u0301-2' })).structuredContent;
+  assert.equal(resumed.projectId, named);
+  assert.equal(resumed.results[0].version, undefined);
+  assert.deepEqual((await readHistory(store, work)).events[0].matches, [named]);
   for (const invalid of [{}, { ids: [member] }, { ...input, limit: 4 }, { ...input, limit: 0 },
+    { ...exact, projectName: 'Atlas' }, { projectName: 'A'.repeat(61) }, { projectName: '' }, { projectName: 'a/b' },
     { ...input, ids: [member] }, { projectId, ids: [] }, { projectId, ids: [member, member] },
     { query: 'Trailhead', projectId: 'invalid' }, { ...input, profileId: work }]) {
     assert.ok((await reader.call(invalid)).isError);

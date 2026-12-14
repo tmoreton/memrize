@@ -1,10 +1,11 @@
 import { profileGuards } from './profiles.js';
+import { projectLookup } from './memory-graph.js';
 import { sameRevision, trashEntry } from './trash.js';
 import { forgottenKey } from './organizer-rules.js';
 import { keywordMatches, keywordRevision } from './keyword-index.js';
 import { recordReceipt } from './read-history.js';
 import { embeddings, listVectorMemories, loadRows, suggestVectorMemories, timelineItem, timelineKey } from './vector-memory.js';
-import { availableCaptureId, candidate, captureId, newConnectionAutoSave, priorCapture, retiredCapture } from './auto-save.js';
+import { availableCaptureId, candidate, captureId, newConnectionAutoSave, priorCapture, projectAnchor, projectSubject, retiredCapture } from './auto-save.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { GetCommand, PutCommand, QueryCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
@@ -102,7 +103,7 @@ export class DynamoStore {
     return writes;
   }
 
-  async transact(operations, previous) {
+  async transact(operations, previous, expectedRevision) {
     const TransactItems = [...operations];
     const changed = new Set();
     for (const operation of operations) {
@@ -127,7 +128,15 @@ export class DynamoStore {
       }));
     }
     // A single invalidation per affected profile, even for a 25-note batch.
-    for (const profile of changed) TransactItems.push(keywordRevision(this.table, this.pk, profile));
+    for (const profile of changed) {
+      const marker = keywordRevision(this.table, this.pk, profile);
+      // A new matching start may have appeared during the subject lookup.
+      if (expectedRevision !== undefined) {
+        marker.Put.ConditionExpression = expectedRevision ? 'revision = :expected' : 'attribute_not_exists(sk)';
+        if (expectedRevision) marker.Put.ExpressionAttributeValues = { ':expected': expectedRevision };
+      }
+      TransactItems.push(marker);
+    }
     TransactItems.push(...profileGuards(this, operations));
     for (let attempt = 0; ; attempt++) {
       try {
@@ -321,6 +330,18 @@ export class DynamoStore {
   }
 
   async captureCandidates(profileId, subject) {
+    // Project subjects have had atomic index entries from their first capture.
+    // Refuse an overfull subject rather than choosing from a partial result.
+    if (subject.startsWith('project-')) {
+      const { Items, LastEvaluatedKey } = await this.client.send(new QueryCommand({
+        TableName: this.table, ConsistentRead: true, Limit: 25,
+        KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
+        ExpressionAttributeValues: { ':pk': this.pk, ':prefix': capturePrefix(profileId, subject) },
+        ProjectionExpression: '#id', ExpressionAttributeNames: { '#id': 'id' },
+      }));
+      if (LastEvaluatedKey) return null;
+      return this.graphRows(profileId, (Items ?? []).map(row => row.id));
+    }
     const profile = await this.read(profileKey(profileId));
     // Version 1 is still complete for the original subjects while backfill runs.
     const legacy = profile?.captureIndexVersion === 1 && !['response-length', 'seat-preference'].includes(subject);
@@ -364,23 +385,29 @@ export class DynamoStore {
   }
 
   async autoSave(profileId, statement, label, connection, request) {
+    const entry = candidate(statement);
+    const project = entry?.projectType;
+    const editor = connection?.permission === 'edit' && connection.profileId === profileId && connection.autoSave;
+    const editOnly = project && editor;
     const checks = connection ? [{ ConditionCheck: { TableName: this.table, Key: this.key(remoteKey(connection.id)),
-      ConditionExpression: 'profileId = :p AND autoSave = :yes AND attribute_not_exists(revokedAt) AND expiresAt > :now AND #permission IN (:w, :e)',
+      ConditionExpression: 'profileId = :p AND autoSave = :yes AND attribute_not_exists(revokedAt) AND expiresAt > :now AND '
+        + (editOnly ? '#permission = :e' : '#permission IN (:w, :e)'),
       ExpressionAttributeNames: { '#permission': 'permission' },
-      ExpressionAttributeValues: { ':p': profileId, ':yes': true, ':now': Date.now(), ':w': 'write', ':e': 'edit' } } }] : [];
+      ExpressionAttributeValues: { ':p': profileId, ':yes': true, ':now': Date.now(), ':e': 'edit',
+        ...(!editOnly && { ':w': 'write' }) } } }] : [];
     const receiptWrites = outcome => request ? [request.hosted(outcome)] : [];
     const finish = async outcome => {
       const writes = [...checks, ...receiptWrites(outcome)];
       return !writes.length || await this.transact(writes) ? outcome : null;
     };
-    const entry = candidate(statement);
-    if (!entry) return request ? finish({ status: 'skipped' }) : { status: 'skipped' };
+    if (!entry || (project && !editor)) return request ? finish({ status: 'skipped' }) : { status: 'skipped' };
     const primary = captureId(profileId, entry);
     const existing = await this.memory(profileId, primary, true);
     // A restored capture may now share a subject with a newer note. Keep the
     // direct-read shortcut only for records without lifecycle changes.
     const rows = existing && !existing.graphVersion && !retiredCapture(existing)
       ? [existing] : await this.captureCandidates(profileId, entry.subject);
+    if (!rows) return finish({ status: 'skipped' });
     if (existing && !rows.some(row => row.id === primary)) rows.push(existing);
     const prior = priorCapture(entry, rows, primary);
     if (prior) return finish(prior);
@@ -396,7 +423,28 @@ export class DynamoStore {
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
         const saved = { status: 'saved', id, receipt };
-        if (await this.transact([...checks, put, ...receiptWrites(saved)])) return saved;
+        const writes = [...checks, put, ...receiptWrites(saved)];
+        let revision, named;
+        if (project) {
+          revision = (await this.read('KEYWORD_REV#' + profileId))?.revision ?? null;
+          const lookup = projectLookup(entry.projectName);
+          named = lookup.resolve(await Promise.all(lookup.search(this, profileId)));
+          if (project === 'start' && (named !== undefined || id !== primary)) return finish({ status: 'skipped' });
+          if (project !== 'start' && !named) return finish({ status: 'skipped' });
+        }
+        if (project && project !== 'start') {
+          const starts = await this.captureCandidates(profileId, projectSubject(entry.projectName));
+          const anchor = starts && projectAnchor(profileId, entry, starts);
+          if (!anchor || anchor.id !== named) return finish({ status: 'skipped' });
+          const edge = { from: id, to: anchor.id, type: 'part_of' };
+          Object.assign(put.Put.Item, { graphVersion: 1, links: [edge] });
+          writes.push(this.graphWrite(profileId, { ...anchor, status: anchor.status ?? 'active', links: [...(anchor.links ?? []), edge] }));
+          // A previously archived start must not be restored under us.
+          for (const row of starts) if (row.id !== anchor.id) writes.push({ ConditionCheck: {
+            TableName: this.table, Key: this.key(memoryKey(profileId, row.id)), ...revisionCheck(row),
+          } });
+        }
+        if (await this.transact(writes, undefined, revision)) return saved;
         if (await request?.prior()) return null; // Return the winning receipt through the authenticated caller.
         if (checks.length && !await this.transact(checks)) return null;
         const winner = await this.memory(profileId, id);
@@ -404,6 +452,7 @@ export class DynamoStore {
           const result = priorCapture(entry, [winner], id);
           return result && request ? finish(result) : result ?? null;
         }
+        if (revision !== undefined && attempt === 3) return finish({ status: 'skipped' });
       } catch (err) {
         if (!err.CancellationReasons?.some(r => r.Code === 'TransactionConflict') || attempt === 3) throw err;
       }

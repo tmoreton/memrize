@@ -78,6 +78,7 @@ export async function stageSync(store, profile, op, grant, request) {
   const db = records(store, profile);
   const { state, config } = await organizerState(db);
   const capture = op.action === 'capture';
+  const projectCapture = capture && !!candidate(op.notes[0]?.body)?.projectType;
   const notes = capture || op.action === 'notes';
   if (!config.enabled) {
     if (notes) return null;
@@ -85,6 +86,7 @@ export async function stageSync(store, profile, op, grant, request) {
   }
   const items = notes ? op.notes.map(n => ({
     text: n.body, provider: n.provider, at: n.at, id: stableId([profile, 'note', n.body]),
+    ...(projectCapture && { projectCapture: true }),
   })) : op.messages.map(m => ({
     text: m.text, provider: op.provider, at: m.at, id: stableId([profile, op.provider, op.key, m.key]),
   }));
@@ -106,9 +108,9 @@ export async function stageSync(store, profile, op, grant, request) {
   const outcome = { status: added ? 'pending' : 'skipped' };
   const check = notes && grant && {
     local() {
-      const active = store.db.prepare("SELECT auto_save FROM grants WHERE id=? AND profile_id=? AND permission='write' AND revoked_at IS NULL AND expires_at>?")
+      const active = store.db.prepare("SELECT auto_save, can_edit FROM grants WHERE id=? AND profile_id=? AND permission='write' AND revoked_at IS NULL AND expires_at>?")
         .get(grant.id, profile, Date.now());
-      if (!active || capture && !active.auto_save) throw new FileError('Check the connection.', 403);
+      if (!active || capture && !active.auto_save || projectCapture && !active.can_edit) throw new FileError('Check the connection.', 403);
       request?.local(outcome);
     },
     hosted: store.db ? [] : [guard, ...(request ? [request.hosted(outcome)] : [])],
@@ -118,7 +120,9 @@ export async function stageSync(store, profile, op, grant, request) {
 }
 
 export async function captureStatement(store, profile, statement, grant, request) {
-  const staged = candidate(statement) && await stageSync(store, profile, {
+  const entry = candidate(statement);
+  if (entry?.projectType && (grant?.permission !== 'edit' || !grant.autoSave || grant.profileId !== profile)) return { status: 'skipped' };
+  const staged = entry && await stageSync(store, profile, {
     action: 'capture', notes: [{ body: statement, provider: grant ? 'Agent' : 'ChatGPT' }],
   }, grant, request);
   if (staged) return { status: staged.staged ? 'pending' : 'skipped' };

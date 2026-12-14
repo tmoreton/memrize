@@ -23,7 +23,7 @@ const run = { action: 'run' };
 const payload = (texts, at = Date.now() - 10000) => ({ action: 'inbox', key: digest('session'), provider: 'Codex',
   messages: texts.map((text, i) => ({ key: digest(text + i), text, at: at + i })) });
 
-async function fixture(t, cloud) {
+async function fixture(t, cloud, permission = 'write') {
   let store, owner;
   if (cloud) {
     assert.match(endpoint, /^http:\/\/127\.0\.0\.1:\d+$/u);
@@ -52,7 +52,7 @@ async function fixture(t, cloud) {
   }
   const [profile, other] = await store.profiles(owner);
   const id = profile.id;
-  const now = Date.now(), params = { label: 'Test', permission: 'write' };
+  const now = Date.now(), params = { label: 'Test', permission };
   const grant = store.db ? store.createGrant(id, params, 'hash', now, now + 60000)
     : await store.createRemoteConnection({ ...params, profileId: id, authentication: 'token' }, 'hash', now, now + 60000);
   const api = library(store, id);
@@ -62,6 +62,27 @@ async function fixture(t, cloud) {
 }
 
 const endpoint = process.env.MEMRIZE_FILES_EMULATOR;
+for (const cloud of [false, true]) test('the organizer keeps named project membership across batches on ' +
+  (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
+  const { store, id, grant, manage } = await fixture(t, cloud, 'edit');
+  await manage(options);
+  const stage = body => captureStatement(store, id, body, grant);
+  assert.equal((await stage('Which project should we start?')).status, 'skipped');
+  assert.equal((await stage('We are starting Project Atlas.')).status, 'pending');
+  assert.equal((await stage('We are starting Project Beacon.')).status, 'pending');
+  assert.equal((await manage(run)).lastRun.added, 2);
+  for (const body of ['For Project Atlas, we chose PostgreSQL.', 'Next step for Project Atlas is to migrate invoices.',
+    'For Project Beacon, we chose SQLite.']) assert.equal((await stage(body)).status, 'pending');
+  const done = await manage(run);
+  assert.equal(done.lastRun.added, 3);
+  assert.equal(done.lastRun.linked, 3);
+  const rows = await store.organizerRows(id);
+  const atlas = rows.find(x => x.title === 'Project · Atlas');
+  const children = atlas.links.filter(e => e.to === atlas.id && e.type === 'part_of').map(e => e.from);
+  assert.deepEqual(rows.filter(row => children.includes(row.id)).map(row => row.body).sort(),
+    ['For Project Atlas, we chose PostgreSQL.', 'Next step for Project Atlas is to migrate invoices.']);
+});
+
 for (const cloud of [false, true]) test('direct and rules-only capture agree on answer length and seat preferences on ' +
   (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
   const { store, id, grant, manage } = await fixture(t, cloud);

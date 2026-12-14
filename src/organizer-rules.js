@@ -30,7 +30,7 @@ export const forgottenKey = (profile, body) => forgotten(profile, fingerprint(bo
 export function forgottenKeys(profile, body) {
   const text = canonical(body);
   const key = forgottenKey(profile, body);
-  return directPreference(text) ? [key, forgotten(profile, text)] : [key];
+  return directPreference(text) || candidate(text)?.projectType ? [key, forgotten(profile, text)] : [key];
 }
 export const active = row => row && !retiredCapture(row);
 export const untouched = row => isSyncedHistory(row) && automaticHistoryTitle(row) && !row.graphVersion;
@@ -60,9 +60,10 @@ export function corroborates(first, next) {
 }
 
 export function subjectOf(body) {
+  const entry = candidate(body);
+  if (entry?.projectType) return [entry.subject, entry.value];
   const pair = comparisonSubject(canonical(body));
   if (pair) return pair;
-  const entry = candidate(body);
   if (entry) return [entry.subject, entry.value];
   const [topic, value] = historyTitle(body).split(' · ');
   if (value && ['Role', 'Location', 'Name', 'Workplace', 'Time zone', 'Timezone'].includes(topic)) {
@@ -93,6 +94,13 @@ export async function proposals(messages, rows, extract) {
     const quotes = new Map();
     const source = { at: m.at, received: m.received, provider: m.provider,
       ...(m.thread && { thread: m.thread, messageId: m.id }), ...(m.archive && { archive: m.archive }) };
+    // Only the authorized direct-capture path sets this marker. A transcript
+    // or a model suggestion cannot opt itself into automatic project writes.
+    if (m.projectCapture) {
+      const entry = candidate(m.text);
+      if (entry?.projectType) result.push({ note: { ...source, ...entry.input } });
+      continue;
+    }
     for (const n of rules) {
       if (!durableHistory(n.body) || n.review && !n.localConflict || n.kind === 'Note' || n.context) continue;
       quotes.set(n.body, { note: { ...source, body: n.body, title: historyTitle(n.body), kind: n.kind } });
@@ -121,15 +129,20 @@ export async function proposals(messages, rows, extract) {
 export function projectPairs(rows) {
   const named = new Map(), pairs = [];
   for (const row of rows) {
-    if (!active(row) || !durableHistory(row.body)) continue;
-    const title = historyTitle(row.body);
+    if (!active(row)) continue;
+    const entry = candidate(row.body);
+    const title = entry?.projectType === 'start' && row.title === entry.input.title ? row.title
+      : durableHistory(row.body) ? historyTitle(row.body) : '';
     if (!title.startsWith('Project · ') || title.endsWith('…')) continue;
     const name = normalize(title.slice('Project · '.length));
     named.set(name, named.has(name) ? null : row);
   }
   for (const row of rows) {
-    if (!active(row) || !isSyncedHistory(row) || !durableHistory(row.body) || row.kind !== 'Workflow') continue;
-    const target = named.get(projectReference(row.body));
+    if (!active(row) || !isSyncedHistory(row) || row.kind !== 'Workflow') continue;
+    const entry = candidate(row.body);
+    const project = entry?.projectType && row.title === entry.input.title ? normalize(entry.projectName)
+      : durableHistory(row.body) ? projectReference(row.body) : null;
+    const target = named.get(project);
     if (target && target.id !== row.id && !row.links?.some(e => e.to === target.id || e.from === target.id)) {
       pairs.push([row, target]);
     }

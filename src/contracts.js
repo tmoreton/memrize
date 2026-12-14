@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { projectNamePattern } from './auto-save.js';
 
 const invisible = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
 const text = (limit) => z.string()
@@ -42,11 +43,12 @@ export const searchInput = z.strictObject({ query, limit: z.number().int().min(1
 export const projectInput = searchInput.extend({ projectId: id.optional() });
 export const contextInput = projectInput.extend({
   query: query.optional(),
+  projectName: text(60).refine(name => projectNamePattern.test(name), 'Choose a valid project name.').optional(),
   ids: z.array(id).min(1).max(3).refine(ids => new Set(ids).size === ids.length, 'Choose distinct notes.').optional(),
   limit: z.number().int().min(1).max(3).default(3),
   project: z.boolean().default(false),
-}).refine(input => input.ids ? input.projectId && !input.query : input.query,
-  'Provide a query, or a projectId and note IDs without a query.');
+}).refine(input => input.ids ? input.projectId && !input.query && !input.projectName : input.query || input.projectName,
+  'Provide a query or project name, or use a projectId and note IDs alone.');
 export const searchOutput = z.strictObject({ profile: z.object({ id, name: text(40) }), results: z.array(memorySummary).max(20) });
 
 function agentText(value) {

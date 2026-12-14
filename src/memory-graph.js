@@ -1,6 +1,6 @@
 import { candidate } from './auto-save.js';
 import { neighborIds, statusAfterRemoval } from './graph-storage.js';
-import { isHistoricalQuery, rankMemories, recallEligible, searchTerms, summarizeMemory } from './workspace-records.js';
+import { isHistoricalQuery, rankMemories, recallEligible, searchTerms, summarizeMemory, words } from './workspace-records.js';
 
 const symmetric = new Set(['contradicts', 'related_to']);
 const derived = new Set(['conflicting', 'superseded']);
@@ -145,11 +145,13 @@ export async function relatedMemories(store, profile, id) {
   return { status: row.status ?? 'active', links, suggestions: proposed };
 }
 
+const projectEligible = row => ['active', 'pinned'].includes(row.status ?? 'active');
+
 // The caller picks a saved note as the project anchor. Read only that note
 // and its direct members (at most 24), never organizer labels or suggestions.
 async function projectMembers(store, profile, projectId, ids) {
   const anchor = (await rowsById(store, profile, [projectId])).get(projectId);
-  if (!anchor || !['active', 'pinned'].includes(anchor.status ?? 'active')) return new Map();
+  if (!anchor || !projectEligible(anchor)) return new Map();
   const edges = (anchor.links ?? []).filter(edge => edge.type === 'part_of' && edge.to === projectId
     && (!ids || ids.includes(edge.from)));
   const rows = await rowsById(store, profile, edges.map(edge => edge.from));
@@ -159,6 +161,53 @@ async function projectMembers(store, profile, projectId, ids) {
     if (member?.links?.some(other => sameEdge(other, edge))) members.set(member.id, member);
   }
   return members;
+}
+
+const titleKey = title => title.normalize('NFC').trim().replace(/ +/gu, ' ').toLowerCase();
+
+// A name is a lookup hint, never permission to widen an assigned project.
+// Search both exact title forms so a common project name isn't displaced by
+// many newer decision notes. Skip semantic expansion for these title probes.
+export function projectLookup(projectName) {
+  const name = titleKey(projectName);
+  const bare = row => titleKey(row.title) === name;
+  const matches = row => bare(row) || titleKey(row.title).replace(/^project(?: ?[:·] ?| )/u, '') === name;
+  const probes = ['Project · ' + projectName, projectName];
+  const search = (store, profile) => probes.map(query =>
+    store.listMemories(profile, { query, offset: 0, limit: 20, includeLinks: true, embedQuery: () => null }));
+  // Undefined means no match. Null means ambiguous or truncated, which
+  // cannot authorize a new project or an update to an existing one.
+  function resolve(pages) {
+    // Ranking puts exact title tokens first. If the page ends inside that
+    // group, another eligible anchor could be hidden beyond our read limit.
+    if (pages.some(({ items, nextOffset }, i) => nextOffset &&
+      words(items.at(-1).title).join(' ') === words(probes[i]).join(' '))) return null;
+    const candidates = pages.flatMap(page => page.items).filter(row => projectEligible(row) && matches(row) &&
+      (!bare(row) || row.links?.some(edge => edge.type === 'part_of' && edge.to === row.id)));
+    const ids = new Set(candidates.map(row => row.id));
+    if (ids.size > 1) return null;
+    return ids.values().next().value;
+  }
+  return { bare, matches, search, resolve };
+}
+
+async function resumeProject(store, profile, { projectName, projectId, query, limit = 3 }) {
+  const empty = { results: [], links: [] };
+  const lookup = projectLookup(projectName);
+  const id = projectId ?? lookup.resolve(await Promise.all(lookup.search(store, profile)));
+  if (!id) return empty;
+  const scope = await projectMembers(store, profile, id);
+  const anchor = scope.get(id);
+  if (!anchor || !lookup.matches(anchor)) return empty;
+  const members = [...scope.values()].filter(row => row !== anchor && projectEligible(row))
+    .sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id));
+  if (!projectId && lookup.bare(anchor) && !members.length) return empty;
+  const ranked = query ? rankMemories(members, searchTerms(query), query) : [];
+  const recent = ['next step', 'decision'].map(label =>
+    members.find(row => titleKey(row.title).startsWith(label + ' · '))).filter(Boolean);
+  const results = [...new Set([anchor, ...ranked, ...recent, ...members])].slice(0, limit);
+  const links = results.slice(1).map(row => ({ type: 'part_of', from: row.id, to: id }));
+  return { projectId: id, results, links };
 }
 
 // Rank inside an explicit project before applying the result limit. The
@@ -206,8 +255,9 @@ export async function projectContext(store, profile, input) {
 }
 
 export async function getContext(store, profile, input) {
-  const { project, projectId } = input;
-  const { results, links } = await recall(store, profile, input, { graph: project || !!projectId, full: true });
+  const { project, projectId, projectName } = input;
+  const { results, ...context } = projectName ? await resumeProject(store, profile, input)
+    : { ...(projectId && { projectId }), ...await recall(store, profile, input, { graph: project || !!projectId, full: true }) };
   const notes = results.map(({ id, title, kind, body, status = 'active', version }) => ({ id, title, kind, body, status, version }));
-  return { ...(projectId && { projectId }), results: notes, links };
+  return { ...context, results: notes };
 }

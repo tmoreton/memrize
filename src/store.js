@@ -1,4 +1,5 @@
-import { availableCaptureId, candidate, captureId, newConnectionAutoSave, priorCapture } from './auto-save.js';
+import { availableCaptureId, candidate, captureId, newConnectionAutoSave, priorCapture, projectAnchor, projectSubject } from './auto-save.js';
+import { projectLookup } from './memory-graph.js';
 import { sameRevision, trashEntry } from './trash.js';
 import { forgottenKey } from './organizer-rules.js';
 import { DatabaseSync } from 'node:sqlite';
@@ -534,28 +535,54 @@ export class Store {
 
   autoSave(profileId, statement, label, connection, request) {
     return this.transaction(() => {
+      const entry = candidate(statement);
+      let editor = false;
       if (connection) {
-        const active = this.db.prepare(`SELECT label FROM grants WHERE id = ? AND profile_id = ? AND permission = 'write'
+        const active = this.db.prepare(`SELECT label, can_edit FROM grants WHERE id = ? AND profile_id = ? AND permission = 'write'
           AND auto_save = 1 AND revoked_at IS NULL AND expires_at > ?
           AND profile_id IN (SELECT id FROM profiles WHERE archived_at IS NULL)`).get(connection.id, profileId, Date.now());
         if (!active) return null;
         label = active.label;
+        editor = active.can_edit && connection.permission === 'edit' && connection.profileId === profileId && connection.autoSave;
       }
       const finish = result => {
         request?.local(result);
         return result;
       };
-      const entry = candidate(statement);
-      if (!entry) return finish({ status: 'skipped' });
+      if (!entry || (entry.projectType && !editor)) return finish({ status: 'skipped' });
       const primary = captureId(profileId, entry);
-      const rows = this.db.prepare(`SELECT id, memory_body(profile_id, stash_ref, body) AS body,
+      const rows = this.db.prepare(`SELECT id, title, memory_body(profile_id, stash_ref, body) AS body,
         json_extract(graph, '$.status') AS status FROM memories WHERE profile_id = ?`).iterate(profileId);
-      const prior = priorCapture(entry, rows, primary);
+      const starts = [];
+      const subject = entry.projectType && entry.projectType !== 'start' && projectSubject(entry.projectName);
+      const prior = priorCapture(entry, rows, primary, subject ? (row, previous) => {
+        if (previous?.subject === subject && starts.length < 2) starts.push(row);
+      } : undefined);
       if (prior) return finish(prior);
       const occupied = this.db.prepare('SELECT 1 FROM memories WHERE id = ?');
       const id = availableCaptureId(primary, key => occupied.get(key));
+      let anchor;
+      if (entry.projectType) {
+        const lookup = projectLookup(entry.projectName);
+        const named = lookup.resolve(lookup.search(this, profileId));
+        if (entry.projectType === 'start') {
+          if (named !== undefined || id !== primary) return finish({ status: 'skipped' });
+        } else {
+          const start = projectAnchor(profileId, entry, starts);
+          if (!start || named !== start.id) return finish({ status: 'skipped' });
+          anchor = this.metadataRows(profileId, [start.id]).get(start.id);
+          if (!anchor || anchor.links?.length >= 24) return finish({ status: 'skipped' });
+        }
+      }
       const receipt = randomUUID();
       this.createMemory(profileId, entry.input, 'agent', label, Date.now(), id);
+      if (anchor) {
+        const edge = { from: id, to: anchor.id, type: 'part_of' };
+        this.writeGraph(profileId, [
+          { ...anchor, status: anchor.status ?? 'active', links: [...(anchor.links ?? []), edge] },
+          { id, status: 'active', links: [edge] },
+        ]);
+      }
       this.db.prepare('UPDATE memories SET auto_receipt = ? WHERE id = ?').run(receipt, id);
       return finish({ status: 'saved', id, receipt });
     });
