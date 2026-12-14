@@ -4,6 +4,7 @@ import { id } from './contracts.js';
 import { indexDocument, maxFileBytes, plainTextDocument, revisionBounds, searchDocuments } from './document-index.js';
 import { accountStorage, digest, FileError, records } from './file-storage.js';
 import { uploadSessions } from './file-uploads.js';
+import { stageConversation } from './organizer-inbox.js';
 import * as pages from './file-pages.js';
 
 export { chunkBytes } from './file-uploads.js';
@@ -349,6 +350,7 @@ export function library(store, profileId, source = 'Workspace', connection) {
     }
     const { id, title, updatedAt } = conversation;
     const links = { id, title, updatedAt, messages: conversation.messages.map(({ id, files, memoryIds }) => ({ id, files, memoryIds })) };
+    if (connection) extra.push(...await stageConversation(db, id, messages));
     await db.commit(usage, [['thread#' + id, conversation], ['links#' + id, links], ...extra], connection);
   }
 
@@ -425,7 +427,13 @@ export function library(store, profileId, source = 'Workspace', connection) {
     const row = await thread(parse(id, threadId));
     usage.threadBytes -= measure(row);
     usage.threadCount--;
-    await db.commit(usage, [['thread#' + threadId], ['links#' + threadId]]);
+    const changes = [['thread#' + threadId], ['links#' + threadId]];
+    const organizer = await db.read('organizer');
+    if (organizer?.suggestions.some(s => s.note?.thread === threadId)) {
+      organizer.suggestions = organizer.suggestions.filter(s => s.note?.thread !== threadId);
+      changes.push(['organizer', organizer]);
+    }
+    await db.commit(usage, changes);
     return { deleted: true };
   }
   async function graph() {

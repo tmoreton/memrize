@@ -7,6 +7,14 @@ Parameters:
     Type: String
   SignInFunction:
     Type: String
+  ConsolidationFunction:
+    Type: String
+    Default: ''
+    AllowedPattern: '[a-zA-Z0-9_-]{0,64}'
+  ConsolidationRoleName:
+    Type: String
+    Default: ''
+    AllowedPattern: '[a-zA-Z0-9_+=,.@-]{0,64}'
   WorkspaceRoleArn:
     Type: String
   SignInRoleArn:
@@ -30,6 +38,17 @@ Parameters:
   RepositoryId:
     Type: String
     AllowedPattern: '[0-9]+'
+
+Rules:
+  WorkerPair:
+    Assertions:
+      - Assert: !Or
+          - !And [!Equals [!Ref ConsolidationFunction, ''], !Equals [!Ref ConsolidationRoleName, '']]
+          - !And [!Not [!Equals [!Ref ConsolidationFunction, '']], !Not [!Equals [!Ref ConsolidationRoleName, '']]]
+        AssertDescription: Set both optional consolidation names or leave both empty.
+
+Conditions:
+  HasWorker: !Not [!Equals [!Ref ConsolidationFunction, '']]
 
 Resources:
   ReleaseRole:
@@ -98,11 +117,15 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${WorkspaceFunction}'
                   - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${SignInFunction}'
+                  - !If [HasWorker, !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ConsolidationFunction}', !Ref 'AWS::NoValue']
               # CloudFormation resolves Role.Arn and Api.ApiEndpoint when updating the functions.
               - Sid: ResolveExecutionRoles
                 Effect: Allow
                 Action: iam:GetRole
-                Resource: [!Ref WorkspaceRoleArn, !Ref SignInRoleArn]
+                Resource:
+                  - !Ref WorkspaceRoleArn
+                  - !Ref SignInRoleArn
+                  - !If [HasWorker, !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${ConsolidationRoleName}', !Ref 'AWS::NoValue']
                 Condition:
                   ForAnyValue:StringEquals:
                     aws:CalledVia: cloudformation.amazonaws.com
@@ -142,6 +165,7 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${WorkspaceFunction}'
                   - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${SignInFunction}'
+                  - !If [HasWorker, !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${ConsolidationFunction}', !Ref 'AWS::NoValue']
                 Condition:
                   ForAnyValue:StringEquals:
                     aws:CalledVia: cloudformation.amazonaws.com

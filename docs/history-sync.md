@@ -6,15 +6,29 @@ Run this helper on the computer where Claude Code or Codex stores the sessions y
 
 1. Use Node.js 22.13 or later. From the [Memrize source download](https://memrize.ai/download/memeriz.zip), extract the whole folder and open a terminal there. The helper uses built-in Node modules.
 2. In **Agent connections**, create a dedicated **Read and add** connection for your destination profile. Choose **Background service · automatic renewal** on the hosted site for ongoing use, or download a bearer connection file from **Other MCP client / Stash**. Store this private JSON file outside your projects and session folders. Restrict it to your user account. Never paste its contents into a command or chat.
-3. Choose a mode. For the last two options, enable the connection in **Files → Access & retention**. This grants access to existing files and conversations across the profile. Use a separate profile for private projects.
+3. Choose a mode. For any mode except `memories`, enable the connection in **Files → Access & retention**. This grants access to existing files and conversations across the profile. Use a separate profile for private projects.
 
 | Mode | Eligible content |
 | --- | --- |
 | `memories` (default) | Extracted notes that pass automatic checks |
+| `inbox` | Filtered user messages for the enabled organizer, without saving transcripts or attachments |
 | `conversations` | Notes plus user and assistant messages |
 | `files` | Notes, messages and selected file snapshots under the required `--files` folder |
 
 The helper uses the write access you explicitly grant. It operates independently of the **Auto-save useful memories** switch. Avoid running project chat capture and history sync for the same sessions, as they can produce separate copies of a conversation.
+
+## Memory organizer
+
+Select the destination profile, open **Organize**, enable the organizer and save. Each profile starts with the organizer off. Choose **Run now** to process one batch and check earlier automatic notes for clutter and missing project links. This first pass leaves your archive files, old conversations, manually approved imports and edited notes alone. Review suggested changes individually.
+
+- **Collect** with `--mode inbox` in the command below. The watcher sends user messages up to 8,000 characters after local privacy checks. Assistant replies, tools, attachments, Markdown sources and larger turns are omitted. It sends a provider, timestamp and opaque identifiers with the text. Filters can miss sensitive information. Only select projects appropriate for this profile.
+- **Keep** explicit saves immediate. Eligible auto-saves from MCP and the ChatGPT tab now wait for processing. The existing sync modes stage automatic notes too, reported as `staged`. Conversation and file modes still store their selected originals. The organizer reads eligible user messages from newly synced or agent-saved conversations. Staged items are separate from notes, search results, graph data and backups.
+- **Organize** using rules first. For example, “I maintain Orchard” and “We use SQLite for Orchard” become two searchable notes with a project branch. A repeated fact is skipped. If a newer claim disagrees with a saved one, review the evidence before replacing the earlier note or flagging a conflict. An accepted replacement retains history. Archive a recent addition to exclude it from normal recall and restore it in List view. Opaque receipts help prevent retries from recreating a deleted note.
+- **Choose retention** of 1, 7 or 30 days for pending messages and unsaved proposals. Seven days is the default. Expired content is ignored and reclaimed on the next organizer visit, inbox write or sweep. Turning the organizer off clears the pending queue and proposals. Existing files, conversations and saved memories have separate controls.
+
+The local server checks for a nightly run at 07:00 UTC and catches up on restart. [Hosted scheduling](deployment.md#optional-hosted-memory-organizer) is optional. A run processes up to 12 messages and 16,000 characters per batch, with up to ten batches per profile each night. Check **Organize** for remaining messages and the last batch counts. If the inbox fills, process pending messages and retry sync.
+
+**Use Amazon Bedrock** is a separate opt-in. It sends filtered pending text and up to 12 relevant, filtered notes from the same profile to the configured model during a run. Model-only claims and proposed corrections require approval. The model cannot edit or delete memories. A failed request keeps the batch for retry until expiry. For local development, leave `MEMORY_CONSOLIDATION_MODEL` unset for rules only. To offer the option, configure a regional model ID and AWS access before starting the server.
 
 ## Preview and start
 

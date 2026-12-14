@@ -13,7 +13,7 @@ const key = hash => 'releases/' + hash + '.zip';
 const checksum = hash => Buffer.from(hash, 'hex').toString('base64');
 const arg = (args, name) => args[args.indexOf('--' + name) + 1];
 
-function fixture(t, { origin = 'https://memrize.ai', exists, corrupt, drift, stale, deployed } = {}) {
+function fixture(t, { origin = 'https://memrize.ai', exists, corrupt, drift, stale, deployed, nightly } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'memrize-release-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'release.zip');
@@ -30,6 +30,7 @@ function fixture(t, { origin = 'https://memrize.ai', exists, corrupt, drift, sta
             { ParameterKey: 'RegionalEdgeOrigin', ParameterValue: 'example' },
             { ParameterKey: 'RegionalEdgeToken', ParameterValue: '****' },
             { ParameterKey: 'ReleaseKey', ParameterValue: key(active) },
+            ...(nightly !== undefined ? [{ ParameterKey: 'NightlyConsolidation', ParameterValue: String(nightly) }] : []),
           ],
           Outputs: [{ OutputKey: 'WorkspaceUrl', OutputValue: origin }, { OutputKey: 'AssetsBucket', OutputValue: 'bucket' }],
         }] };
@@ -112,5 +113,14 @@ test('a completed update is insufficient if either function still has different 
     const { file, run, verified } = fixture(t, { stale });
     assert.throws(() => deploy(file, digest, run), /differs from the stack/);
     assert.ok(verified.includes(stale));
+  }
+});
+
+test('verify the worker checksum only when the stack has nightly processing enabled', t => {
+  for (const nightly of [false, true]) {
+    const { file, run, verified } = fixture(t, { nightly, stale: 'ConsolidationWorker' });
+    if (nightly) assert.throws(() => deploy(file, digest, run), /ConsolidationWorker is unhealthy/);
+    else deploy(file, digest, run);
+    assert.equal(verified.includes('ConsolidationWorker'), nightly);
   }
 });

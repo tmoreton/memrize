@@ -2,6 +2,7 @@ import { recordActivity } from './teams.js';
 import { recordGraphResults } from './read-history.js';
 import { registerFileTools } from './file-tools.js';
 import { fileAccess } from './files.js';
+import { captureStatement } from './organizer-inbox.js';
 import { memoryHandoff } from '../public/handoff.js';
 import { skillName, skillVersion } from './skills.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -129,11 +130,11 @@ function registerGraphWriters(server, store, connection, { auth, canRead }) {
 
 function registerAutoSave(server, store, connection) {
   server.registerTool('auto_save_memory', {
-    description: 'Submit one standalone fact, preference or convention verbatim from the latest user message. Exclude assistant text, examples, questions and secrets. Report success only for saved. For conflict, ask for review in the workspace. The user can undo a save there.',
+    description: 'Submit one standalone fact, preference or convention verbatim from the latest user message. Exclude assistant text, examples, questions and secrets. Report success only for saved. Pending means the profile organizer will review it. For conflict, ask for review in the workspace.',
     inputSchema: z.strictObject({ statement: z.string().min(1).max(160) }),
     annotations: { ...write, idempotentHint: true },
   }, async ({ statement }) => {
-    const result = await store.autoSave(connection.profileId, statement, connection.label, connection);
+    const result = await captureStatement(store, connection.profileId, statement, connection);
     if (!result) return unavailable;
     if (result.status === 'saved') await recordActivity(store, connection.profileId, {
       action: 'memory.saved', connectionId: connection.id, resourceId: result.id,

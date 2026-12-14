@@ -64,6 +64,7 @@ el('share').addEventListener('submit', async event => {
   sharing = controller;
   try {
     await registerMemoryTools(context, { workspace: location.origin, profile, allowDrafts, autoSave, api, signal: controller.signal, onCapture: (outcome, statement) => {
+      if (outcome.status === 'pending') el('status').textContent = 'Waiting for the memory organizer in ' + profile.name + '.';
       if (!['saved', 'conflict'].includes(outcome.status)) return;
       capture = { ...outcome, statement };
       const saved = outcome.status === 'saved';

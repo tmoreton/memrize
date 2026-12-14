@@ -235,7 +235,8 @@ export async function applyHistory(plan, send, { active = () => true, progress =
       return { title: n.title, body: n.body, kind: n.kind, provider: parent.provider, at: parent.messages[n.message].at };
     }) });
     counts.notes += response.added;
-    counts.skipped += batch.length - response.added;
+    if (response.staged) counts.staged = (counts.staged ?? 0) + response.staged;
+    counts.skipped += batch.length - response.added - (response.staged ?? 0);
     batch.forEach((n, i) => remember(n, response.ids[i]));
     advance(batch.length);
   }

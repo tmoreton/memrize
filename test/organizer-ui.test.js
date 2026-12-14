@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { organizerDialog } from '../public/organizer.js';
+
+const settings = { enabled: false, model: false, modelAvailable: true, scheduled: false, pending: 0,
+  retentionDays: 7, recent: [], suggestions: [], lastRun: null };
+
+// Exercise the same dialog callbacks as the browser with isolated synthetic controls.
+function open(data, respond = () => data) {
+  const modal = { open: true };
+  const profile = { id: 'one', name: 'Orchard' };
+  const calls = [];
+  let controls, refreshes = 0;
+  function element(tag, attrs, ...children) {
+    return Object.assign(new EventTarget(), attrs, { tag, children, focus() {}, closest: () => modal,
+      append(...rows) { this.children.push(...rows); }, replaceChildren(...rows) { this.children = rows; } });
+  }
+  const walk = rows => rows.flatMap(node => [node, ...walk(node.children ?? [])]);
+  const ready = organizerDialog({
+    api: async (path, method, input) => {
+      assert.equal(path, '/profiles/one/organizer');
+      if (!input) return data;
+      calls.push(input);
+      assert.equal(method, 'POST');
+      return respond(input);
+    },
+    element, currentProfile: () => profile, refresh() { refreshes++; },
+    dialog: args => { controls = args.controls; },
+    button: (text, click) => element('button', { click }, text),
+    select: (name, options, value) => element('select', { name, value }),
+    field: (label, input) => element('label', {}, label, input),
+    dateLong: new Intl.DateTimeFormat(),
+  });
+  const get = key => walk(controls).find(row => row.name === key || row.tag === 'button' && (row.textContent ?? row.children[0]) === key);
+  return { ready, profile, modal, get, calls, refreshes: () => refreshes,
+    text: () => walk(controls).filter(s => typeof s === 'string').join(' '),
+    check(key, value) { const node = get(key); node.checked = value; node.dispatchEvent(new Event('change')); } };
+}
+
+test('profile activation and extraction require separate choices and disabling warns about clearing the queue', async () => {
+  const ui = open(settings, input => ({ ...settings, ...input }));
+  await ui.ready;
+  assert.equal(ui.get('enabled').checked, false);
+  assert.equal(ui.get('model').disabled, true);
+  assert.equal(ui.get('Save settings').disabled, true);
+  ui.check('enabled', true);
+  assert.equal(ui.get('model').checked, false);
+  ui.get('retentionDays').value = '1';
+  await ui.get('Save settings').click();
+  assert.deepEqual(ui.calls, [{ action: 'settings', enabled: true, model: false, retentionDays: 1 }]);
+  ui.get('Settings').click();
+  ui.check('model', true);
+  await ui.get('Save settings').click();
+  assert.equal(ui.calls[1].model, true);
+  ui.get('Settings').click();
+  ui.check('enabled', false);
+  await ui.get('Turn off and clear inbox').click();
+  assert.deepEqual(ui.calls[2], { action: 'settings', enabled: false, model: false, retentionDays: 1 });
+  assert.equal(ui.get('Run now'), undefined);
+});
+
+test('workspace capability gates both the organizer and model controls', async () => {
+  const unavailable = open({ available: false });
+  await unavailable.ready;
+  assert.match(unavailable.text(), /unavailable/u);
+  assert.equal(unavailable.get('Save settings'), undefined);
+  const rulesOnly = open({ ...settings, modelAvailable: false });
+  await rulesOnly.ready;
+  rulesOnly.check('enabled', true);
+  assert.equal(rulesOnly.get('model').disabled, true);
+});
+
+test('review shows correction direction and sends only server IDs, refreshing the graph on changes', async () => {
+  const ui = open({ ...settings, enabled: true, scheduled: true, recent: [{ id: 'm', title: 'Editor' }],
+    suggestions: [{ id: 's', action: 'supersedes', title: 'Editor', body: 'I prefer Vim.',
+      targetTitle: 'Prior editor', targetBody: 'I prefer Zed.' }] });
+  await ui.ready;
+  assert.match(ui.text(), /I prefer Vim.*Replaces this earlier memory.*I prefer Zed/u);
+  for (const label of ['Run now', 'Replace earlier memory', 'Dismiss', 'Archive']) await ui.get(label).click();
+  assert.deepEqual(ui.calls, [{ action: 'run' }, { action: 'accept', id: 's' }, { action: 'dismiss', id: 's' }, { action: 'undo', id: 'm' }]);
+  assert.equal(ui.refreshes(), 3);
+});
+
+test('late results stay out of the next profile and failed runs leave a retry path', async () => {
+  const pending = Promise.withResolvers();
+  const ui = open({ ...settings, enabled: true }, () => pending.promise);
+  await ui.ready;
+  const run = ui.get('Run now').click();
+  await ui.get('Run now').click();
+  assert.equal(ui.calls.length, 1);
+  ui.profile.id = 'two';
+  pending.resolve({ ...settings, enabled: true, recent: [{ id: 'm', title: 'Earlier profile' }] });
+  await run;
+  assert.doesNotMatch(ui.text(), /Earlier profile/u);
+  assert.equal(ui.refreshes(), 0);
+
+  const failure = open({ ...settings, enabled: true }, () => { throw new Error('Refresh and try again.'); });
+  await failure.ready;
+  await failure.get('Run now').click();
+  assert.match(failure.text(), /Refresh and try again/u);
+  await failure.get('Refresh').click();
+  assert.doesNotMatch(failure.text(), /Refresh and try again/u);
+});

@@ -94,6 +94,7 @@
               <button id="clear-filters" type="button" class="text-button" hidden>Clear filters</button>
             </div>
             <div class="list-tools">
+              <button type="button" class="text-button" id="organizer" aria-haspopup="dialog">Organize</button>
               <button type="button" class="text-button" id="review-links" aria-haspopup="dialog">Review links</button>
               <button type="button" class="text-button" id="memory-health" aria-haspopup="dialog">Memory health</button>
               <input type="file" id="import-file" accept=".json,application/json" hidden>
@@ -114,6 +115,7 @@
               </div>
               <select id="map-topic" aria-label="Focus highlights by topic" hidden></select>
             </div>
+            <div id="map-groups" aria-describedby="map-hint" role="group" aria-label="Highlights by topic" hidden></div>
             <div class="map-stage" aria-describedby="map-hint" role="group" aria-label="Memories">
               <canvas aria-hidden="true"></canvas>
               <div id="map-nodes"></div>

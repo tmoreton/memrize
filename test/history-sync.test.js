@@ -49,6 +49,7 @@ async function fixture(t, service = false) {
     }
     if (body.action === 'notes') return send({ added: body.notes.length, ids: body.notes.map(() => randomUUID()) });
     if (body.action === 'file') return send({ added: 1, file: { id: randomUUID(), version: 1 } });
+    if (body.action === 'inbox') return send({ added: body.messages.length });
     assert.equal(body.action, 'messages');
     return send({ added: body.messages.length });
   }).listen(0, '127.0.0.1');
@@ -110,6 +111,45 @@ test('session sync previews offline, remembers the baseline, checks projects and
   const file = join(state, (await readdir(state))[0]);
   assert.doesNotMatch(await readFile(file, 'utf8'), /dark mode|React|Paris|abc123|demo|project/u);
   if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600);
+});
+
+test('inbox sync stages only filtered user turns and checkpoints without saving transcripts', async t => {
+  const { home, project, session, calls, target, run } = await fixture(t);
+  const instructions = join(project, 'AGENTS.md');
+  await writeFile(instructions, 'We use Markdown.');
+  const reply = message => row({ type: 'event_msg', payload: { type: 'agent_message', message } });
+  await writeFile(session, row({ type: 'session_meta', payload: { id: 'private-session', cwd: project } }) +
+    event('My password is abc123.') + reply('Private reply') +
+    event('I work on Orchard.') + reply('Assistant idea') +
+    event('Can we try this?') + event('Oversized prompt ' + 'large '.repeat(1400)) +
+    row({ type: 'response_item', payload: { type: 'function_call_output', output: 'Hidden trace' } }));
+  const args = ['--source', instructions, '--mode', 'inbox', '--include-existing'];
+  const preview = await run(...args);
+  assert.equal(preview.code, 0, preview.out);
+  assert.match(preview.out, /"messages":2/u);
+  assert.equal(calls.length, 0);
+  target.files = false;
+  assert.equal((await run(...args, '--apply')).code, 1);
+  assert.deepEqual(calls, [{ action: 'status', mode: 'inbox' }]);
+  target.files = true;
+  const result = await run(...args, '--apply');
+  assert.equal(result.code, 0, result.out);
+  assert.deepEqual(calls.map(c => c.action), ['status', 'status', 'inbox']);
+  const batch = calls.at(-1);
+  assert.deepEqual(Object.keys(batch).sort(), ['action', 'key', 'messages', 'provider']);
+  assert.equal(batch.provider, 'Codex');
+  assert.match(batch.key, /^[a-f0-9]{64}$/u);
+  assert.deepEqual(batch.messages.map(m => m.text), ['I work on Orchard.', 'Can we try this?']);
+  for (const message of batch.messages) assert.deepEqual(Object.keys(message).sort(), ['at', 'key', 'text']);
+  assert.doesNotMatch(JSON.stringify(calls), /abc123|Private reply|Assistant idea|Markdown|Hidden trace|private-session|Oversized/u);
+  assert.match((await run(...args, '--apply')).out, /"messages":0/u);
+  assert.equal(calls.at(-1).action, 'status');
+  await appendFile(session, event('We use SQLite.'));
+  assert.equal((await run(...args, '--apply')).code, 0);
+  assert.deepEqual(calls.at(-1).messages.map(m => m.text), ['We use SQLite.']);
+  const state = join(home, '.memrize', 'history-sync');
+  const checkpoint = await readFile(join(state, (await readdir(state))[0]), 'utf8');
+  assert.doesNotMatch(checkpoint + preview.out + result.out, /abc123|Orchard|SQLite|private-session|Markdown|reply/u);
 });
 
 test('reprocessing bypasses old checkpoints for notes only and leaves the live cursor unchanged', async t => {

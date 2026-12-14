@@ -11,7 +11,7 @@ import { suggestLocal } from './history-model.mjs';
 import { check, hash, readText, SyncError, syncClient } from './sync-client.mjs';
 
 const help = `Usage: node scripts/history-sync.mjs --connection FILE --project DIR --source PATH
-  [--mode memories|conversations|files] [--files SUBFOLDER] [--include-existing]
+  [--mode memories|inbox|conversations|files] [--files SUBFOLDER] [--include-existing]
   [--apply] [--watch] [--interval SECONDS] [--reprocess]
   node scripts/history-sync.mjs --project DIR --source PATH --review NEW.json
   [--model LOCAL_OLLAMA_MODEL] [--limit PASSAGES]
@@ -22,6 +22,7 @@ or MEMORY.md files. Use --files only with files mode. The default is an offline
 preview. --apply saves a checkpoint. The first run leaves existing messages
 alone unless you specify --include-existing. Stop watching with Ctrl+C.
 --review uses all eligible history without a connection or checkpoint changes.
+--mode inbox stages filtered user messages for an enabled profile organizer.
 --reprocess checks previous notes again, in memories mode only.`;
 const mime = new Map([['.txt', 'text/plain'], ['.md', 'text/markdown'], ['.csv', 'text/csv']]);
 const privateName = /secret|credential|passwd|password|token|private|auth|keychain|id_rsa|(?:agents|claude|memory)\.md$/iu;
@@ -42,7 +43,7 @@ async function options() {
   if (args.help) return;
   args.mode ??= 'memories';
   args.interval = Number(args.interval ?? 30);
-  check((args.connection || args.review) && args.project?.length && args.source?.length && ['memories', 'conversations', 'files'].includes(args.mode), help);
+  check((args.connection || args.review) && args.project?.length && args.source?.length && ['memories', 'inbox', 'conversations', 'files'].includes(args.mode), help);
   if (args.review) {
     check(!args.apply && !args.watch && !args.connection && !args.reprocess && args.mode === 'memories' &&
       /\.json$/iu.test(args.review), 'Choose a new private review JSON path without a connection, watch or apply.');
@@ -85,7 +86,7 @@ async function connection(args) {
   async function verify() {
     const status = await post({ action: 'status', mode: args.mode });
     check(status.profileId && ['edit', 'write'].includes(status.permission) && (args.mode === 'memories' || status.files === true),
-      'Enable write access and grant file access for conversations or files.');
+      'Enable write access and grant file access for inbox, conversations or files.');
     const { grant } = client;
     check(!grant || (status.profileId === grant.profileId && status.connectionId === grant.id && status.permission === grant.permission),
       'The workspace connection has changed. Review this installation.');
@@ -176,7 +177,8 @@ async function prepare(args, path, threads, project, prior, started) {
         continue;
       }
       seen[key] = 1;
-      if (privateTurn || sensitive(message.text) || sensitive(thread.title)) {
+      if (privateTurn || sensitive(message.text) || sensitive(thread.title) ||
+          args.mode === 'inbox' && (thread.provider === 'Markdown' || message.role !== 'user' || message.text.length > 8000)) {
         stats.withheld++;
         continue;
       }
@@ -189,7 +191,7 @@ async function prepare(args, path, threads, project, prior, started) {
   }
   if (!pending.size) return { seen, stats };
   // Include earlier context in local conflict detection, but never send it.
-  const plan = planHistory(threads, args.mode);
+  const plan = planHistory(threads, args.mode === 'inbox' ? 'conversations' : args.mode);
   for (const [i, thread] of plan.threads.entries()) {
     for (const [j, message] of thread.messages.entries()) {
       message.selected &&= pending.has(threads[i].messages[j]) && args.mode !== 'memories';
@@ -198,7 +200,7 @@ async function prepare(args, path, threads, project, prior, started) {
   }
   for (const note of plan.notes) {
     const thread = threads[note.thread];
-    note.selected &&= pending.has(thread.messages[note.message]);
+    note.selected &&= args.mode !== 'inbox' && pending.has(thread.messages[note.message]);
   }
   for (const link of plan.links) link.selected = false;
   return { seen, stats, plan };
@@ -299,7 +301,13 @@ async function run(args) {
         for (const key of Object.keys(stats)) counts[key] += stats[key];
         if (plan) {
           if (args.apply) {
-            const result = await applyHistory(plan, client.post, { sync: true });
+            const send = args.mode === 'inbox' ? payload => {
+              check(payload.action === 'messages' && payload.messages.every(m => m.role === 'user'), 'Unexpected inbox item.');
+              return client.post({ action: 'inbox', provider: payload.provider, key: payload.key,
+                messages: payload.messages.map(({ key, at, text }) => ({ key, at, text })) });
+            } : client.post;
+            const result = await applyHistory(plan, send, { sync: true });
+            if (result.staged) counts.staged = (counts.staged ?? 0) + result.staged;
             for (const key of ['notes', 'messages', 'files', 'skipped']) counts[key] += result[key] || 0;
           } else {
             counts.notes += plan.notes.filter(n => n.selected).length;

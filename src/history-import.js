@@ -6,12 +6,15 @@ import { fileAccess, FileError, library, name, message } from './files.js';
 import { digest, records } from './file-storage.js';
 import { changeGraph } from './memory-graph.js';
 import { stableId } from './workspace-records.js';
+import { stageSync, unavailable } from './organizer-inbox.js';
 
 const provider = z.enum(['Claude', 'ChatGPT', 'Claude Code', 'Codex', 'Markdown']);
 const at = z.int().positive().max(8640000000000000).nullable();
 const key = z.string().regex(/^[a-f0-9]{64}$/u);
 const request = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('status'), mode: z.enum(['memories', 'conversations', 'files']) }),
+  z.strictObject({ action: z.literal('status'), mode: z.enum(['memories', 'conversations', 'files', 'inbox']) }),
+  z.strictObject({ action: z.literal('inbox'), provider: provider.exclude(['Markdown']), key,
+    messages: z.array(z.strictObject({ key, at, text: message.shape.text })).min(1).max(20) }),
   z.strictObject({ action: z.literal('notes'), notes: z.array(memoryInput.extend({ provider, at })).min(1).max(20) }),
   relationship.extend({ action: z.literal('link') }),
   z.strictObject({ action: z.literal('file'), provider, at, name, mime: z.string().max(128),
@@ -106,9 +109,17 @@ export async function historyImport(store, profile, input, grant) {
   if (op.action === 'status') {
     const files = grant ? await fileAccess(store, grant) : Boolean(store.db || store.fileStorage);
     requireAccess(op.mode === 'memories' || files);
+    if (op.mode === 'inbox' && !(await records(store, scope).read('organizer'))?.enabled) throw unavailable();
     return { profileId: scope, name: profile.name, permission: grant?.permission ?? 'edit', connectionId: grant?.id, files };
   }
-  if (op.action === 'notes') return saveNotes(store, scope, op.notes, grant);
+  if (op.action === 'notes') {
+    if (grant) {
+      requireAccess(op.notes.every(n => !sensitive(n.title) && !sensitive(n.body)));
+      const staged = await stageSync(store, scope, op, grant);
+      if (staged) return staged;
+    }
+    return saveNotes(store, scope, op.notes, grant);
+  }
   if (op.action === 'link') {
     requireAccess(!grant);
     const result = await changeGraph(store, scope, op.from, op);
@@ -116,6 +127,10 @@ export async function historyImport(store, profile, input, grant) {
     return { added: result.unchanged ? 0 : 1 };
   }
   if (grant) requireAccess(await fileAccess(store, grant));
+  if (op.action === 'inbox') {
+    requireAccess(grant);
+    return stageSync(store, scope, op, grant);
+  }
   const api = library(store, scope, label(op.provider, grant), grant);
   if (op.action === 'file') {
     const { name, mime, data, memoryIds } = op;

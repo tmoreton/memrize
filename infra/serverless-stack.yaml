@@ -84,6 +84,16 @@ Parameters:
     Type: String
     Default: MemoryWorkspaceEdgeLogs
     AllowedPattern: '[a-zA-Z0-9-]{1,60}'
+  NightlyConsolidation:
+    Type: String
+    Description: Schedule inbox processing for profiles whose owners have opted in.
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  ConsolidationModelId:
+    Type: String
+    Description: Optional regional Bedrock foundation model ID supporting Converse and system prompts. Leave empty for rules only.
+    Default: ''
+    AllowedPattern: '(|[a-z0-9][a-z0-9._-]{1,125}(:[0-9]+)?)'
   ReleaseKey:
     Type: String
     Default: ''
@@ -124,6 +134,8 @@ Conditions:
   HasDistribution: !Or [!Condition UseEdge, !Condition UseRegionalEdge]
   OpenSignup: !Equals [!Ref PublicSignup, 'true']
   HasRelease: !Not [!Equals [!Ref ReleaseKey, '']]
+  ScheduleConsolidation: !And [!Condition HasRelease, !Equals [!Ref NightlyConsolidation, 'true']]
+  HasConsolidationModel: !Not [!Equals [!Ref ConsolidationModelId, '']]
   PersonalizedEmail: !And [!Condition MagicLinks, !Condition HasRelease]
   HasRemoteMcp: !Not [!Equals [!Ref CodexCallbackId, '']]
 
@@ -357,6 +369,13 @@ Resources:
             Condition:
               'ForAllValues:StringLike': {'dynamodb:LeadingKeys': 'USER#*'}
               'Null': {'dynamodb:LeadingKeys': 'false'}
+          # The application can enroll/remove a profile, never list the registry.
+          - Effect: Allow
+            Action: ['dynamodb:PutItem', 'dynamodb:DeleteItem']
+            Resource: !GetAtt WorkspaceTable.Arn
+            Condition:
+              'ForAllValues:StringEquals': {'dynamodb:LeadingKeys': 'CONSOLIDATION'}
+              'Null': {'dynamodb:LeadingKeys': 'false'}
           - Effect: Allow
             Action: dynamodb:SearchVectors
             Resource:
@@ -364,7 +383,10 @@ Resources:
               - !Sub '${WorkspaceTable.Arn}/index/ProfileMemoryVector'
           - Effect: Allow
             Action: bedrock:InvokeModel
-            Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:project/default'
+              - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'
+              - !If [HasConsolidationModel, !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ConsolidationModelId}', !Ref 'AWS::NoValue']
           - Effect: Allow
             Action: s3:ListBucket
             Resource: !GetAtt WorkspaceFiles.Arn
@@ -441,7 +463,10 @@ Resources:
                 - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}'
                 - !Sub 'arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AWS::StackName}/index/*'
               Condition:
-                ArnNotEquals: {'aws:PrincipalArn': !GetAtt RuntimeRole.Arn}
+                ArnNotEquals:
+                  'aws:PrincipalArn':
+                    - !GetAtt RuntimeRole.Arn
+                    - !If [ScheduleConsolidation, !GetAtt ConsolidationRole.Arn, !Ref 'AWS::NoValue']
 
   WorkspaceFiles:
     Type: AWS::S3::Bucket
@@ -747,6 +772,9 @@ Resources:
         Variables:
           MEMORY_EMAIL_LINK_TABLE: !If [MagicLinks, !Ref EmailChallenges, !Ref 'AWS::NoValue']
           MEMORY_TABLE: !Ref WorkspaceTable
+          MEMORY_CONSOLIDATION_REGISTRY: '1'
+          MEMORY_CONSOLIDATION_SCHEDULED: !If [ScheduleConsolidation, '1', '0']
+          MEMORY_CONSOLIDATION_MODEL: !Ref ConsolidationModelId
           MEMRIZE_FILES_BUCKET: !Ref WorkspaceFiles
           MEMORY_PUBLIC_ORIGIN: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
           MEMORY_REGIONAL_DOMAIN: !If [RegionalDomain, !Ref RegionalWorkspaceDomain, !Ref 'AWS::NoValue']
@@ -761,6 +789,105 @@ Resources:
           MEMORY_COGNITO_CLIENT: !Ref BrowserClient
           MEMORY_COGNITO_DESKTOP_CLIENT: !Ref DesktopClient
           MEMORY_COGNITO_MCP_CLIENT: !If [HasRemoteMcp, !Ref RemoteMcpClient, '']
+
+  # A separate role keeps scheduled processing away from file objects,
+  # invitations, login challenges, and the HTTP API.
+  ConsolidationRole:
+    Type: AWS::IAM::Role
+    Condition: ScheduleConsolidation
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: 'sts:AssumeRole'
+
+  ConsolidationAccess:
+    Type: AWS::IAM::Policy
+    Condition: ScheduleConsolidation
+    Properties:
+      PolicyName: NightlyConsolidation
+      Roles: [!Ref ConsolidationRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+            Resource: !GetAtt RuntimeLogs.Arn
+          - Effect: Allow
+            Action: ['dynamodb:GetItem', 'dynamodb:BatchGetItem', 'dynamodb:Query', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:ConditionCheckItem']
+            Resource: !GetAtt WorkspaceTable.Arn
+            Condition:
+              'ForAllValues:StringLike': {'dynamodb:LeadingKeys': 'USER#*'}
+              'Null': {'dynamodb:LeadingKeys': 'false'}
+          - Effect: Allow
+            Action: 'dynamodb:Query'
+            Resource: !GetAtt WorkspaceTable.Arn
+            Condition:
+              'ForAllValues:StringEquals': {'dynamodb:LeadingKeys': 'CONSOLIDATION'}
+              'Null': {'dynamodb:LeadingKeys': 'false'}
+          - Effect: Allow
+            Action: ['dynamodb:GetItem', 'dynamodb:PutItem']
+            Resource: !GetAtt WorkspaceTable.Arn
+            Condition:
+              'ForAllValues:StringEquals': {'dynamodb:LeadingKeys': 'CONSOLIDATION_JOB'}
+              'Null': {'dynamodb:LeadingKeys': 'false'}
+          - Effect: Allow
+            Action: ['kms:Decrypt', 'kms:Encrypt', 'kms:ReEncryptFrom', 'kms:ReEncryptTo', 'kms:GenerateDataKey', 'kms:GenerateDataKeyWithoutPlaintext', 'kms:DescribeKey']
+            Resource: !GetAtt EncryptionKey.Arn
+            Condition:
+              StringEquals: {'kms:ViaService': !Sub 'dynamodb.${AWS::Region}.${AWS::URLSuffix}'}
+          - Effect: Allow
+            Action: bedrock:InvokeModel
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:project/default'
+              - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'
+              - !If [HasConsolidationModel, !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ConsolidationModelId}', !Ref 'AWS::NoValue']
+
+  ConsolidationWorker:
+    Type: AWS::Lambda::Function
+    Condition: ScheduleConsolidation
+    DependsOn: ConsolidationAccess
+    Properties:
+      Role: !GetAtt ConsolidationRole.Arn
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 720
+      LoggingConfig:
+        LogFormat: JSON
+        ApplicationLogLevel: WARN
+        SystemLogLevel: WARN
+        LogGroup: !Ref RuntimeLogs
+      Handler: src/consolidation-worker.handler
+      Code: {S3Bucket: !Ref Assets, S3Key: !Ref ReleaseKey}
+      Environment:
+        Variables:
+          MEMORY_TABLE: !Ref WorkspaceTable
+          MEMORY_CONSOLIDATION_WORKER: '1'
+          MEMORY_CONSOLIDATION_SCHEDULED: '1'
+          MEMORY_CONSOLIDATION_MODEL: !Ref ConsolidationModelId
+
+  ConsolidationSchedule:
+    Type: AWS::Events::Rule
+    Condition: ScheduleConsolidation
+    Properties:
+      Description: Start at 07:00 UTC and continue unfinished nightly batches.
+      ScheduleExpression: 'cron(0/15 * * * ? *)'
+      Targets:
+        - Id: Nightly
+          Arn: !GetAtt ConsolidationWorker.Arn
+          Input: '{"action":"nightly-consolidation"}'
+
+  InvokeConsolidation:
+    Type: AWS::Lambda::Permission
+    Condition: ScheduleConsolidation
+    Properties:
+      Action: 'lambda:InvokeFunction'
+      Principal: events.amazonaws.com
+      FunctionName: !Ref ConsolidationWorker
+      SourceArn: !GetAtt ConsolidationSchedule.Arn
 
   InvokeFromApi:
     Type: AWS::Lambda::Permission

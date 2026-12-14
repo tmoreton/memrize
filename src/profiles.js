@@ -3,6 +3,7 @@ import { QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { profileInput } from './contracts.js';
 import { FileError, records } from './file-storage.js';
 import { teamRecords } from './team-storage.js';
+import { registryKey } from './organizer-inbox.js';
 
 const archivedAt = z.number().int().positive();
 export const profileAction = z.discriminatedUnion('action', [
@@ -151,6 +152,9 @@ export async function manageProfile(store, user, id, input) {
     // The archived library is frozen. Release saved and reserved bytes once,
     // in the same write that makes the deletion non-reversible and resumable.
     update.UpdateExpression = 'SET deleting = :yes';
+    if (process.env.MEMORY_CONSOLIDATION_REGISTRY === '1') {
+      writes.push({ Delete: { TableName: store.table, Key: registryKey(user, id) } });
+    }
     update.ExpressionAttributeValues[':yes'] = true;
     const library = records(store, id);
     const state = await library.read('state');

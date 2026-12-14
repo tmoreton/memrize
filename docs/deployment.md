@@ -16,7 +16,7 @@ Open [Actions → Deploy to AWS](https://github.com/tmoreton/memrize/actions/wor
 
 1. GitHub runs the native tests and both Docker checks, then packages the tested commit on a separate runner without AWS credentials.
 2. The production job rejects stale commits, obtains temporary AWS credentials and verifies the current deployment. It uploads a checksum-verified ZIP and updates only `ReleaseKey` in the existing `Memeriz` stack in `us-east-2`. It reuses the deployed template and retains all other parameters, including masked settings.
-3. Check that **verify** passes. The workflow verifies both Lambda code hashes, then checks public pages, sign-in screens, private route access controls and the live source ZIP from a runner without AWS credentials.
+3. Check that **verify** passes. The workflow verifies the Lambda code hashes for `Workspace`, `SignInMessage` and, when enabled, `ConsolidationWorker`. A runner without AWS credentials then checks public pages, sign-in screens, private route access controls and the live source ZIP.
 
 If the stack update fails, check CloudFormation events and wait for rollback to finish. A failed public check after a successful update leaves the new code live. To revert an application change, revert it on `main` and start a fresh deployment. For template changes, migrations or changes to sign-in settings, plan a separate administrator release.
 
@@ -34,9 +34,29 @@ The workflow targets `tmoreton/memrize` and the existing regional deployment. An
 | `WorkspaceStackArn` | Full ARN of the `Memeriz` stack |
 | `WorkspaceFunction`, `SignInFunction` | Physical names of `Workspace` and `SignInMessage` |
 | `WorkspaceRoleArn`, `SignInRoleArn` | Execution role ARNs for `RuntimeRole` and `SignInMessageRole` |
+| `ConsolidationFunction`, `ConsolidationRoleName` | Physical names of `ConsolidationWorker` and `ConsolidationRole`. Leave both empty when [nightly processing](#optional-hosted-memory-organizer) is off. |
 | `ApiId`, `UserPoolId` | Physical IDs of `Api` and `CognitoPool` |
 | `DistributionArn`, `AssetsBucket` | Corresponding workspace stack outputs |
 | `AssetsKeyArn` | KMS key ARN from the assets bucket encryption settings |
+
+## Optional hosted memory organizer
+
+The organizer starts off for every profile. Scheduling and model extraction are independent options. The workspace can run the organizer manually with rules alone.
+
+1. On **memrize.ai**, first release the application through GitHub Actions. The release ZIP must contain `src/consolidation-worker.js`. The workflow preserves the deployed template, so the hosted organizer remains unavailable until an administrator updates the infrastructure.
+2. In a separate, approved CloudFormation change, apply [infra/serverless-stack.yaml](../infra/serverless-stack.yaml) with `CAPABILITY_IAM`. Preserve the current `ReleaseKey` and unrelated parameters. Review the DynamoDB policy and IAM changes. The application receives permission to enroll and remove profiles from the scheduler registry.
+3. Set `NightlyConsolidation=true` to add the scheduled Lambda and its own execution role. The default is `false`. For GitHub releases, update the `MemrizeGitHubRelease` stack with the [release role template](../infra/github-release.yaml) and both physical names in the table above before the next application deployment. Clear both names when removing the worker.
+4. Optionally set `ConsolidationModelId` to a foundation model ID available directly in the workspace Region with [Bedrock Converse](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) and system prompt support. The template excludes cross-Region inference profiles. Leave it empty for rules only. Existing embeddings still use Titan. Review model access, retention, invocation logging and cost before enabling extraction.
+
+If you later remove the model, switch affected profiles to **Rules only** in **Organize → Settings**. Profiles still configured for model extraction keep their batches pending until the model returns, settings change or the batches expire.
+
+### Verify the organizer
+
+Use a disposable profile. Open **Organize**, enable the profile and save the settings. **Use Amazon Bedrock** requires a separate opt-in. It sends filtered user messages and a limited selection of relevant memories to the configured model.
+
+With rules only, sync “I maintain Orchard.” and “We use SQLite for Orchard.” as two user messages. Choose **Run now**. Confirm that **Highlights** shows the project and database linked together and that another profile stays unchanged.
+
+For a scheduled test, leave a new synthetic message pending. The worker starts a daily sweep at 07:00 UTC and can catch up on first activation. EventBridge invokes it every 15 minutes to resume unfinished work. Each sweep processes up to ten batches per profile. Check **Last run** and the pending count after the sweep. Failed batches stay queued until retry or expiry. The worker logs aggregate profile failures without message text.
 
 ## Standard deployment
 

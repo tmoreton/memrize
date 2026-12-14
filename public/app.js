@@ -3,6 +3,7 @@ import { automaticHistoryTitle, historyTitle } from './history-read.js';
 import { teamWorkspace } from './teams.js';
 import { backupDialog } from './backup.js';
 import { discovery } from './discovery.js';
+import { organizerDialog } from './organizer.js';
 import { profileTools } from './profiles.js';
 import { sourceDialog } from './sources.js';
 import { skillRows, skillFromText, skillFromFolder, encodeSkillText, decodeSkillFile } from './skill-bundle.js';
@@ -299,22 +300,22 @@ function graphRows(memories, query, filtered) {
   const header = $('.map-header'), picker = $('#map-topic');
   const library = app.fileGraph;
   const count = memories.length + (library ? library.files.length + library.conversations.length : 0);
-  const overview = mapOverview(memories);
-  const switchable = !filtered && count > overview.rows.length;
-  const all = filtered || (switchable && app.allItems);
-  header.hidden = !switchable && (filtered || !overview.choices.length);
-  header.querySelector('.view-switch').hidden = !switchable;
+  const all = filtered || app.allItems;
+  header.hidden = filtered;
   $('#map-highlights').setAttribute('aria-pressed', String(!all));
   $('#map-all').setAttribute('aria-pressed', String(all));
   $('#map-all').textContent = 'All items (' + count + (app.nextOffset ? '+' : '') + ')';
-  picker.hidden = all || !overview.choices.length;
   if (all) {
+    picker.hidden = true;
     picker.value = '';
     return library ? fileNodes(memories, filtered ? library : mapSources(memories, library), query) : memories;
   }
+  const overview = mapOverview(memories);
   const topic = picker.value;
-  picker.replaceChildren(...options([['', 'All topics'], ...overview.choices.map(key => [key, key])]));
-  if (overview.choices.includes(topic)) picker.value = topic;
+  const choices = [...overview.choices.map(key => [key, key]), ...overview.projectChoices];
+  picker.hidden = !choices.length;
+  picker.replaceChildren(...options([['', 'All topics'], ...choices]));
+  if (choices.some(([key]) => key === topic)) picker.value = topic;
   return overview.groups.get(picker.value) ?? overview.rows;
 }
 
@@ -345,19 +346,23 @@ function renderList(complete = true) {
   list.hidden = draw;
   if (draw) {
     $('#map-empty').hidden = Boolean(rows.length);
-    $('.map-stage').hidden = $('.map-footer').hidden = !rows.length;
+    const highlights = !filtered && !app.allItems;
+    $('.map-stage').hidden = highlights || !rows.length;
+    $('#map-groups').hidden = !highlights || !rows.length;
+    $('.map-footer').hidden = !rows.length;
+    $('.map-tools').hidden = highlights;
     if (!rows.length) {
       map.clear();
       $('#map-hint').hidden = true;
       return;
     }
-    const viewKey = JSON.stringify([app.listKey, app.allItems, $('#map-topic').value]);
-    map.show(rows.map(row => row.kind === 'Skill' ? { ...row, id: 'skill-' + row.title } : row), viewKey);
+    const viewKey = JSON.stringify([app.listKey, highlights, $('#map-topic').value]);
+    map.show(rows.map(row => row.kind === 'Skill' ? { ...row, id: 'skill-' + row.title } : row), viewKey, highlights);
     $('#list-label').textContent += ' · ' + map.links + (map.links === 1 ? ' link' : ' links');
-    $('#map-hint').textContent = !filtered && !app.allItems && !$('.map-header').hidden
-      ? $('#map-topic').value === 'Projects'
-        ? 'Projects include linked memories and titles that mention the project. Lines show confirmed links.'
-        : 'Highlights show current memories. Pin a memory to keep it here. Lines show confirmed links.'
+    $('#map-hint').textContent = highlights
+      ? $('#map-topic').value === 'Projects' || $('#map-topic').value.startsWith('project-')
+        ? 'Projects include linked memories and titles that mention the project. Branches show confirmed links.'
+        : 'Branches show confirmed links. Open a memory to edit it or use All items to pan and zoom.'
       : rows.length > 80
       ? 'Zoom in to see more titles. Larger points reflect pins, connections and recent edits.'
       : rows.some(row => row.resource)
@@ -1176,6 +1181,13 @@ $('#workspace-search').addEventListener('click', () => {
   setMenu(false);
   discover.search(['graph', 'list'].includes(app.view) ? $('#search').value : '');
 });
+$('#organizer').addEventListener('click', () => organizerDialog({
+  ...tools, dateLong, loadMemory, refresh: () => {
+    if (app.page !== 'memories') return;
+    void refreshList({ preserveCount: true });
+    void discover.check();
+  },
+}));
 $('#review-links').addEventListener('click', () => discover.review());
 $('#memory-health').addEventListener('click', () => discover.review(true));
 document.addEventListener('keydown', event => {

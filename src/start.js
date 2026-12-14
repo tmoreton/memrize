@@ -4,6 +4,7 @@ import { LOCAL_HOST, databasePath, localPort } from './local-config.js';
 import { LocalSkills } from './skills.js';
 import { StashNotes } from './stash-notes.js';
 import { Store } from './store.js';
+import { scheduleOrganizer } from './local-organizer.js';
 
 process.umask(0o077);
 const port = localPort();
@@ -23,6 +24,10 @@ try {
   process.exit(1);
 }
 console.log(`memrize.ai is running at http://${LOCAL_HOST}:${port}/`);
+const stopOrganizer = scheduleOrganizer(store);
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, () => server.close(() => store.close()));
+  process.once(signal, () => server.close(async () => {
+    await stopOrganizer();
+    store.close();
+  }));
 }

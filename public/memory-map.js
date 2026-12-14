@@ -1,11 +1,70 @@
 import { network, layout } from './map-layout.js';
 import { relationshipLabel, statuses } from './memory-graph.js';
+import { mapSections } from './map-overview.js';
+import { element } from './ui.js';
 
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
+function groupedMap(graph, open) {
+  // A busy profile may have hundreds of notes. Render the rest only if
+  // the reader expands this particular section or branch.
+  function preview(items, render, limit) {
+    const visible = items.slice(0, limit).map(render);
+    if (items.length > limit) {
+      const more = element('details', {}, element('summary', {}, (items.length - limit) + ' more'));
+      more.addEventListener('toggle', () => more.append(...items.slice(limit).map(render)), { once: true });
+      visible.push(more);
+    }
+    return visible;
+  }
+  function point(row, relation, reference = false, project) {
+    const parts = row.kind !== 'Skill' && /^([^·]{1,26}) · (.+)$/u.exec(row.title);
+    const subject = parts && parts[1] !== row.kind && !/^(?:Project|Decision)$/iu.test(parts[1]) && parts[1];
+    const label = [relation, subject].filter(Boolean).join(' · ');
+    const status = row.status && row.status !== 'active' && statuses.get(row.status);
+    let value = parts ? parts[2] : row.title;
+    // In a confirmed project branch, the parent already names the project.
+    if (project && parts && value.endsWith(' for ' + project) && value.length > project.length + 5) {
+      value = value.slice(0, -project.length - 5);
+    }
+    const text = element('span', {}, ...(label ? [element('small', {}, label)] : []), value);
+    const button = element('button', { type: 'button', class: 'map-point', 'data-kind': row.kind,
+      'aria-haspopup': 'dialog', 'aria-label': [relation, row.title, row.kind, status].filter(Boolean).join(' · '),
+      click: () => open(row) }, text);
+    if (status && !reference) button.append(element('span', { class: 'badge', 'data-status': row.status }, status));
+    return button;
+  }
+  function tree(entry, relation, project) {
+    const { row, branches, links } = entry;
+    const item = element('div', { class: 'map-tree' }, point(row, relation, false, project));
+    if (branches.length || links.length) {
+      item.append(element('div', { class: 'map-branches' }, ...preview([...branches, ...links], link => {
+        const label = relationshipLabel(link.edge, row.id);
+        const parent = link.edge.type === 'part_of' && link.edge.to === row.id && row.title.startsWith('Project · ')
+          ? row.title.slice('Project · '.length) : null;
+        return link.peer ? tree(link.peer, label, parent) : element('div', { class: 'map-tree map-reference' }, point(link.row, label, true));
+      }, relation ? 1 : 3)));
+    }
+    return item;
+  }
+  return mapSections(graph).map(({ category, roots }) => {
+    const size = roots.reduce((sum, item) => sum + 1 + item.branches.length, 0);
+    // Allow up to four roots, leaving room for their visible neighbors.
+    let limit = 0, points = 0;
+    for (const item of roots.slice(0, 4)) {
+      points += 1 + Math.min(3, item.branches.length + item.links.length);
+      if (points > 6) break;
+      limit++;
+    }
+    return element('section', { class: 'map-section' },
+      element('h3', {}, category, element('span', {}, String(size))),
+      ...preview(roots, item => tree(item), limit));
+  });
+}
+
 export function memoryMap(root, open) {
   const find = selector => root.querySelector(selector);
-  const stage = find('.map-stage'), layer = find('#map-nodes');
+  const stage = find('.map-stage'), layer = find('#map-nodes'), groups = find('#map-groups');
   const canvas = find('canvas'), ctx = canvas.getContext('2d');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const theme = matchMedia('(prefers-color-scheme: dark)');
@@ -20,11 +79,12 @@ export function memoryMap(root, open) {
     pointers.clear();
     graph = key = highlighted = gesture = null;
     layer.replaceChildren();
+    groups.replaceChildren();
     find('.map-key').replaceChildren();
     ctx?.clearRect(0, 0, width, height);
   }
 
-  function show(rows, viewKey) {
+  function show(rows, viewKey, highlights) {
     const previous = graph;
     const focused = layer.contains(document.activeElement) && document.activeElement.dataset.id;
     const reset = viewKey !== key;
@@ -33,7 +93,7 @@ export function memoryMap(root, open) {
     const { nodes, edges } = graph;
     const unchanged = !reset && previous?.nodes.length === nodes.length && previous.nodes.every((n, i) =>
       n.row.id === nodes[i].row.id && n.row.updatedAt === nodes[i].row.updatedAt &&
-      n.row.status === nodes[i].row.status && n.row.title === nodes[i].row.title &&
+      n.row.status === nodes[i].row.status && n.row.title === nodes[i].row.title && n.row.kind === nodes[i].row.kind &&
       JSON.stringify(n.row.links) === JSON.stringify(nodes[i].row.links));
     if (unchanged) {
       graph = previous;
@@ -41,6 +101,16 @@ export function memoryMap(root, open) {
     }
     highlighted = gesture = null;
     pointers.clear();
+    const kinds = ['Note', 'Fact', 'Preference', 'Workflow', 'Skill', 'File', 'Conversation'].filter(kind => rows.some(row => row.kind === kind));
+    find('.map-key').replaceChildren(...kinds.map(kind => element('span', { 'data-kind': kind }, kind)));
+    root.dataset.links = edges.length;
+    if (highlights) {
+      cancelAnimationFrame(frame);
+      layer.replaceChildren();
+      groups.replaceChildren(...groupedMap(graph, open));
+      return;
+    }
+    groups.replaceChildren();
     if (ctx) ctx.font = '600 12px system-ui, sans-serif';
     for (const n of nodes) {
       const { row } = n;
@@ -100,14 +170,6 @@ export function memoryMap(root, open) {
       n.radius = Math.min(19, 5.5 + n.score * 1.8);
     }
     layer.replaceChildren(...nodes.map(n => n.button));
-    const kinds = ['Note', 'Fact', 'Preference', 'Workflow', 'Skill', 'File', 'Conversation'].filter(kind => rows.some(row => row.kind === kind));
-    find('.map-key').replaceChildren(...kinds.map(kind => {
-      const label = document.createElement('span');
-      label.dataset.kind = kind;
-      label.textContent = kind;
-      return label;
-    }));
-    root.dataset.links = edges.length;
     resize(reset);
     if (focused) document.getElementById('point-' + focused)?.focus({ preventScroll: true });
   }
@@ -226,7 +288,7 @@ export function memoryMap(root, open) {
 
   function animate() {
     cancelAnimationFrame(frame);
-    if (!graph) return;
+    if (!graph || stage.hidden) return;
     pause.hidden = !graph.edges.length || graph.edges.length > 400 || motion.matches || contrast.matches || !ctx;
     draw();
     if (pause.hidden || paused || document.hidden || root.hidden) return;

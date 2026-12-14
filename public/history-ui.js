@@ -9,6 +9,7 @@ const when = at => Number.isFinite(at) && Number.isFinite(new Date(at).getTime()
 const meta = (...values) => values.filter(Boolean).join(' · ');
 const modes = [['memories', 'Memories only'], ['conversations', 'Memories and conversations'],
   ['files', 'Memories, conversations and files']];
+const syncModes = [...modes, ['inbox', 'Temporary organizer inbox']];
 const count = (n, singular, plural = singular + 's') => n + ' ' + (n === 1 ? singular : plural);
 const summary = ({ notes, messages, files, links, merged, reused }) => [
   count(notes, 'memory', 'memories'), merged && count(merged, 'merge'), reused && reused + ' reused',
@@ -23,7 +24,7 @@ const needsReview = note => note.review || note.model || note.redacted || note.c
 
 // Never interpolate profile names, credentials or text from history into shell commands.
 export function historyCommands(agent, mode, includeExisting) {
-  if (!['claude', 'codex', 'both'].includes(agent) || !modes.some(([value]) => mode === value)) {
+  if (!['claude', 'codex', 'both'].includes(agent) || !syncModes.some(([value]) => mode === value)) {
     throw new Error('Choose a supported agent and sync scope.');
   }
   const sources = [];
@@ -143,12 +144,13 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
   }
   function syncSettings() {
     const source = picker('history-source', [['claude', 'Claude Code'], ['codex', 'Codex'], ['both', 'Both']]);
-    const depth = picker('history-depth', choices);
+    const depth = picker('history-depth', enabled ? syncModes : choices);
     const existing = el('input', { type: 'checkbox' });
     const instructions = group();
     const commands = () => {
       const { preview, watch, review } = historyCommands(source.value, depth.value, existing.checked);
       instructions.replaceChildren(
+        ...(depth.value === 'inbox' ? [hint('Enable Organize in this profile first. The helper sends filtered user messages to the temporary inbox. It skips assistant replies, transcripts and attachments.')] : []),
         hint('Replace the project and connection paths. Check your session folders.' +
           (depth.value === 'files' ? ' Replace docs with your approved folder for TXT, MD and CSV files up to 64 KiB.' : '') +
           (depth.value === 'memories' ? '' : ' Enable Files → Access & retention for this connection. This grants access to every file and conversation in the profile.')),
@@ -166,7 +168,7 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
       );
     };
     sync.append(
-      el('p', { class: 'muted' }, 'Sync uses local rules. Run the helper with Node.js 22.13+ from the extracted ',
+      el('p', { class: 'muted' }, 'The helper filters messages locally. Run it with Node.js 22.13+ from the extracted ',
         el('a', { href: hosted ? '/download/memeriz.zip' : 'https://memrize.ai/download/memeriz.zip' }, 'Memrize source download'), '.'),
       hint('In Agent connections, create a Read and add connection for ' + profile.name + '. ' +
         (hosted ? 'Choose Background service for automatic renewal. ' : '') + 'Save the private JSON outside your project.'),

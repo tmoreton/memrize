@@ -1,4 +1,6 @@
 import { historyImport } from './history-import.js';
+import { organizer } from './consolidation.js';
+import { captureStatement } from './organizer-inbox.js';
 import { attributeUsage } from './usage.js';
 import { manageProfile, profileAction } from './profiles.js';
 import { changeTrash, deletion, listTrash, pruneTrash, removeMemory, trashAction } from './trash.js';
@@ -55,7 +57,7 @@ const assets = new Map([
     'discovery', 'email-link', 'files', 'guide-handoff', 'handoff', 'history-archive', 'history-plan',
     'history-read', 'history-review', 'history-ui', 'landing', 'map-layout', 'map-overview', 'memory-demo', 'memory-graph', 'memory-map',
     'memory-network', 'memory-text', 'review-index', 'setup', 'site-tools', 'skill-bundle', 'sources', 'teams',
-    'profiles', 'ui',
+    'organizer', 'profiles', 'ui',
   ]),
   ...staticFiles('css', 'text/css', [
     'account', 'guides', 'history', 'landing', 'public-site', 'styles', 'teams',
@@ -799,6 +801,13 @@ export function createApp(defaultStore, { hosted } = {}) {
         const profileId = parse(id, parts[2]);
         const profile = await store.profile(user.id, profileId, parts[3] === 'agent-access');
         assert(profile, 404, 'Profile not found.');
+        if (parts.length === 4 && parts[3] === 'organizer') {
+          if (method === 'GET') return send(response, 200, await organizer(store, profileId));
+          if (method === 'POST') {
+            assert(request.headers.origin === origin, 403, 'Manage the organizer from your workspace.');
+            return send(response, 200, await organizer(store, profileId, await readJson(request)));
+          }
+        }
         if (parts.length === 4 && parts[3] === 'history-import' && method === 'POST') {
           assert(request.headers.origin === origin, 403, 'Import from your workspace.');
           return send(response, 200, await historyImport(store, profile, await readJson(request, uploadLimit)));
@@ -871,7 +880,7 @@ export function createApp(defaultStore, { hosted } = {}) {
           assert(request.headers.origin === origin, 403, 'Use the connected workspace tab.');
           if (parts.length === 4) {
             const { statement } = parse(z.strictObject({ statement: z.string().min(1).max(160) }), await readJson(request));
-            const result = await store.autoSave(profileId, statement, 'ChatGPT');
+            const result = await captureStatement(store, profileId, statement);
             assert(result, 409, 'The profile changed. Try again.');
             return send(response, 200, result);
           }

@@ -1,5 +1,6 @@
 import { availableCaptureId, candidate, captureId, newConnectionAutoSave, priorCapture } from './auto-save.js';
 import { sameRevision, trashEntry } from './trash.js';
+import { forgottenKey } from './organizer-rules.js';
 import { DatabaseSync } from 'node:sqlite';
 import { recordReceipt } from './read-history.js';
 import { randomUUID } from 'node:crypto';
@@ -423,6 +424,11 @@ export class Store {
     return { items, next: rows.length > items.length ? items.at(-1).id : null };
   }
 
+  organizerRows(profileId) {
+    return this.db.prepare(`SELECT ${memoryColumns} FROM memories m WHERE m.profile_id = ?`)
+      .all(profileId).map(row => readMemory(row, true, true));
+  }
+
   editAgentMemory(hash, id, input) {
     return this.transaction(() => {
       const grant = this.grant(hash, Date.now());
@@ -557,6 +563,8 @@ export class Store {
     const deleted = this.transaction(() => {
       const row = this.metadataRows(profileId, [id]).get(id);
       if (!row || (removal && !sameRevision(row, removal.expected))) return false;
+      const body = this.notes ? this.memory(profileId, id).body
+        : this.db.prepare('SELECT body FROM memories WHERE profile_id=? AND id=?').get(profileId, id).body;
       let entry;
       if (removal?.days) {
         const raw = this.db.prepare('SELECT * FROM memories WHERE profile_id = ? AND id = ?').get(profileId, id);
@@ -568,6 +576,8 @@ export class Store {
         ? this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ? AND version = 1 AND auto_receipt = ?').run(profileId, id, receipt)
         : this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ?').run(profileId, id);
       if (!result.changes) return false;
+      if (body) this.db.prepare('INSERT OR IGNORE INTO library(profile_id,key,record) VALUES(?,?,?)')
+        .run(profileId, forgottenKey(profileId, body), '{}');
       if (row.links?.length) {
         const neighbors = this.metadataRows(profileId, neighborIds(row));
         this.writeGraph(profileId, [...neighbors.values()].map(peer => detachNeighbor(peer, id)));

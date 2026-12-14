@@ -2,7 +2,8 @@
 // grant. Leave owner-approved imports and subsequent edits alone.
 export function isSyncedHistory({ source, sourceLabel, version }) {
   return source === 'agent' && version === 1 &&
-    /^(?:Codex|Claude Code|ChatGPT|Claude|Markdown) · Sync · .+/u.test(sourceLabel);
+    (/^(?:Codex|Claude Code|ChatGPT|Claude|Markdown) · Sync · .+/u.test(sourceLabel) ||
+      /^(?:Conversation|Agent) · Sync · Memory organizer$/u.test(sourceLabel));
 }
 
 export function titleFromBody(body) {

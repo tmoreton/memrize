@@ -360,3 +360,34 @@ test('ordinary questions rank relevant memories inside the selected profile', ()
     }
   } finally { store.close(); }
 });
+
+test('only the owner manages consolidation and MCP recall sees explicit saves immediately and inbox claims after processing', async t => {
+  const store = new Store(':memory:');
+  const { base, server } = await service(store);
+  afterServer(t, server, store);
+  const now = Date.now(), expires = now + INVITE_MS, session = token();
+  store.initialInvite('organizer@example.test', 'invite', now, expires);
+  const owner = store.acceptInvite('invite', 'hash', digest(session), now, expires);
+  const [profile, other] = store.profiles(owner.id);
+  const bearer = 'mem_' + token();
+  store.createGrant(profile.id, { label: 'Agent', permission: 'write' }, digest(bearer), now, expires);
+  const agent = await connect(base, bearer, 'organizer');
+  t.after(() => agent.close());
+  const path = '/api/profiles/' + profile.id + '/organizer';
+  const update = (body, origin = base) => request(base, path, { method: 'POST', cookie: 'memory_session=' + session, body, origin });
+  const settings = { action: 'settings', enabled: true, model: false, retentionDays: 7 };
+  assert.equal((await request(base, path, { bearer })).status, 401);
+  assert.equal((await update(settings, 'http://elsewhere.test')).status, 403);
+  assert.equal((await update({ ...settings, profileId: other.id })).status, 400);
+  assert.equal((await update(settings)).data.enabled, true);
+  const auto = await agent.callTool({ name: 'auto_save_memory', arguments: { statement: 'I live in Denver.' } });
+  assert.equal(auto.structuredContent.status, 'pending');
+  assert.deepEqual((await search(agent, 'Denver')).structuredContent.results, []);
+  const explicit = await agent.callTool({ name: 'remember', arguments: {
+    title: 'Tea order', kind: 'Preference', body: 'I prefer green tea.', deduplicate: true } });
+  assert.equal((await search(agent, 'green tea')).structuredContent.results[0].id, explicit.structuredContent.memory.id);
+  const result = await update({ action: 'run' });
+  assert.equal(result.data.lastRun.added, 1);
+  assert.equal((await search(agent, 'Denver')).structuredContent.results[0].title, 'Location · Denver');
+  assert.equal(store.graphPage(other.id).items.length, 0);
+});

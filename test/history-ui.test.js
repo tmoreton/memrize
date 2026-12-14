@@ -30,6 +30,15 @@ test('only the requested sync scope and explicit history choice change the previ
   assert.throws(() => historyCommands('claude', 'files --apply'), /supported/);
 });
 
+test('temporary inbox is an explicit sync scope with its own preview and no file uploads', () => {
+  const inbox = historyCommands('codex', 'inbox', false);
+  assert.match(inbox.preview, /--mode inbox$/u);
+  assert.equal(inbox.watch, inbox.preview + ' --apply --watch');
+  assert.doesNotMatch(inbox.watch, /--files|--include-existing|--model/u);
+  assert.equal(inbox.review, historyCommands('codex', 'memories', false).review);
+  assert.throws(() => historyCommands('codex', 'inbox --apply', false), /supported/u);
+});
+
 function bundle(items) {
   const threads = openReview({ format: reviewFormat, analytics: { eligible: 5, withheld: 2 },
     items: items.map((item, message) => ({

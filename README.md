@@ -128,6 +128,8 @@ Choose a profile and select **New memory**. If prompted to connect an agent firs
 
 Choose **Import / export → AI history** to [review conversations and notes](docs/history.md) before import. Extraction uses rules by default. [Continuous sync](docs/history-sync.md) and [one-time local AI review](docs/history-sync.md#local-review-with-optional-ollama) are separate options.
 
+Open **Organize** on a profile to [set up its temporary inbox](docs/history-sync.md#memory-organizer). Memrize can organize new captures nightly or on demand. **Graph → Highlights** groups current memories by topic and shows confirmed relationships under named projects. Select a topic to focus on it, or choose **All items** for the full interactive map with source files and conversations.
+
 ### Files and conversations
 
 Open **Files** to [upload, search and read scans](docs/files.md), save conversations and [link messages to exact file versions](docs/capture.md). You can also [sync sources](docs/sources.md) from GitHub or Google Drive, including [background checks](docs/sources.md#keep-checking-after-the-browser-closes) while the browser is closed. [Storage limits](docs/storage.md#file-library)

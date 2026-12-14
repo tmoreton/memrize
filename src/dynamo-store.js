@@ -1,5 +1,6 @@
 import { profileGuards } from './profiles.js';
 import { sameRevision, trashEntry } from './trash.js';
+import { forgottenKey } from './organizer-rules.js';
 import { keywordMatches, keywordRevision } from './keyword-index.js';
 import { recordReceipt } from './read-history.js';
 import { embeddings, listVectorMemories, loadRows, suggestVectorMemories, timelineItem, timelineKey } from './vector-memory.js';
@@ -527,6 +528,15 @@ export class DynamoStore {
       ExpressionAttributeNames: { '#kind': 'kind', '#title': 'title', '#body': 'body' } });
   }
 
+  organizerRows(profileId) {
+    const fields = ['id', 'title', 'body', 'kind', 'source', 'sourceLabel', 'createdAt', 'updatedAt',
+      'version', 'status', 'links', 'graphVersion'];
+    return this.readPrefix(memoryPrefix(profileId), {
+      ProjectionExpression: fields.map(f => '#' + f).join(', '),
+      ExpressionAttributeNames: Object.fromEntries(fields.map(f => ['#' + f, f])),
+    });
+  }
+
   async importMapping(profileId, items) {
     const ids = new Map();
     for (const row of await this.importIndex(profileId)) {
@@ -637,6 +647,7 @@ export class DynamoStore {
     const deleted = await this.transact([{ Delete: { TableName: this.table, Key: key, ...check } },
       ...(entry ? [this.put('TRASH#' + profileId + '#' + entry.id, entry)] : []),
       ...neighbors.map(peer => this.graphWrite(profileId, detachNeighbor(peer, id))),
+      { Put: { TableName: this.table, Item: this.key('LIBRARY#' + profileId + '#' + forgottenKey(profileId, row.body)) } },
       { Delete: { TableName: this.table, Key: this.key(timelineKey(profileId, row)) } },
       ...this.captureIndexWrites(profileId, row, null)]);
     return deleted && entry ? entry : deleted;

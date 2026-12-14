@@ -33,10 +33,14 @@ function workspace(run) {
   return { stack, bucket: output('AssetsBucket'), key };
 }
 
-function verifyFunctions(run, stackId, key) {
+function verifyFunctions(run, stack, key) {
   const checksum = Buffer.from(key.slice('releases/'.length, -4), 'hex').toString('base64');
-  for (const id of ['Workspace', 'SignInMessage']) {
-    const name = run('cloudformation', 'describe-stack-resource', '--stack-name', stackId,
+  const functions = ['Workspace', 'SignInMessage'];
+  if (stack.Parameters.some(p => p.ParameterKey === 'NightlyConsolidation' && p.ParameterValue === 'true')) {
+    functions.push('ConsolidationWorker');
+  }
+  for (const id of functions) {
+    const name = run('cloudformation', 'describe-stack-resource', '--stack-name', stack.StackId,
       '--logical-resource-id', id, '--query', 'StackResourceDetail.PhysicalResourceId');
     const fn = run('lambda', 'get-function-configuration', '--function-name', name,
       '--query', '{CodeSha256:CodeSha256,State:State,LastUpdateStatus:LastUpdateStatus}');
@@ -52,7 +56,7 @@ export function deploy(file, expectedHexSha256, run = aws) {
   const key = `releases/${expectedHexSha256}.zip`;
   const checksum = digest.toString('base64');
   const { stack, bucket, key: previous } = workspace(run);
-  verifyFunctions(run, stack.StackId, previous);
+  verifyFunctions(run, stack, previous);
 
   const object = ['--bucket', bucket, '--key', key];
   try {
@@ -73,10 +77,10 @@ export function deploy(file, expectedHexSha256, run = aws) {
   run('cloudformation', 'wait', 'stack-update-complete', '--stack-name', stack.StackId);
   const current = workspace(run);
   assert.ok(current.stack.StackId === stack.StackId && current.key === key, 'Workspace did not adopt the release');
-  verifyFunctions(run, stack.StackId, key);
+  verifyFunctions(run, current.stack, key);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   deploy(process.argv[2], process.argv[3]);
-  console.log('Verified release ZIP, workspace stack, Workspace and SignInMessage.');
+  console.log('Verified release ZIP, workspace stack and all enabled application functions.');
 }
