@@ -8,7 +8,8 @@ function publicHeader(path) {
     const current = path === url ? ' aria-current="page"' : path.startsWith(url + '/') ? ' aria-current="location"' : '';
     return `<a href="${url}"${current}>${label}</a>`;
   }
-  return `<a class="skip-to-main" href="#main">Skip to content</a>
+  return `<canvas id="memory-network" aria-hidden="true" width="0" height="0"></canvas>
+  <a class="skip-to-main" href="#main">Skip to content</a>
   <header class="site-header">
     <div class="public-wrap masthead">
       <a class="wordmark" href="{{homeUrl}}"${path === '/' ? ' aria-current="page"' : ''}><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
@@ -28,7 +29,8 @@ const publicFooter = `<footer class="public-footer">
       <a href="/integrations">Integrations</a><a href="/guides">Guides</a><a href="/guides/agent-data-access">Agent permissions</a><a href="/agents.md">Agent instructions</a></nav>
     <nav id="public-resources" aria-label="Project resources"><h2>Resources</h2>
       <a href="/llms.txt">Documentation index</a><a href="https://github.com/tmoreton/memrize">Source on GitHub</a><a href="https://www.apache.org/licenses/LICENSE-2.0">Apache 2.0 license</a>
-      {{analyticsSettings}}</nav>
+      {{analyticsSettings}}
+      <button id="network-motion" class="network-motion" type="button" hidden>Pause background animation</button></nav>
   </div>
 </footer>`;
 
@@ -159,7 +161,9 @@ If I’m using ChatGPT desktop with site tools, open ${cloud}/chatgpt. If you ca
     }
   }
   const script = analytics ? `  <script type="module" src="/analytics.js" data-measurement-id="${hosted.ga4Id}"></script>\n` : '';
-  return finish('text/html', markup.replace('</head>', '  <link rel="help" type="text/markdown" href="/agents.md">\n' + script + '</head>')
+  const head = '  <link rel="help" type="text/markdown" href="/agents.md">\n' +
+    '  <script type="module" src="/memory-network.js"></script>\n' + script;
+  return finish('text/html', markup.replace('</head>', head + '</head>')
     .replace('{{publicHeader}}', publicHeader(page ? canonicalPath : ''))
     .replace('{{publicFooter}}', publicFooter + (analytics ? '\n  ' + analyticsChoice : ''))
     .replace('{{analyticsSettings}}', analytics ? analyticsSettings : '')

@@ -9,8 +9,10 @@
   <link rel="stylesheet" href="/teams.css">
   <link rel="stylesheet" href="/history.css">
   <script type="module" src="/app.js"></script>
+  <script type="module" src="/memory-network.js"></script>
 </head>
 <body>
+  <canvas id="memory-network" aria-hidden="true" width="0" height="0"></canvas>
   <main id="auth" class="auth" hidden>
     <a class="wordmark" href="/"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
     <section class="auth-content">
@@ -24,6 +26,7 @@
       </form>
       <p class="auth-footnote">Accounts are created by invitation.</p>
     </section>
+    <button class="network-motion" type="button" hidden>Pause background animation</button>
   </main>
 
   <div id="workspace" class="workspace" hidden>
@@ -45,6 +48,7 @@
           <button type="button" id="invite-nav" class="nav-item" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7" cy="6" r="3"/><path d="M1.5 17v-1a5.5 5.5 0 0 1 11 0v1M16 6v6m-3-3h6"/></svg>Invite a user</button>
         </nav>
       </div>
+      <button class="network-motion" type="button" hidden>Pause background animation</button>
       <div class="account">
         <span id="avatar" class="avatar" aria-hidden="true"></span>
         <div class="account-info"><span id="account-email"></span><span id="account-role"></span></div>

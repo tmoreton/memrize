@@ -38,6 +38,13 @@ function event(url, { method = 'GET', cookies, body, headers = {} } = {}) {
   };
 }
 
+const backgroundScript = '<script type="module" src="/memory-network.js"></script>';
+function assertBackground(html, path) {
+  assert.equal(html.split(backgroundScript).length - 1, 1, path);
+  assert.equal(html.match(/<canvas id="memory-network" aria-hidden="true"/gu)?.length, 1, path);
+  assert.match(html, /<button [^>]*class="network-motion" type="button" hidden>/u, path);
+}
+
 test('HTTP API requests preserve the workspace login gate and Cognito redirect', async () => {
   const direct = event('/health');
   direct.requestContext.domainName = 'workspace.execute-api.us-west-2.amazonaws.com';
@@ -62,9 +69,10 @@ test('HTTP API requests preserve the workspace login gate and Cognito redirect',
   assert.equal(landing.statusCode, 200);
   assert.match(landing.body, /Create free workspace/u);
   assert.equal((await handler(event('/app'))).headers.location, '/login');
-  for (const path of ['/login', '/signup', '/verify-email', '/forgot-password', '/reset-password']) {
+  for (const path of ['/login', '/signup', '/verify-email', '/forgot-password', '/reset-password', '/new-password']) {
     const page = await handler(event(path));
     assert.equal(page.statusCode, 200, path);
+    assertBackground(page.body, path);
     assert.match(page.body, /id="account-form"/u);
     assert.match(page.headers['content-security-policy'], /connect-src 'self' https:\/\/cognito-idp.us-west-2.amazonaws.com/u);
     assert.ok(!page.body.includes('{{'));
@@ -109,6 +117,7 @@ test('public search pages are discoverable on the official host and keep session
   const serve = createGatewayHandler({ apiId, apiDomain: 'memrize.ai', hosted: {
     ...auth, origin: official, publicSignup: true, emailLinks: {}, remote: {}, agentSetup: {}, ga4Id: 'G-0123456789',
     user: request => request.headers.cookie?.split('; ').includes(session) ? user : null,
+    store: () => ({}),
   } });
   function get(path, options) {
     const request = event(path, options);
@@ -137,6 +146,7 @@ test('public search pages are discoverable on the official host and keep session
   for (const path of pages) {
     const page = await get(path + '?utm_source=example');
     assert.equal(page.statusCode, 200, path);
+    assertBackground(page.body, path);
     assert.match(page.headers['content-type'], /^text\/html\b/u);
     assert.equal(page.headers['cache-control'], 'no-store');
     assert.doesNotMatch(page.headers['x-robots-tag'] ?? '', /noindex/iu);
@@ -278,9 +288,10 @@ test('public search pages are discoverable on the official host and keep session
     assert.equal(head.headers['content-type'], resource.headers['content-type']);
     assert.equal(head.body ?? '', '');
   }
-  for (const path of ['/signed-out', '/connect', '/chatgpt', '/login', '/signup', '/email-link', '/verify-email', '/forgot-password', '/reset-password', '/privacy/analytics']) {
-    const screen = await get(path);
+  for (const path of ['/signed-out', '/connect', '/app', '/chatgpt', '/login', '/signup', '/email-link', '/verify-email', '/forgot-password', '/reset-password', '/new-password', '/privacy/analytics']) {
+    const screen = await get(path, path === '/app' ? { cookies: [session] } : {});
     assert.equal(screen.statusCode, 200, path);
+    assertBackground(screen.body, path);
     assert.match(screen.headers['x-robots-tag'], /\bnoindex\b/iu, path);
     assert.equal(screen.headers['cache-control'], 'no-store', path);
     assert.doesNotMatch(screen.body, /"@type":"WebSite"/u);
@@ -289,9 +300,10 @@ test('public search pages are discoverable on the official host and keep session
   }
   const privacy = await get('/privacy/analytics');
   assert.match(privacy.body, /policies\.google\.com\/technologies\/partner-sites/u);
-  assert.doesNotMatch(privacy.body, /\{\{|data-measurement-id|<script/u);
+  assert.doesNotMatch(privacy.body.replace(backgroundScript, ''), /\{\{|data-measurement-id|<script/u);
   for (const path of ['/welcome', '/guides/missing', '/integrations/missing', '/app', '/api/profiles', '/agents.md', '/llms.txt']) {
     const result = await get(path);
+    if (result.headers['content-type']?.startsWith('text/html')) assertBackground(result.body, path);
     assert.doesNotMatch(result.body, /analytics\.js|analytics-choice|google-site-verification|G-0123456789/u);
     assert.doesNotMatch(result.headers['content-security-policy'], /googletagmanager|google-analytics/u);
   }

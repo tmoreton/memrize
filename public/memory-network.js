@@ -1,7 +1,11 @@
-// Decorative sample data. The public page never loads a visitor's memories.
-export function drawMemoryNetwork(canvas, motionButton) {
+// Decorative sample data only, independent of the workspace's memory graph.
+// A cached landing.js can also call this export during a release.
+export function drawMemoryNetwork(canvas) {
+  if (!canvas || canvas.dataset.ready) return;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
+  canvas.dataset.ready = 'true';
+  const controls = document.querySelectorAll('.network-motion');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const contrast = matchMedia('(forced-colors: active)');
   const theme = matchMedia('(prefers-color-scheme: dark)');
@@ -14,6 +18,12 @@ export function drawMemoryNetwork(canvas, motionButton) {
     })),
   }));
   let width, height, frame, last = 0, time = 0, paused = false;
+  const preferenceKey = 'memrize-background-paused';
+  function restoreMotion() {
+    try { paused = sessionStorage.getItem(preferenceKey) === 'true'; }
+    catch { /* Storage is optional. */ }
+    refresh();
+  }
   function dot(x, y, radius, alpha, ring = false) {
     ctx.globalAlpha = alpha;
     ctx.beginPath();
@@ -55,10 +65,13 @@ export function drawMemoryNetwork(canvas, motionButton) {
   }
   function refresh() {
     cancelAnimationFrame(frame);
-    if (motionButton) motionButton.hidden = motion.matches || contrast.matches;
-    if (document.hidden || contrast.matches) return;
+    if (document.hidden) return;
     ({ width, height } = canvas.getBoundingClientRect());
-    if (!width || !height) return;
+    for (const control of controls) {
+      control.hidden = !width || !height || motion.matches || contrast.matches;
+      control.textContent = paused ? 'Play background animation' : 'Pause background animation';
+    }
+    if (!width || !height || contrast.matches) return;
     const scale = Math.min(devicePixelRatio || 1, 2, Math.sqrt(4_000_000 / (width * height)));
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
@@ -67,13 +80,17 @@ export function drawMemoryNetwork(canvas, motionButton) {
     last = performance.now();
     if (!motion.matches && !paused) frame = requestAnimationFrame(tick);
   }
-  motionButton?.addEventListener('click', () => {
+  function toggleMotion() {
     paused = !paused;
-    motionButton.textContent = paused ? 'Play background animation' : 'Pause background animation';
+    try { sessionStorage.setItem(preferenceKey, String(paused)); }
+    catch { /* The control still works on this page. */ }
     refresh();
-  });
+  }
+  for (const control of controls) control.addEventListener('click', toggleMotion);
   new ResizeObserver(refresh).observe(canvas);
   for (const preference of [motion, contrast, theme]) preference.addEventListener('change', refresh);
-  document.addEventListener('visibilitychange', refresh);
-  refresh();
+  document.addEventListener('visibilitychange', restoreMotion);
+  restoreMotion();
 }
+
+drawMemoryNetwork(document.getElementById('memory-network'));

@@ -1,5 +1,7 @@
 .account-page { min-height: 100vh; min-height: 100svh; display: flex; flex-direction: column; }
 .account-page header { padding: 25px clamp(22px, 5vw, 80px); }
+.account-page .network-motion { align-self: center; margin-bottom: max(12px, env(safe-area-inset-bottom)); }
+@media (max-width: 600px) { .account-page #memory-network { opacity: .5; } }
 .account-page main { flex: 1; display: grid; place-items: center; padding: 44px 24px clamp(60px, 14vh, 145px); }
 .account-panel { width: min(100%, 380px); }
 .account-panel h1 { font-size: clamp(41px, 6vw, 52px); line-height: 1.05; }

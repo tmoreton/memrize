@@ -1,5 +1,4 @@
 import { promptControl } from './setup.js';
-import { drawMemoryNetwork } from './memory-network.js';
 
 const fallback = document.getElementById('cloud-prompt-fallback');
 const controls = promptControl(document.getElementById('cloud-setup-prompt').value.trim());
@@ -53,5 +52,3 @@ function selectExample(selected) {
 tablist.append(...tabs);
 examples.prepend(tablist);
 selectExample(0);
-
-drawMemoryNetwork(document.getElementById('memory-network'), document.getElementById('network-motion'));

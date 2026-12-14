@@ -1,7 +1,7 @@
 :root { --public-gutter: clamp(18px, 4.5vw, 60px); }
 .public-wrap { width: min(calc(100% - 2 * var(--public-gutter)), 72rem); margin-inline: auto; }
 .public-footer-inner { padding-inline: 0; }
-.public-footer #analytics-settings {
+.public-footer #analytics-settings, .public-footer .network-motion {
   border: 0; padding: 0; min-height: 36px; color: var(--muted); background: none; font-size: 14px; text-align: left;
 }
 .public-footer #analytics-settings:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
@@ -39,6 +39,7 @@
   .masthead { flex-wrap: wrap; gap: 0 8px; padding-top: 6px; }
   .masthead nav { order: 1; flex-basis: 100%; flex-wrap: wrap; gap: 0 22px; }
   .masthead .header-action { min-height: 44px; font-size: 13px; }
+  .public-footer .network-motion { min-height: 44px; }
 }
 @media (max-width: 360px) {
   .masthead .wordmark { gap: 6px; font-size: 18px; }

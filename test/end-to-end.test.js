@@ -62,7 +62,9 @@ test('every local module imported by the dashboard is served as JavaScript', asy
   const store = new Store(':memory:');
   const { base, server } = await service(store);
   afterServer(t, server, store);
-  const modules = new Set(['/app.js']);
+  const html = await (await fetch(base + '/')).text();
+  const modules = new Set([...html.matchAll(/<script type="module" src="([^"]+)"/gu)].map(match => match[1]));
+  assert.ok(modules.has('/app.js') && modules.has('/memory-network.js'));
   for (const path of modules) {
     const response = await fetch(base + path);
     assert.equal(response.status, 200, path);

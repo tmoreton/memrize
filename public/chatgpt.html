@@ -8,8 +8,10 @@
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/account.css">
   <script type="module" src="/chatgpt.js"></script>
+  <script type="module" src="/memory-network.js"></script>
 </head>
 <body class="account-page">
+  <canvas id="memory-network" aria-hidden="true" width="0" height="0"></canvas>
   <header><a class="wordmark" href="/app"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a></header>
   <main><section class="account-panel" aria-labelledby="heading">
     <h1 id="heading" tabindex="-1">Connect ChatGPT</h1>
@@ -50,4 +52,5 @@
     </div>
     <p role="alert" id="form-error" hidden></p>
   </section></main>
+  <button class="network-motion" type="button" hidden>Pause background animation</button>
 </body></html>
