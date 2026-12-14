@@ -200,3 +200,24 @@ test('text fallback when embeddings are unavailable still filters owner, profile
   const page = await listVectorMemories(store, 'work', { query: 'Atlas', kind: 'Fact', offset: 0, limit: 3 });
   assert.deepEqual(page.rows, [rows[0]]);
 });
+
+test('action questions need evidence of both the action and the subject while keywords allow completion', async () => {
+  const rows = [
+    note('fixture', 'Workshop lights', 0, { body: 'Mira orders workshop lights.' }),
+    note('crew', 'Studio lights', 0, { body: 'Volunteers repair the studio lights.' }),
+    note('gauge', 'Studio light meter', 0, { body: 'The studio light meter is on a shelf.' }),
+  ];
+  const { search } = hosted(rows);
+  for (const [query, expected] of [
+    ['Who repairs the studio lights?', ['crew']],
+    ['Who repairs the workshop lights?', []],
+    ['Who orders the studio lights?', []],
+    ['Who meters the studio light?', []],
+    ['Who orders the workshop lights?', ['fixture']],
+    ['worksh lig', ['fixture']],
+  ]) {
+    const terms = searchTerms(query);
+    assert.deepEqual(rankMemories(rows, terms, query).map(row => row.id), expected, query);
+    assert.deepEqual((await search(query)).rows.map(row => row.id), expected, query);
+  }
+});

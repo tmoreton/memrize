@@ -194,19 +194,44 @@ export function lexicalMinimum(terms) {
   return Math.min(terms.length, Math.max(2, Math.ceil(terms.length * 2 / 3)));
 }
 
+// "Who repairs the garden press?" asks for an action and an object.
+// Give each its own evidence threshold. Otherwise two topic words alone
+// can satisfy a three-term question, or the action can mask a wrong subject.
+function questionAction(tokens, terms) {
+  const [lead, verb, pronoun, operation] = tokens;
+  const action = lead === 'who' ? verb
+    : lead === 'where' && ['do', 'did', 'should', 'can'].includes(verb)
+      && ['i', 'we', 'you'].includes(pronoun) ? operation : null;
+  if (!action || filler.has(action) || terms.length < 2 || singular(action) !== terms[0]
+      || properties.has(terms[0])) return null;
+  return { term: terms[0], inflected: lead === 'who' && action !== terms[0] && !aliases.has(terms[0]) ? action : null };
+}
+
+function supportsAction({ term, inflected }, title, body) {
+  // Singularization conflates a verb such as "pressures" with the noun
+  // in "the pressure gauge". Accept the full verb or a bare verb with
+  // an object, including instructions and plural subjects. A following
+  // copula, as in "the light meter is", also indicates a noun.
+  return [title, body].some(tokens => tokens.includes(inflected) || tokens.some((word, i) =>
+    word === term && i + 1 < tokens.length
+      && !['a', 'an', 'the', 'its', 'our', 'my'].includes(tokens[i - 1])
+      && !['is', 'are', 'was', 'were'].includes(tokens[i + 1])));
+}
+
 export function rankMemories(rows, terms, query = '', similarity = () => 0) {
   const queryWords = words(query);
   const phrase = queryWords.length > 1 ? ' ' + queryWords.join(' ') + ' ' : null;
   const historical = isHistoricalQuery(query);
   // Matching "retention" and "backup" alone must not qualify a note for a
   // question about payroll backups. Require the usual coverage of the subject.
-  const subjects = terms.filter(term => !properties.has(term));
+  const action = questionAction(queryWords, terms);
+  const subjects = terms.filter(term => !properties.has(term) && term !== action?.term);
   const minimumSubject = lexicalMinimum(subjects);
   const vocabulary = subjects.length ? memoryAliases : aliases;
   // Prefix completion is useful while typing a keyword. In a question it
   // lets "edition" stand in for the action "edit".
   const prefixes = !/^(?:who|what|which|when|where|why|how)\b|\?\s*$/iu.test(query.trim());
-  const required = terms.filter(term => properties.has(term) || phraseConcept(term));
+  const required = terms.filter(term => term === action?.term || properties.has(term) || phraseConcept(term));
   const now = Date.now();
   function relevance(row) {
     if (!recallEligible(row, historical)) return 0;
@@ -237,12 +262,12 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
       if (score) {
         matched++;
         if (required.includes(term)) requiredHits++;
-        if (!properties.has(term)) subjectHits++;
+        if (subjects.includes(term)) subjectHits++;
       }
       quality += score;
     }
     const lexical = matched > 0 && matched >= lexicalMinimum(terms) && subjectHits >= minimumSubject
-      && requiredHits === required.length;
+      && requiredHits === required.length && (!action?.inflected || supportsAction(action, titleWords, bodyWords));
     const cosine = Math.min(1, Math.max(0, similarity(row) || 0));
     const exactTitle = queryWords.length > 0 && queryWords.join(' ') === titleWords.join(' ');
     if (!exactTitle && !lexical && cosine < (quality >= 3 ? corroboratedThreshold : semanticThreshold)) return 0;

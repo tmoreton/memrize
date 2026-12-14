@@ -71,3 +71,13 @@ test('separate SQLite questions find each expected note and abstain on unanswere
   assert.deepEqual(top1, { count: 24, total: 24 });
   assert.deepEqual(falsePositives, { count: 0, total: 12 });
 });
+
+test('short prefixes, similar names and missing actions in the fixed precision challenge', async () => {
+  const precision = fileURLToPath(new URL('../scripts/benchmark-precision.mjs', import.meta.url));
+  const { stdout } = await run(process.execPath, [precision]);
+  const { digest, top1, falsePositives, outcomes } = JSON.parse(stdout);
+  assert.equal(digest, '5cd77c3ff8a83623772558247a0c08600c075332953047a10074afa17032388d');
+  for (const row of outcomes) assert.equal(row.returned[0] ?? null, row.expected, row.query);
+  assert.deepEqual(top1, { count: 24, total: 24 });
+  assert.deepEqual(falsePositives, { count: 0, total: 12 });
+});
