@@ -883,11 +883,16 @@ Resources:
   InvokeConsolidation:
     Type: AWS::Lambda::Permission
     Condition: ScheduleConsolidation
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Construct the rule ARN from its name so code-only releases need no EventBridge reads.
+        must:
+          - Allow only the local nightly rule on the default event bus.
     Properties:
       Action: 'lambda:InvokeFunction'
       Principal: events.amazonaws.com
       FunctionName: !Ref ConsolidationWorker
-      SourceArn: !GetAtt ConsolidationSchedule.Arn
+      SourceArn: !Sub 'arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/${ConsolidationSchedule}'
 
   InvokeFromApi:
     Type: AWS::Lambda::Permission

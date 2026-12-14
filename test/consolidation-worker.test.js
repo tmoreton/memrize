@@ -91,7 +91,9 @@ test('worker, schedule and invocation permission are optional, with no HTTP, S3 
     assert.equal(Resources[name].Condition, 'ScheduleConsolidation');
   }
   assert.equal(Resources.InvokeConsolidation.Properties.Principal, 'events.amazonaws.com');
-  assert.equal(Resources.InvokeConsolidation.Properties.SourceArn, 'ConsolidationSchedule.Arn');
+  assert.equal(Resources.ConsolidationSchedule.Properties.EventBusName, undefined);
+  assert.equal(Resources.InvokeConsolidation.Properties.SourceArn,
+    'arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/${ConsolidationSchedule}');
   assert.equal(Resources.ConsolidationWorker.Properties.Code.S3Key, 'ReleaseKey');
   assert.deepEqual(JSON.parse(Resources.ConsolidationSchedule.Properties.Targets[0].Input), { action: 'nightly-consolidation' });
   assert.doesNotMatch(JSON.stringify(Resources.ConsolidationAccess), /s3:|dynamodb:Scan|cognito-idp:|bedrock:\*/iu);
