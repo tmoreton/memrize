@@ -63,6 +63,8 @@ With **Connect topics across this profile** enabled, the worker also checks one 
 
 To compare models before enabling one, run `node scripts/benchmark-profile.mjs MODEL_ID` with regional AWS credentials. You can supply multiple space-separated IDs. Each distinct model receives two billable synthetic requests. The script scores five expected links, 15 relevant statements and three distractors after source validation. It does not read profiles. Treat this as a small regression check.
 
+For [Amazon Ergo 1.0](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html), the benchmark supports `us.amazon.ergo-1.0`. This inference profile can route synthetic requests across US Regions. The adapter is confined to the benchmark. Use `MEMORY_CONSOLIDATION_WORKER=1 node scripts/benchmark-profile.mjs --challenge us.amazon.ergo-1.0` to test one larger synthetic profile with the nightly timeout. This makes one billable request. Check `sentenceLabels` for labels that repeat a whole source sentence.
+
 ## Standard deployment
 
 Use macOS, Linux or AWS CloudShell with Node.js 22.13+, npm, AWS CLI v2 and zip. In CloudShell, omit `AWS_PROFILE` to use the signed-in console identity. Set `MEMERIZ_STACK` for a separate installation. AWS usage is billed to the deploying account.
