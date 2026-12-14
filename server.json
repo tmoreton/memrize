@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.tmoreton/memrize",
+  "title": "Memrize",
+  "description": "Share project memory between Claude Code and Codex and verify which agent opened a decision.",
+  "version": "0.1.0",
+  "repository": {
+    "url": "https://github.com/tmoreton/memrize",
+    "source": "github"
+  },
+  "websiteUrl": "https://memrize.ai/integrations/mcp",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://memrize.ai/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Paste the full Bearer value from Agent connections → Other MCP client / Stash → Manual setup.",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

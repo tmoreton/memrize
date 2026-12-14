@@ -1,5 +1,6 @@
 import { fork } from 'node:child_process';
-import { extname, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, extname, resolve } from 'node:path';
 import { blockBytes, digest } from './file-storage.js';
 import { candidateTerms, searchTerms } from './workspace-records.js';
 
@@ -14,13 +15,23 @@ const types = new Map([
   ['application/json', 'json'], ['application/xml', 'xml'], ['text/csv', 'csv'],
 ]);
 
+// npx can hoist packages. Allow only the parsers and yauzl's dependency,
+// regardless of whether they sit under this package or next to it.
+const require = createRequire(import.meta.url);
+const parserPaths = [
+  resolve(dirname(require.resolve('unpdf')), '..'),
+  dirname(require.resolve('sax/package.json')),
+  dirname(require.resolve('yauzl/package.json')),
+  dirname(createRequire(require.resolve('yauzl')).resolve('pend/package.json')),
+];
+
 // Run parsers with their own deadline and heap. Do not hand the child the
 // workspace environment, storage credentials, paths or a URL to open.
 async function extract(format, bytes) {
   const child = fork(new URL('./document-extract.js', import.meta.url), [], {
     env: {}, serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     execArgv: ['--max-old-space-size=80', '--disallow-code-generation-from-strings', '--permission',
-      '--allow-fs-read=' + resolve(import.meta.dirname, '../node_modules'),
+      ...parserPaths.map(path => '--allow-fs-read=' + path),
       '--allow-fs-read=' + resolve(import.meta.dirname, '../package.json')],
     timeout: 4000, killSignal: 'SIGKILL',
   });

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  {{pageMetadata}}
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
+  <link rel="stylesheet" href="/guides.css">
+</head>
+<body class="guides-page">
+  {{publicHeader}}
+  <main id="main" tabindex="-1">
+    <article class="public-wrap guide-layout">
+      <header class="guide-intro">
+        <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
+        <h1>How do I stop AI agents using an outdated decision?</h1>
+        <p>Mark which decision replaces the old one, then update any handoffs and project files that still point to the earlier rule. In Memrize, a new search can find Thursday’s release window while an old handoff still opens Tuesday’s note.</p>
+      </header>
+      <nav class="guide-contents" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#choose">Edit or replace?</a></li>
+            <li><a href="#save">Save the first rule</a></li>
+            <li><a href="#replace">Confirm a replacement</a></li>
+            <li><a href="#verify">Try three lookups</a></li>
+            <li><a href="#handoff">Refresh the handoff</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="guide-body">
+        <section class="guide-section">
+          <h2 id="choose" tabindex="-1">Should I edit the note or replace it?</h2>
+          <ul>
+            <li><strong>Edit</strong> a typo or clarification when the same note ID should open the corrected text. Find earlier versions under <strong>Details and actions → History</strong>.</li>
+            <li><strong>Supersedes</strong> links two distinct decisions. Use it when a new rule takes effect and the previous rule still matters for historical questions.</li>
+            <li><strong>Contradicts</strong> flags both notes for review when the team has yet to decide. Ask the decision owner to resolve the conflict before acting.</li>
+          </ul>
+        </section>
+        <section class="guide-section">
+          <h2 id="save" tabindex="-1">Save a rule and keep its handoff</h2>
+          <p>Try this example in an empty profile in <a href="/app">your workspace</a>. Connect <a href="/integrations/claude-code#connect">Claude Code</a> or <a href="/integrations/codex#connect">Codex</a> to that profile. A read-only connection is enough because you’ll make the changes in the dashboard.</p>
+          <ol>
+            <li>Choose <strong>New memory</strong> and enter “The Fern Studio release window opens Tuesday at 10 am.” Choose <strong>Save memory</strong>.</li>
+            <li>Ask the agent “Search Memrize for the Fern Studio release window. Call <code>prepare_handoff</code> with the matching note ID and give me the prompt.”</li>
+            <li>Keep the prompt privately for the last test. The ID in it points to the Tuesday note.</li>
+          </ol>
+        </section>
+        <section class="guide-section">
+          <h2 id="replace" tabindex="-1">Move the release window to Thursday</h2>
+          <ol>
+            <li>In the same profile, save a second memory that says “The Fern Studio release window opens Thursday at 10 am.”</li>
+            <li>Open the Thursday note. Under <strong>Related memories</strong>, choose <strong>+ Link</strong> and select the Tuesday note.</li>
+            <li>Set <strong>Relationship</strong> to <strong>Supersedes</strong>. Read the two notes in order. Thursday should be first and Tuesday second. Choose <strong>Confirm link</strong>.</li>
+          </ol>
+          <p>The Tuesday note now has the status <strong>Superseded</strong>. Saving a newer note by itself leaves both available to ordinary searches. A suggested link takes effect only after you confirm it.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="verify" tabindex="-1">What should the next chat find?</h2>
+          <p>Use a fresh chat for each row. For the first two, ask the agent to call <code>search_memory</code> with the exact phrase shown. Inspect the returned profile, notes and statuses before comparing the agent’s answer.</p>
+          <table class="guide-comparison">
+            <thead><tr><th scope="col">Request</th><th scope="col">Expected result in the test profile</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Fern Studio release window</th><td>Only the Thursday note appears.</td></tr>
+              <tr><th scope="row">Previous Fern Studio release window</th><td>Both notes appear. The Tuesday note carries the <code>superseded</code> status.</td></tr>
+              <tr><th scope="row">Paste the old handoff</th><td>The lookup by ID opens Tuesday’s note. Check its status before using the text. Ask the agent to run <code>get_related_memories</code> with that ID to find the replacement.</td></tr>
+            </tbody>
+          </table>
+          <p>If ordinary search still returns Tuesday, inspect the link direction and check for duplicate active notes. If you linked the pair backwards, use <strong>Remove</strong> beside the link, confirm <strong>Remove link</strong> and link the two notes again in the correct order.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="handoff" tabindex="-1">Give the next agent the updated rule</h2>
+          <p>Ask the sender to prepare a new handoff for the Thursday note. Send the fresh prompt to the receiving agent. Open Thursday’s note and choose <strong>Test recall</strong> to check which connection reads it when you run the test prompt.</p>
+          <p>Check <code>CLAUDE.md</code>, <code>AGENTS.md</code>, task briefs and any pasted copies of Tuesday’s rule. Those copies stay unchanged when you update the workspace. Start a fresh chat and ask which release window applies before scheduling work.</p>
+        </section>
+        <a class="button primary article-action" href="/guides/share-memory-claude-code-codex#handoff">Hand off the updated note</a>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/guides/review-ai-history">Review a changed decision from two sample chats</a></li>
+            <li><a href="/guides/claude-code-forgets">Find a decision Claude Code missed</a></li>
+            <li><a href="/guides/agent-data-access">Check who can edit memories</a></li>
+          </ul>
+        </nav>
+      </div>
+    </article>
+  </main>
+  {{publicFooter}}
+</body>
+</html>

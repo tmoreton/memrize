@@ -103,11 +103,19 @@ function setupAnalytics() {
   document.addEventListener('prompt-copied', () => {
     if (enabled) gtag('event', 'setup_prompt_copy');
   });
+  const demo = document.getElementById('handoff-demo');
+  function countDemo() {
+    if (!enabled) return;
+    gtag('event', 'handoff_demo_play');
+    demo.removeEventListener('playing', countDemo);
+  }
+  demo?.addEventListener('playing', countDemo);
   document.addEventListener('click', event => {
     if (!enabled) return;
     const link = event.target.closest('a[href]');
     if (!link) return;
     if (link.origin === location.origin) {
+      if (link.pathname === '/integrations/mcp') gtag('event', 'mcp_guide_click');
       if (link.href === location.origin + '/guides/share-memory-claude-code-codex#start-in-your-agent') {
         gtag('event', 'handoff_click');
       }

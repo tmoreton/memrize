@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  {{pageMetadata}}
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
+  <link rel="stylesheet" href="/guides.css">
+</head>
+<body class="guides-page">
+  {{publicHeader}}
+  <main id="main" tabindex="-1">
+    <article class="public-wrap guide-layout">
+      <header class="guide-intro">
+        <a class="back-to-guides" href="/integrations"><span aria-hidden="true">←</span> All integrations</a>
+        <h1>Open-source memory MCP server for Claude Code and Codex</h1>
+        <p>Memrize gives coding agents a shared set of project notes through the Model Context Protocol (MCP). Save a decision in Claude Code, open the same note in a fresh Codex chat and check which connection read it.</p>
+        <a class="button primary article-action" href="/guides/share-memory-claude-code-codex#start-in-your-agent">Try a handoff</a>
+      </header>
+      <nav class="guide-contents" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#workspace">Local or hosted?</a></li>
+            <li><a href="#connect">Connect an agent</a></li>
+            <li><a href="#manual">Other MCP clients</a></li>
+            <li><a href="#tools">Tools and permissions</a></li>
+            <li><a href="#verify">Verify a lookup</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="guide-body">
+        <section class="guide-section">
+          <h2 id="workspace" tabindex="-1">Where should I run the server?</h2>
+          <p><strong>On one computer.</strong> <a href="/guides/run-ai-memory-locally#install">Run Memrize with Docker or Node.js</a>. The workspace includes its own MCP server at <code>http://127.0.0.1:4317/mcp</code> by default. Leave it running while your agents use it.</p>
+          <p><strong>Across computers.</strong> Connect each agent to the same hosted workspace and profile. The public Memrize service uses <code>https://memrize.ai/mcp</code>. For a private deployment, use the HTTPS address shown in that workspace’s setup screen.</p>
+          <p>Local storage keeps the original notes on your machine. An agent that retrieves a note can still send its contents to its model provider. <a href="/guides/agent-data-access#storage">See what leaves your computer</a>.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="connect" tabindex="-1">Choose an agent and a profile</h2>
+          <p>Start with an empty profile for the trial. Every connection can read all notes in the profile you select, including future notes. Leave file and conversation access off.</p>
+          <ul>
+            <li><a href="/integrations/claude-code">Claude Code</a> can save a decision with <strong>Read and add</strong> access.</li>
+            <li><a href="/integrations/codex">Codex</a> can open the note with <strong>Read only</strong> access to that same profile.</li>
+            <li><a href="/integrations/cursor-vscode">Cursor and VS Code</a> have separate configuration examples for a read-only trial.</li>
+          </ul>
+          <p>Give each agent its own connection so you can identify it in a receipt and revoke it separately. <a href="/guides/share-memory-claude-code-codex#demo">Watch the handoff demo</a>.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="manual" tabindex="-1">Connect another MCP client</h2>
+          <p>Use a client that supports Streamable HTTP and a custom <code>Authorization</code> header. An endpoint URL alone won’t give it access to your profile.</p>
+          <ol>
+            <li>In <a href="/app">your workspace</a>, open <strong>Agent connections → New connection</strong> and select <strong>Other MCP client / Stash</strong>.</li>
+            <li>Choose the profile and <strong>Read only</strong>. Under <strong>Name this connection</strong>, give it a name you’ll recognize. Select <strong>Create connection → Manual setup</strong>.</li>
+            <li>Copy the <strong>MCP URL</strong> into your client’s server settings. Check that the address belongs to the workspace that issued the connection.</li>
+            <li>Use your client’s private credential settings for the <strong>Authorization header</strong>. The value already includes <code>Bearer</code> and a space. Keep it out of chat, logs and repositories.</li>
+          </ol>
+          <p>The connection lasts 30 days. If you lose the credential or share it by mistake, go to <strong>Agent connections → Manage → Revoke</strong> and create a new one.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="tools" tabindex="-1">Which MCP tools can my agent use?</h2>
+          <p>Check your client’s tool list after connecting. These are the main tools for sharing decisions. Each level includes the tools from the previous one.</p>
+          <table class="guide-comparison">
+            <thead><tr><th scope="col">Permission</th><th scope="col">What it adds</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Read only</th><td>Find a note with <code>search_memory</code>, open its ID with <code>get_memory</code> or request a prompt for another agent with <code>prepare_handoff</code>.</td></tr>
+              <tr><th scope="row">Read and add</th><td>Save a new decision with <code>remember</code>.</td></tr>
+              <tr><th scope="row">Read, add and edit</th><td>Update a note with <code>edit_memory</code> or use <code>supersede_memory</code> to replace a decision while retaining its history.</td></tr>
+            </tbody>
+          </table>
+          <p>For a manual connection, clear <strong>Auto-save useful memories</strong> before granting write access if you only want the agent to save notes on request.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="verify" tabindex="-1">Check a lookup in a fresh chat</h2>
+          <p>In the connected profile, choose <strong>New memory</strong> and save the example below. Open a fresh chat in your MCP client.</p>
+          <dl class="guide-example">
+            <dt>Save in Memrize</dt><dd>The Orchard preview uses the Birch theme.</dd>
+            <dt>Ask the agent</dt><dd>Use search_memory to find the Orchard preview. Open the matching note with get_memory. Which theme does it use, and which profile did you search?</dd>
+          </dl>
+          <p>Look for <strong>Birch</strong> and the profile you chose. Open the note in Memrize, choose <strong>Test recall</strong> and paste the generated prompt into the same client. The receipt identifies the connection that opened that note. Compare the answer with the saved text to check how the agent used it.</p>
+        </section>
+        <a class="button primary article-action" href="{{startUrl}}">{{startLabel}}</a>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/guides/compare-mcp-memory-servers">Compare memory servers for coding agents</a></li>
+            <li><a href="/guides/separate-project-memories">Check which profile each project uses</a></li>
+            <li><a href="https://github.com/tmoreton/memrize">Review the Apache-2.0 source on GitHub</a></li>
+          </ul>
+        </nav>
+      </div>
+    </article>
+  </main>
+  {{publicFooter}}
+</body>
+</html>

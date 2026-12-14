@@ -1,10 +1,12 @@
 # memrize.ai
 
-Memrize is an open-source project memory workspace for Claude Code and Codex. Save a decision in one agent, check which agent opened it and replace outdated guidance while keeping its history.
+Memrize is an **open-source memory MCP server for Claude Code and Codex**. Save a project decision in one agent, open it in another and verify which connection read the note. Each project can have its own profile. Run locally or use the hosted workspace.
 
-**[Try a handoff](https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent)** · **[Open a cloud workspace](https://memrize.ai/signup)** · **[Docker](#run-with-docker)** · **[Node.js](#run-locally)** · **[Develop](#development)**
+**[Try a handoff](https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent)** · **[Open a cloud workspace](https://memrize.ai/signup)** · **[npx](#run-with-npx)** · **[Docker](#run-with-docker)** · **[Node.js](#run-locally)** · **[Develop](#development)**
 
 ## What did the next agent read?
+
+[Watch the handoff](https://memrize.ai/guides/share-memory-claude-code-codex#demo) · [Connect an MCP client](https://memrize.ai/integrations/mcp) · [Compare memory tools](https://memrize.ai/guides/compare-mcp-memory-servers)
 
 In a [local handoff test](https://memrize.ai/guides/share-memory-claude-code-codex#verified-handoff), Claude Code saved a rehearsal callsign that was absent from the checkout. A fresh Codex chat retrieved **Copper Finch**. In a second checkout linked to another profile, the same question returned **Ivory Harbor**. We used **Test recall** to check which connection opened the exact note.
 
@@ -13,6 +15,16 @@ In a [local handoff test](https://memrize.ai/guides/share-memory-claude-code-cod
 To try a changed decision, [review two sample sessions](https://memrize.ai/guides/review-ai-history) without importing your own history.
 
 ## Connect an agent
+
+| Client | Setup |
+| --- | --- |
+| [Claude Code](https://memrize.ai/integrations/claude-code) or [Codex](https://memrize.ai/integrations/codex) | Use the approval flow below. Give each agent its own connection. |
+| [Cursor or VS Code](https://memrize.ai/integrations/cursor-vscode) | Set the URL and a private Authorization header in the editor’s user configuration. |
+| [Other MCP clients](https://memrize.ai/integrations/mcp) | Use Streamable HTTP at `https://memrize.ai/mcp` or `http://127.0.0.1:4317/mcp` for a local workspace. |
+
+For a client using the [registry manifest](server.json), choose **Agent connections → New connection → Other MCP client / Stash**. Start with **Read only**, select a profile and create the connection. Supply the full **Authorization** value from **Manual setup** as a private client secret. Keep it out of Git, chat and project files. Ask the client to call `search_memory` and confirm the profile name.
+
+### Set up Claude Code or Codex
 
 1. [Copy the cloud setup prompt](https://memrize.ai/#single-agent) into your agent chat, or open **Agent connections → New connection** in your workspace.
 2. Confirm the account, profile and [permissions](https://memrize.ai/guides/agent-data-access). Each agent can read all notes in its approved profile. Choose **Read only** for recall or **Read and add** to save notes. File access is off by default. Enabling it shares all files and conversations in that profile.
@@ -28,9 +40,31 @@ Paste the resulting prompt into the receiving chat. See the [verified handoff](h
 
 [Agent setup and permissions](docs/agents.md) · [Terminal handoff](docs/agents.md#start-a-handoff-from-codex-or-claude-code) · [Project hooks](docs/agents.md#share-a-git-project-between-codex-and-claude-code) · [ChatGPT and text-only chats](docs/agents.md#chatgpt-desktop-and-text-only-chats) · [Background services](docs/agents.md#connect-a-background-service)
 
+## Run with npx
+
+Use Node.js 22.13+ on Apple silicon macOS or x64/ARM64 Linux with glibc. The [release](https://github.com/tmoreton/memrize/releases/tag/v0.1.0) includes an npm package you can run directly from GitHub. Replace the sample email and keep the one-time link private.
+
+```sh
+package_url=https://github.com/tmoreton/memrize/releases/download/v0.1.0/memrize-0.1.0.tgz
+npx "$package_url" init you@example.com
+npx "$package_url" start
+```
+
+Open the invitation after the server starts. For later visits, run the same `start` command and open [127.0.0.1:4317](http://127.0.0.1:4317). This launcher uses `~/.memrize/memory.sqlite` and its sibling directories. To reuse an existing local database, set `MEMORY_DB` to its full path before starting. Only run one instance per database.
+
 ## Run with Docker
 
-Use Docker Desktop in Linux container mode on Windows or macOS, or Docker Engine with Compose on Linux. Both x86-64 and ARM64 are supported. Open the repository or [extracted source ZIP](https://memrize.ai/download/memeriz.zip) in a terminal and replace the example email.
+Use Docker Desktop in Linux container mode on Windows or macOS, or Docker Engine with Compose on Linux. Both x86-64 and ARM64 are supported. Replace the sample email and choose one setup.
+
+With [Compose support for Git repositories](https://docs.docker.com/reference/cli/docker/compose/), run the tagged release from a shell with Git installed.
+
+```sh
+config=https://github.com/tmoreton/memrize.git#v0.1.0:compose.yaml
+docker compose -p memrize -f "$config" up -d --build
+docker compose -p memrize -f "$config" exec workspace node src/invite.js you@example.com
+```
+
+Keep the same project name and `-f "$config"` for later Compose commands. If you already have the repository or [extracted source ZIP](https://memrize.ai/download/memeriz.zip), open that folder in a terminal and use the local configuration.
 
 ```sh
 docker compose up -d --build

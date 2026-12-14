@@ -34,6 +34,7 @@ const root = new URL('../public/', import.meta.url);
 const publicAssets = new Set([
   '/styles.css', '/public-site.css', '/guides.css', '/landing.css', '/landing.js', '/analytics.js',
   '/memory-network.js', '/guide-handoff.js', '/setup.js', '/favicon.ico', '/social-preview.png', '/recall-receipt.png',
+  '/handoff-demo.mp4', '/handoff-poster.jpg',
 ]);
 // Explicit allowlist. Never map an arbitrary request path to the filesystem.
 function staticFiles(extension, type, names) {
@@ -59,9 +60,32 @@ const assets = new Map([
   ...staticFiles('jsonl', 'application/x-ndjson', ['orchard-claude-code', 'orchard-codex']),
   ['/email-wordmark.png', ['email-wordmark.png', 'image/png']],
   ['/recall-receipt.png', ['recall-receipt.png', 'image/png']],
+  ['/handoff-demo.mp4', ['handoff-demo.mp4', 'video/mp4']],
+  ['/handoff-poster.jpg', ['handoff-poster.jpg', 'image/jpeg']],
   ['/social-preview.png', ['social-preview.png', 'image/png']],
   ['/favicon.ico', ['favicon.ico', 'image/vnd.microsoft.icon']],
 ]);
+
+// Safari probes the first two bytes before playing. Other clients can seek by offset.
+async function serveDemo(request, response, file) {
+  const video = await readFile(new URL(file, root));
+  const size = video.length;
+  response.setHeader('Accept-Ranges', 'bytes');
+  const range = request.method === 'GET' && /^bytes=(\d*)-(\d*)$/u.exec(request.headers.range ?? '');
+  if (range && (range[1] || range[2])) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    if (start > end) {
+      response.writeHead(416, { 'Content-Range': 'bytes */' + size });
+      return response.end();
+    }
+    response.writeHead(206, { 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+    return response.end(video.subarray(start, end + 1));
+  }
+  response.setHeader('Content-Length', size);
+  return response.end(request.method === 'HEAD' ? undefined : video);
+}
+
 const accountHeadings = new Map([
   ['/login', 'Welcome back'], ['/signup', 'Create your workspace'], ['/verify-email', 'Check your email'],
   ['/forgot-password', 'Forgot your password?'], ['/reset-password', 'Reset your password'], ['/new-password', 'Choose a password'],
@@ -448,6 +472,7 @@ export function createApp(defaultStore, { hosted } = {}) {
             response.setHeader('Cache-Control', 'public, max-age=300');
           }
           response.setHeader('Content-Type', asset[1]);
+          if (asset[1] === 'video/mp4') return await serveDemo(request, response, asset[0]);
           return response.end(method === 'HEAD' ? undefined : await readFile(new URL(asset[0], root)));
         }
       }

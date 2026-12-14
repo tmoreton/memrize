@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { test } from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, BatchGetCommand, SearchVectorsCommand, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { SimpleJwksCache } from 'aws-jwt-verify/jwk';
@@ -285,6 +286,20 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   assert.equal((await listWithReference(user.id, reference.slice(0, -1) + (reference.endsWith('a') ? 'b' : 'a'))).status, 403);
   assert.equal((await call(reference)).status, 401);
   const tokenTools = await call(tokenGrant.data.key);
+  const manifest = JSON.parse(await readFile(new URL('../server.json', import.meta.url)));
+  assert.equal(manifest.name, 'io.github.tmoreton/memrize');
+  const [remote] = manifest.remotes;
+  assert.equal(remote.url, 'https://memrize.ai/mcp');
+  assert.equal(remote.type, 'streamable-http');
+  const [{ description, ...header }] = remote.headers;
+  assert.match(description, /Bearer/u);
+  assert.deepEqual(header, { name: 'Authorization', isSecret: true, isRequired: true });
+  const lookup = await request(new URL(remote.url).pathname, {
+    method: 'POST', authorization: 'Bearer ' + tokenGrant.data.key,
+    body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_memory', arguments: { query: 'example' } } },
+  });
+  assert.equal(lookup.status, 200);
+  assert.equal(lookup.data.result.structuredContent.profile.id, tokenGrant.data.connection.profileId);
   assert.deepEqual(tokenTools.data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', 'auto_save_memory', 'remember', 'edit_memory', 'link_memories', 'supersede_memory']);
   assert.equal((await call(`mz_${user.id}.${workConnection.key}`)).status, 403);
   assert.equal((await call(tokenGrant.data.key.replace(user.id, other.id))).status, 403);
@@ -310,6 +325,8 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   });
   assert.equal(initialize.status, 200);
   assert.equal(initialize.data.result.protocolVersion, '2025-11-25');
+  assert.equal(initialize.data.result.serverInfo.name, 'memrize');
+  assert.equal(initialize.data.result.serverInfo.version, manifest.version);
   assert.match(initialize.data.result.instructions, /read-only/u);
   assert.doesNotMatch(initialize.data.result.instructions, /remember|edit_memory|search_workspace/u);
   const tools = await rpc(workConnection.key, 'tools/list', {});

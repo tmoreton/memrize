@@ -1,0 +1,33 @@
+name: Publish MCP Registry entry
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.repository == 'tmoreton/memrize' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify publisher and validate metadata
+        shell: bash
+        run: |
+          archive=mcp-publisher_linux_amd64.tar.gz
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.30/$archive" -o "$archive"
+          echo "a0d546ee7d174b8c47465be5053df11992faf805cc13fb76720cb5c7b446247f  $archive" | sha256sum -c -
+          tar xzf "$archive" -C "$RUNNER_TEMP" mcp-publisher
+          "$RUNNER_TEMP/mcp-publisher" validate
+          curl -fsS https://memrize.ai/integrations/mcp -o /dev/null
+          test "$(curl -sS -o /dev/null -w '%{http_code}' https://memrize.ai/mcp)" = 401
+      - name: Publish the hosted server with GitHub OIDC
+        run: |
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
+          "$RUNNER_TEMP/mcp-publisher" publish

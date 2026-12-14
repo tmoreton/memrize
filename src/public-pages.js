@@ -78,7 +78,7 @@ export async function servePublicPage(request, response, path, hosted, origin) {
   if (path === '/agents.md' || path === '/llms.txt') {
     if (!indexableSite) response.setHeader('X-Robots-Tag', 'noindex');
     if (path === '/llms.txt') {
-      const sections = ['# memrize.ai', '> Open-source project memory for Claude Code and Codex. Each connection can read all notes in its approved profile.',
+      const sections = ['# memrize.ai', '> Open-source memory MCP server for Claude Code and Codex. Each connection can read all notes in its approved profile.',
         '## Start here', '- [Agent setup and MCP tools](' + origin + '/agents.md)'];
       for (const hub of ['/integrations', '/guides']) {
         sections.push('## ' + pages.get(hub).label);

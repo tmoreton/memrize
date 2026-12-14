@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  {{pageMetadata}}
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
+  <link rel="stylesheet" href="/guides.css">
+</head>
+<body class="guides-page">
+  {{publicHeader}}
+  <main id="main" tabindex="-1">
+    <article class="public-wrap guide-layout">
+      <header class="guide-intro">
+        <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
+        <h1>Why does Claude Code forget project decisions?</h1>
+        <p>A fresh Claude Code session starts with a new context window. Check the project instructions and auto memory first. If you saved the decision through an MCP server, test whether Claude can find the note and open it directly.</p>
+      </header>
+      <nav class="guide-contents" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#instructions">Project instructions</a></li>
+            <li><a href="#auto-memory">Auto memory</a></li>
+            <li><a href="#mcp">MCP connections</a></li>
+            <li><a href="#lookup">Check a saved note</a></li>
+            <li><a href="#diagnosis">Interpret the result</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="guide-body">
+        <section class="guide-section">
+          <h2 id="instructions" tabindex="-1">Did Claude load the project instructions?</h2>
+          <p>Start a new Claude Code CLI session in the checkout where the decision applies. Run <code>/context all</code> and look under <strong>Memory files</strong> for the project’s <code>CLAUDE.md</code>. If you keep instructions in a subdirectory, Claude can load them when it reads files there.</p>
+          <p>Use <code>/memory</code> to inspect the project and personal files. Look for conflicting versions of the same rule. Keep a stable instruction such as “Run npm test after editing the parser” in the file that covers that code. Start a fresh session and ask which test the project calls for before making any changes. <a href="https://code.claude.com/docs/en/memory">Claude Code’s guide to instruction files and memory</a></p>
+        </section>
+        <section class="guide-section">
+          <h2 id="auto-memory" tabindex="-1">Did Claude save the decision on this computer?</h2>
+          <p>In <code>/memory</code>, check whether auto memory is enabled and open its folder. Look for the decision in <code>MEMORY.md</code> and any topic file it references. Claude loads the beginning of the index at startup and can read the topic files on demand.</p>
+          <p>Auto memory normally stays on the machine where Claude saved it. If you switched computers, check the original machine. If the decision only appears in a past conversation, copy the agreed wording into the appropriate project file or <a href="/guides/review-ai-history">review the session for import</a>.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="mcp" tabindex="-1">Can this session reach the memory server?</h2>
+          <p>If you saved the decision through an MCP server, open <code>/mcp</code> in Claude Code or run <code>claude mcp list</code> in a terminal in the same directory. Check the server name and status. A cached tool list can appear before Claude makes a live connection. <a href="https://code.claude.com/docs/en/mcp">Claude Code’s MCP connection guide</a></p>
+          <p>For a persistent Memrize connection, check <strong>Agent connections → Manage</strong> in <a href="/app">your workspace</a>. Confirm the account, profile and expiration. If the previous chat used a session-only connection, <a href="/integrations/claude-code#connect">connect the new session</a>. Read-only access is enough for the test below.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="lookup" tabindex="-1">Can Claude retrieve one known note?</h2>
+          <p>Pick a note you can open in the workspace. If you need an example, use the <a href="/integrations/claude-code#save">Fern Studio release window</a>. Keep the answer out of your question and test search and direct access in separate fresh chats.</p>
+          <dl class="guide-example">
+            <dt>Find it by subject</dt>
+            <dd>Use Memrize’s <code>search_memory</code> to find “Fern Studio release window” and show the profile name and matching notes. If there’s no match, say so.</dd>
+            <dt>Open it by ID</dt>
+            <dd>Open the saved note in Memrize, choose <strong>Test recall</strong> and paste its prompt into the second chat.</dd>
+          </dl>
+          <p>Return to the open test dialog to check which connection opened the note. A search can return a preview without opening the full note, so check the receipt for the second chat.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="diagnosis" tabindex="-1">What should I change?</h2>
+          <table class="guide-comparison">
+            <thead><tr><th scope="col">What happened</th><th scope="col">Next check</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Wrong profile</th><td>Check which server Claude called. Use the connection approved for this checkout and try the same search again.</td></tr>
+              <tr><th scope="row">Only the ID works</th><td>Check the note’s status. Ordinary searches skip archived and superseded notes. For an active note, try a distinctive phrase from its text.</td></tr>
+              <tr><th scope="row">Only the explicit request works</th><td>Ask Claude to look up the decision before the relevant task. For repeated work, review the <a href="/guides/share-memory-claude-code-codex#connect">project hook options</a>.</td></tr>
+              <tr><th scope="row">Right note, wrong answer</th><td>Ask Claude to quote the decision and name any conflicting sources. Compare the note with the repository rules and any older handoff before proceeding.</td></tr>
+            </tbody>
+          </table>
+        </section>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/guides/agents-md-claude-md-handoff-shared-memory">Choose where to save a project rule</a></li>
+            <li><a href="/guides/replace-outdated-decisions">Replace an outdated decision</a></li>
+            <li><a href="/integrations/mcp">Check MCP setup and permissions</a></li>
+          </ul>
+        </nav>
+      </div>
+    </article>
+  </main>
+  {{publicFooter}}
+</body>
+</html>

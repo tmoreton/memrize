@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  {{pageMetadata}}
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
+  <link rel="stylesheet" href="/guides.css">
+</head>
+<body class="guides-page">
+  {{publicHeader}}
+  <main id="main" tabindex="-1">
+    <article class="public-wrap guide-layout">
+      <header class="guide-intro">
+        <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
+        <h1>Which MCP memory server fits my project?</h1>
+        <p>Start with what you want back in a fresh chat. Do you need the exact decision a teammate saved, a set of facts about a user, or an answer from another agent that knows the project? Each calls for a different test.</p>
+      </header>
+      <nav class="guide-contents" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#options">Compare five options</a></li>
+            <li><a href="#questions">Check the setup</a></li>
+            <li><a href="#trial">Run a trial</a></li>
+            <li><a href="#results">Check our results</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="guide-body">
+        <section class="guide-section">
+          <h2 id="options" tabindex="-1">What can each server do for a coding agent?</h2>
+          <p>Model Context Protocol (MCP) gives clients a common way to call tools. Each server chooses what it stores and how the agent retrieves it. We build Memrize. This comparison covers the specific MCP integrations documented below as of <time datetime="2026-12-13">December 13, 2026</time>.</p>
+          <table class="guide-comparison">
+            <thead><tr><th scope="col">Server</th><th scope="col">When to try it</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Memrize</th><td>You want to pass one saved note from Claude Code to Codex and see which connection opened it. Choose a profile and run the workspace locally or in the cloud.</td></tr>
+              <tr><th scope="row">Mem0</th><td>You want several clients to search and update memories for a user or agent in a hosted Mem0 account. You can retrieve an individual memory by ID.</td></tr>
+              <tr><th scope="row">Zep Context</th><td>You want a team to sign in through its identity provider and use a personal context graph in a Zep project. The plugin includes a skill that guides when to read and save context.</td></tr>
+              <tr><th scope="row">Letta</th><td>You want to delegate work to a Letta agent. Its hosted MCP server lets a client create an agent, send it messages and return to it with memory across conversations.</td></tr>
+              <tr><th scope="row">MCP Memory</th><td>You want a local knowledge graph you can model yourself. The reference server lets a client record observations about entities and link those entities with named relationships.</td></tr>
+            </tbody>
+          </table>
+          <p>See the setup and tool lists for <a href="/integrations/mcp">Memrize</a>, <a href="https://docs.mem0.ai/platform/mem0-mcp">Mem0 MCP</a>, <a href="https://help.getzep.com/use-zep-in-claude-chatgpt">Zep Context</a>, <a href="https://docs.letta.com/platform/hosted-mcp">hosted Letta MCP</a> and the <a href="https://github.com/modelcontextprotocol/servers/blob/main/src/memory/README.md">MCP reference memory server</a>.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="questions" tabindex="-1">Which details should I check before connecting?</h2>
+          <ul>
+            <li><strong>Storage.</strong> Where does the saved text live? If you run the server locally, check what your coding client sends to its model when it reads a note.</li>
+            <li><strong>Access.</strong> Can you give the receiving agent read access to just the project it needs? In Memrize, a connection can read every note in its <a href="/guides/agent-data-access">approved profile</a>.</li>
+            <li><strong>Corrections.</strong> Does the team need the previous wording for an audit, or is updating the current text enough? Check what happens when someone reuses an old link.</li>
+          </ul>
+          <p>If the only thing to share is a stable build command, a <a href="/guides/agents-md-claude-md-handoff-shared-memory">repository instruction file</a> may cover the whole job.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="trial" tabindex="-1">How can I compare two servers fairly?</h2>
+          <p>Use the same clients and a disposable project. Connect one candidate at a time. Keep the answers out of the checkout, start each question in a fresh chat and inspect the tool calls alongside the reply.</p>
+          <ol>
+            <li><strong>Handoff.</strong> In project A, save “The rehearsal callsign is Copper Finch.” Ask a second client “What is the rehearsal callsign?” Record where it found the answer.</li>
+            <li><strong>Separation.</strong> In a separate project B, save “The rehearsal callsign is Ivory Harbor.” Ask each project the same question. Check that the results include only the intended project’s answer.</li>
+            <li><strong>Correction.</strong> Change project A’s callsign to Silver Pine using the server’s documented update process. Ask again, then ask what the earlier callsign was. Check whether the answers match your history requirements.</li>
+          </ol>
+          <p>Record any extra steps, such as manually selecting a user or asking the agent to search. A correct answer after an explicit lookup tells you what the server can retrieve. Repeat the trial with your usual prompt to see when your client decides to use it.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="results" tabindex="-1">What did we verify in Memrize?</h2>
+          <p>In our <a href="/guides/share-memory-claude-code-codex#verified-handoff">two-profile handoff</a>, Codex retrieved Copper Finch in one checkout and Ivory Harbor in another. The receipt identifies the connection that opened the note. Read the answer separately to check how the agent used it.</p>
+          <p>We tested corrections separately with <a href="/guides/review-ai-history#recall">two sample database decisions</a>. The comparison above describes the other servers from their documentation. We ran these tests on Memrize only.</p>
+        </section>
+        <a class="button primary article-action" href="/integrations/mcp">Connect the Memrize MCP server</a>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/integrations/cursor-vscode">Set up memory in Cursor or VS Code</a></li>
+            <li><a href="/guides/separate-project-memories">Keep two client projects separate</a></li>
+            <li><a href="/guides/replace-outdated-decisions">Replace a decision and check an old handoff</a></li>
+          </ul>
+        </nav>
+      </div>
+    </article>
+  </main>
+  {{publicFooter}}
+</body>
+</html>

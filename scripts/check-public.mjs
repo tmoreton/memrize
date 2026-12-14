@@ -41,9 +41,19 @@ const guides = [
   '/guides/run-ai-memory-locally',
   '/guides/share-project-brief-chatgpt-claude-code-codex',
   '/guides/agents-md-claude-md-handoff-shared-memory',
+  '/guides/compare-mcp-memory-servers',
+  '/guides/claude-code-forgets',
+  '/guides/replace-outdated-decisions',
 ];
-const integrations = ['/integrations/codex', '/integrations/claude-code', '/integrations/chatgpt'];
+const integrations = ['/integrations/mcp', '/integrations/cursor-vscode', '/integrations/codex', '/integrations/claude-code', '/integrations/chatgpt'];
 const integrationIndex = await (await check('/integrations', 200)).text();
+const clip = await fetch(origin + '/handoff-demo.mp4', {
+  headers: { Range: 'bytes=0-7' }, redirect: 'error', signal: AbortSignal.timeout(15000),
+});
+assert.equal(clip.status, 206);
+assert.equal(clip.headers.get('content-type'), 'video/mp4');
+assert.equal(Buffer.from(await clip.arrayBuffer()).toString('ascii', 4), 'ftyp');
+assert.equal((await check('/handoff-poster.jpg', 200)).headers.get('content-type'), 'image/jpeg');
 publicPages.set('/guides', index);
 publicPages.set('/integrations', integrationIndex);
 assert.equal(headerLayout(integrationIndex), expectedHeader, '/integrations');

@@ -133,8 +133,11 @@ test('public search pages are discoverable on the official host and keep session
     '/guides/run-ai-memory-locally',
     '/guides/share-project-brief-chatgpt-claude-code-codex',
     '/guides/agents-md-claude-md-handoff-shared-memory',
+    '/guides/compare-mcp-memory-servers',
+    '/guides/claude-code-forgets',
+    '/guides/replace-outdated-decisions',
   ];
-  const integrations = ['/integrations/codex', '/integrations/claude-code', '/integrations/chatgpt'];
+  const integrations = ['/integrations/mcp', '/integrations/cursor-vscode', '/integrations/codex', '/integrations/claude-code', '/integrations/chatgpt'];
   const pages = ['/', '/guides', ...guides, '/integrations', ...integrations];
   const titles = new Set();
   const descriptions = new Set();
@@ -220,6 +223,12 @@ test('public search pages are discoverable on the official host and keep session
   for (const route of pages.slice(1)) assert.ok(home.body.includes('href="' + route), route);
   const hero = home.body.match(/<section class="public-wrap hero"[\s\S]*?<\/section>/u)?.[0];
   const handoff = await get('/guides/share-memory-claude-code-codex');
+  assert.match(handoff.body, /<video id="handoff-demo"[^>]+src="\/handoff-demo\.mp4"/u);
+  const editors = await get('/integrations/cursor-vscode');
+  const examples = [...editors.body.matchAll(/<pre [^>]*><code>([^<]+)<\/code>/gu)]
+    .map(match => JSON.parse(match[1]).mcpServers.memrize);
+  assert.deepEqual(examples.map(entry => entry.headers.Authorization), ['${env:MEMRIZE_CURSOR_AUTH}', '${MEMRIZE_COPILOT_AUTH}']);
+  assert.ok(examples.every(entry => entry.url === official + '/mcp'));
   for (const anchor of ['start-in-your-agent', 'verified-handoff']) {
     assert.ok(hero?.includes('href="/guides/share-memory-claude-code-codex#' + anchor + '"'));
     assert.ok(handoff.body.includes('id="' + anchor + '"'));
@@ -329,6 +338,31 @@ test('public search pages are discoverable on the official host and keep session
     assert.equal(slash.headers.location, '/integrations/codex?from=agent');
   }
   assert.equal((await get('/api/profiles')).statusCode, 401);
+});
+
+test('the demo supports byte-range playback and stays within the hosted response limit', async () => {
+  const path = '/handoff-demo.mp4';
+  const movie = await readFile(new URL('../public' + path, import.meta.url));
+  const video = await handler(event(path));
+  assert.equal(video.headers['content-type'], 'video/mp4');
+  assert.equal(video.isBase64Encoded, true);
+  assert.ok(video.body.length < 6_000_000);
+  assert.deepEqual(Buffer.from(video.body, 'base64'), movie);
+  assert.equal(movie.toString('ascii', 4, 8), 'ftyp');
+  const head = await handler(event(path, { method: 'HEAD' }));
+  assert.equal(head.statusCode, 200);
+  assert.equal(head.body ?? '', '');
+  for (const [range, start, end] of [['bytes=0-1', 0, 1], ['bytes=-8', movie.length - 8, movie.length - 1],
+    ['bytes=' + (movie.length - 4) + '-', movie.length - 4, movie.length - 1]]) {
+    const response = await handler(event(path, { headers: { range } }));
+    assert.equal(response.statusCode, 206);
+    assert.equal(response.headers['content-range'], `bytes ${start}-${end}/${movie.length}`);
+    assert.deepEqual(Buffer.from(response.body, 'base64'), movie.subarray(start, end + 1));
+  }
+  assert.equal((await handler(event(path, { headers: { range: 'bytes=' + movie.length + '-' } }))).statusCode, 416);
+  const poster = await handler(event('/handoff-poster.jpg'));
+  assert.equal(poster.headers['content-type'], 'image/jpeg');
+  assert.equal(Buffer.from(poster.body, 'base64').readUInt16BE(0), 0xffd8);
 });
 
 test('a valid GA4 ID is required and cannot opt other hosts or private workspaces into tracking', async () => {

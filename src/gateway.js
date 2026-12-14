@@ -25,7 +25,7 @@ function forwardWorkspace(hosted, edgeToken) {
     app: { handler: requestListener },
     eventSourceName: 'AWS_API_GATEWAY_V2',
     respondWithErrors: false,
-    binarySettings: { contentTypes: ['application/zip', 'application/octet-stream', 'image/png', 'image/vnd.microsoft.icon'] },
+    binarySettings: { contentTypes: ['application/zip', 'application/octet-stream', 'image/png', 'image/jpeg', 'image/vnd.microsoft.icon', 'video/mp4'] },
   });
   const host = new URL(hosted.origin).host;
 

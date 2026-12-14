@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  {{pageMetadata}}
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
+  <link rel="stylesheet" href="/guides.css">
+</head>
+<body class="guides-page">
+  {{publicHeader}}
+  <main id="main" tabindex="-1">
+    <article class="public-wrap guide-layout">
+      <header class="guide-intro">
+        <a class="back-to-guides" href="/integrations"><span aria-hidden="true">←</span> All integrations</a>
+        <h1>How do I read project memory in Cursor or VS Code?</h1>
+        <p>Connect your editor to a Memrize profile over MCP. Try a read-only lookup in a new chat and check which connection opened the note. These examples follow the editors’ documentation. We haven’t tested either editor end to end.</p>
+      </header>
+      <nav class="guide-contents" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#prepare">Prepare a connection</a></li>
+            <li><a href="#cursor">Cursor</a></li>
+            <li><a href="#vscode">Copilot in VS Code</a></li>
+            <li><a href="#check">Check the result</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="guide-body">
+        <section class="guide-section">
+          <h2 id="prepare" tabindex="-1">Create a read-only connection for each editor</h2>
+          <p>These settings apply across projects. Use a trial profile with one sample note. A connected agent can read every note in the profile, and a cloud model may receive the contents it retrieves.</p>
+          <ol>
+            <li>In <a href="/app">your workspace</a>, open <strong>Agent connections → New connection → Other MCP client / Stash</strong>. Choose the trial profile, select <strong>Read only</strong> and name the connection after your editor.</li>
+            <li>Select <strong>Create connection → Manual setup</strong>. Check the <strong>MCP URL</strong> against the example below. If it differs, replace the example URL with the one that issued the credential. A local address like <code>http://127.0.0.1:4317/mcp</code> requires the client and server to run on the same host.</li>
+            <li>Use a secret manager to supply the entire <strong>Authorization header</strong> value, including <code>Bearer</code> and the space, as the environment variable for your editor. Keep the value out of JSON, shell history, chat and Git. Launch the editor with that variable available.</li>
+          </ol>
+          <p>Use a separate credential for each editor. If you already have an <code>mcpServers</code> section, merge the <code>memrize</code> entry into it and preserve your other servers.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="cursor" tabindex="-1">Cursor</h2>
+          <p>For the desktop editor, supply <code>MEMRIZE_CURSOR_AUTH</code> and use <code>~/.cursor/mcp.json</code>. Cursor expands the <code>env:</code> reference inside the header.</p>
+          <pre tabindex="0" aria-label="Cursor user MCP configuration"><code>{
+  "mcpServers": {
+    "memrize": {
+      "url": "{{workspaceOrigin}}/mcp",
+      "headers": {
+        "Authorization": "${env:MEMRIZE_CURSOR_AUTH}"
+      }
+    }
+  }
+}</code></pre>
+          <p>Restart the editor, find <strong>memrize</strong> in the MCP settings and check that it offers <code>search_memory</code> and <code>get_memory</code>. See the <a href="https://cursor.com/docs/context/mcp">Cursor MCP configuration reference</a> for settings and variable syntax.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="vscode" tabindex="-1">GitHub Copilot in VS Code</h2>
+          <p>For a native Copilot chat, supply <code>MEMRIZE_COPILOT_AUTH</code> on the computer running Copilot. Use <code>~/.copilot/mcp-config.json</code> or <code>$COPILOT_HOME/mcp-config.json</code> if you set a custom home. The Copilot configuration uses the variable name directly.</p>
+          <pre tabindex="0" aria-label="Copilot Global MCP configuration"><code>{
+  "mcpServers": {
+    "memrize": {
+      "type": "http",
+      "url": "{{workspaceOrigin}}/mcp",
+      "headers": {
+        "Authorization": "${MEMRIZE_COPILOT_AUTH}"
+      },
+      "tools": ["search_memory", "get_memory"]
+    }
+  }
+}</code></pre>
+          <p>Start a new Copilot session. From the Command Palette, run <strong>MCP: List Servers</strong> and check for <strong>memrize</strong>. If your editor uses the older <code>servers</code> format, check the <a href="https://code.visualstudio.com/docs/agents/reference/mcp-configuration">VS Code MCP configuration reference</a> before editing the file.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="check" tabindex="-1">Verify the editor opened your note</h2>
+          <p>Save a sample note in the trial profile, then ask the editor to look it up. Review the tool requests before approving them.</p>
+          <dl class="guide-example">
+            <dt>Save in Memrize</dt><dd>Orchard uses a 12-column grid for the catalog.</dd>
+            <dt>Ask in a fresh editor chat</dt><dd>Use Memrize to search for the Orchard catalog. Open the matching note by ID and tell me how many columns the grid has.</dd>
+          </dl>
+          <p>Expect <strong>12</strong>. Open the saved note and choose <strong>Test recall</strong>. Paste that prompt into the editor and check for the editor’s connection name in the receipt.</p>
+          <p>If you get an authorization error, check the URL, the variable name and the connection’s expiration in <strong>Agent connections → Manage</strong>. The header needs exactly one <code>Bearer</code> prefix. Revoke the connection after your trial and remove its server entry and environment variable.</p>
+        </section>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/integrations/mcp">Explore the Memrize MCP server and its tools</a></li>
+            <li><a href="/guides/agent-data-access">Review profile permissions and data access</a></li>
+            <li><a href="/guides/run-ai-memory-locally">Run a local workspace with Docker or Node.js</a></li>
+          </ul>
+        </nav>
+      </div>
+    </article>
+  </main>
+  {{publicFooter}}
+</body>
+</html>

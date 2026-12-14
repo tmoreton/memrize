@@ -194,7 +194,17 @@ Analytics is off by default. On the official memrize.ai deployment, set `MEMRIZE
 
 Visitors can allow or decline Google Analytics cookies and change their choice through **Analytics settings** in the footer. The public pages honor Global Privacy Control and Do Not Track. After opt-in, GA4 receives page views, a referring origin when available, and optional campaign labels from `utm_source`, `utm_medium` and `utm_campaign`. Use short campaign names with letters, numbers, underscores or hyphens. The exact source `utm_source=chatgpt.com` appears as `chatgpt`. Keep personal information out of campaign labels.
 
-Use the GA4 Realtime report to check `handoff_click`, `signup_click`, `setup_prompt_copy`, `chatgpt_setup_click`, `source_download_click` and `github_click`. The `handoff_click` event counts clicks on the [handoff starter link](https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent). Clicks measure interest. Account creation, completed handoffs and other workspace activity stay outside analytics. Turn off enhanced measurement on this stream to keep automatic form, search, download and outbound-link events out of the reports.
+Use the GA4 Realtime report to check `mcp_guide_click`, `handoff_demo_play`, `handoff_click`, `signup_click`, `setup_prompt_copy`, `chatgpt_setup_click`, `source_download_click` and `github_click`. The video event counts the first playback after consent per page view. The `handoff_click` event counts clicks on the [handoff starter link](https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent). Clicks measure interest. Account creation, completed handoffs and other workspace activity stay outside analytics. Turn off enhanced measurement on this stream to keep automatic form, search, download and outbound-link events out of the reports.
+
+### Publish an MCP listing
+
+The [manifest](../server.json) describes the hosted Streamable HTTP endpoint. The required Authorization header is a private input each user obtains from their own profile. Keep credentials out of the manifest. Check a new listing version with `mcp-publisher validate` and `node --test test/remote-mcp.test.js`. Update the version in the manifest and the MCP server information together.
+
+After verifying the application release, run `gh workflow run publish-mcp.yml --ref main` for a new registry version. This separate manual workflow uses [GitHub OIDC](https://modelcontextprotocol.io/registry/github-actions) and a checksum-pinned publisher. Check [the published versions](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.tmoreton%2Fmemrize) for the intended name, version, URL and secret header prompt. The GitHub MCP Registry curates its own catalog separately.
+
+### Package the local workspace
+
+Run `sh scripts/package-npm.sh /path/to/memrize-0.1.0.tgz` with a new output path and the release version. This creates a standalone npm archive from the source allowlist with a CLI and a shrinkwrap. The root package stays private. Test `npx file:/path/to/memrize-0.1.0.tgz --help` and check the contents with `tar -tzf` before attaching the tarball and its SHA-256 checksum to the matching GitHub release. Keep the download links in the README and local guide in sync.
 
 ## Verify and remove a deployment
 

@@ -16,7 +16,7 @@ function visit({ url = canonical, stored, navigator = {}, blocked = false, refer
   const window = new EventTarget();
   const document = new EventTarget();
   const elements = {};
-  for (const name of ['allow', 'decline', 'choice', 'settings']) {
+  for (const name of ['allow', 'decline', 'choice', 'settings', 'handoff-demo']) {
     elements[name] = Object.assign(new EventTarget(), { hidden: true, focus() {} });
   }
   const localStorage = {
@@ -78,6 +78,22 @@ test('no Google request before consent, on decline, or on an unrecognized page o
     assert.equal(other.scripts.length, 0);
     assert.deepEqual(other.commands(), []);
   }
+});
+
+test('MCP discovery and the first demo play count only with consent and without URL details', () => {
+  const page = visit();
+  const play = () => page.elements['handoff-demo'].dispatchEvent(new Event('playing'));
+  play();
+  page.link('/integrations/mcp');
+  assert.deepEqual(page.commands(), []);
+  page.click('allow');
+  page.link('https://other.test/integrations/mcp');
+  page.link('/integrations/mcp?secret=hidden#private');
+  play();
+  play();
+  assert.deepEqual(page.commands().filter(([type]) => type === 'event'), [
+    ['event', 'mcp_guide_click'], ['event', 'handoff_demo_play'],
+  ]);
 });
 
 test('only the exact ChatGPT source is normalized after consent', () => {

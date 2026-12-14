@@ -8,14 +8,14 @@ const assets = new Map([
   ['/ocr/reader.js', 'tesseract.js/dist/tesseract.esm.min.js'],
   ['/ocr/worker.js', 'tesseract.js/dist/worker.min.js'],
   ['/ocr/core.js', 'tesseract.js-core/tesseract-core-lstm.wasm.js'],
-  ['/ocr/pdf.js', 'unpdf/dist/pdfjs.mjs'],
+  ['/ocr/pdf.js', 'unpdf/pdfjs'],
   ['/ocr/eng.traineddata', '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz'],
 ]);
 
 export async function serveOcrAsset(path, response) {
   const file = assets.get(path);
   if (!file) return false;
-  const data = await readFile(new URL('../node_modules/' + file, import.meta.url));
+  const data = await readFile(new URL(import.meta.resolve(file)));
   response.setHeader('Cache-Control', 'private, max-age=3600');
   if (path === '/ocr/worker.js') {
     response.setHeader('Content-Security-Policy',

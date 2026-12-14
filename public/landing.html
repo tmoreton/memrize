@@ -17,7 +17,7 @@
     <section class="public-wrap hero" aria-labelledby="headline">
       <div class="hero-copy">
         <h1 id="headline">Save a decision in Claude Code. <em>Recall it in Codex.</em></h1>
-        <p>Memrize is an open-source workspace for project memory. See which agent opened a note, keep clients separate and replace old decisions without losing their history.</p>
+        <p>Memrize is an open-source <a href="/integrations/mcp">MCP server</a> for shared project memory. See which agent opened a note, keep clients separate and replace old decisions without losing their history.</p>
         <div class="hero-actions">
           <a class="button primary" href="/guides/share-memory-claude-code-codex#start-in-your-agent">Try a handoff <span aria-hidden="true">→</span></a>
           <a class="button secondary" href="/guides/run-ai-memory-locally">Run locally</a>
@@ -33,7 +33,9 @@
             <div><dt>Juniper studio</dt><dd>Copper Finch</dd></div>
             <div><dt>Harbor studio</dt><dd>Ivory Harbor</dd></div>
           </dl>
-          <a href="/guides/share-memory-claude-code-codex#verified-handoff">See the test and receipt <span aria-hidden="true">↗</span></a>
+          <a href="/guides/share-memory-claude-code-codex#demo">Watch the demo</a>
+          <span aria-hidden="true"> · </span>
+          <a href="/guides/share-memory-claude-code-codex#verified-handoff">See the receipt <span aria-hidden="true">↗</span></a>
         </div>
       </figure>
     </section>
@@ -102,6 +104,10 @@
           <p>Ask your first agent to save the decision, summary or next step you want to carry over. Paste its handoff prompt into the other agent with access to the same hosted workspace and profile. It opens the note by ID. A note handoff doesn’t transfer the transcript.</p>
         </details>
         <details>
+          <summary>What if my agent forgets a decision or recalls an old one?</summary>
+          <p>Check which profile the agent searched and whether it opened the right note. <a href="/guides/claude-code-forgets">Troubleshoot a missed lookup in Claude Code</a>. If the decision changed, <a href="/guides/replace-outdated-decisions">replace the old guidance</a> and send a fresh handoff.</p>
+        </details>
+        <details>
           <summary>How does ChatGPT read a saved note?</summary>
           <p>In <a href="/integrations/chatgpt">ChatGPT desktop with site tools</a>, approve a profile and keep its sharing tab open for a live lookup. In a text-only chat, use <strong>Copy for chat</strong> to paste a snapshot. <a href="/guides/share-project-brief-chatgpt-claude-code-codex">See both ChatGPT workflows</a></p>
         </details>
@@ -121,9 +127,11 @@
         <ul>
           <li><a href="/integrations/claude-code">Save a decision in Claude Code</a></li>
           <li><a href="/integrations/codex">Recall a note in Codex</a></li>
+          <li><a href="/integrations/cursor-vscode">Set up MCP in Cursor or VS Code</a></li>
           <li><a href="/integrations">All agent integrations</a></li>
           <li><a href="/guides/share-memory-claude-code-codex">Share memory between Codex and Claude Code</a></li>
           <li><a href="/guides/agents-md-claude-md-handoff-shared-memory">Compare shared memory, AGENTS.md and CLAUDE.md</a></li>
+          <li><a href="/guides/compare-mcp-memory-servers">Compare memory servers for coding agents</a></li>
           <li><a href="/guides/review-ai-history">Review decisions from past chats</a></li>
           <li><a href="/guides">Browse all guides</a></li>
         </ul>

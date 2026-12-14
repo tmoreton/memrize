@@ -192,7 +192,7 @@ async function serve(request, response, payload, store, connection, workspace, b
   const files = await fileAccess(store, connection);
   const editable = connection.permission === 'edit';
   const writable = editable || connection.permission === 'write';
-  const server = new McpServer({ name: 'memory-dashboard', version: '0.1.0' }, {
+  const server = new McpServer({ name: 'memrize', title: 'Memrize', version: '0.1.0' }, {
     instructions: guidance({ files, writable, editable }),
   });
   registerReaders(server, store, connection, backend, workspace);

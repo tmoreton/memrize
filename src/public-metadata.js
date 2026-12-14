@@ -4,13 +4,23 @@ export const siteOrigin = 'https://memrize.ai';
 export const pages = new Map([
   ['/', {
     file: 'landing.html', label: 'memrize.ai',
-    title: 'Project memory for Claude Code and Codex',
-    description: 'Save a decision in Claude Code, open it in Codex and check which agent read it. Keep projects separate in an open-source workspace, locally or in the cloud.',
+    title: 'Shared project memory for Claude Code and Codex',
+    description: 'Save a decision in Claude Code, open it in Codex and check which agent read it. Run the open-source Memrize MCP server locally or use the cloud.',
   }],
   ['/integrations', {
     file: 'integrations.html', label: 'Integrations',
-    title: 'AI memory integrations for Codex, Claude Code and ChatGPT',
-    description: 'Connect Codex or Claude Code over MCP, share a profile in ChatGPT desktop, or bring one saved note to a text-only chat. Choose your setup guide.',
+    title: 'AI memory integrations for coding agents and ChatGPT',
+    description: 'Connect Claude Code, Codex, Cursor or VS Code to a memory MCP server. Share a profile in ChatGPT desktop or copy one note to a text-only chat.',
+  }],
+  ['/integrations/mcp', {
+    file: 'integration-mcp.html', label: 'Memory MCP server',
+    title: 'Open-source memory MCP server for Claude Code and Codex',
+    description: 'Connect Claude Code, Codex or another MCP client to Memrize. Run locally or use a hosted profile, choose permissions and verify a saved decision.',
+  }],
+  ['/integrations/cursor-vscode', {
+    file: 'integration-cursor-vscode.html', label: 'Cursor and VS Code',
+    title: 'Project memory in Cursor and VS Code with MCP',
+    description: 'Configure Cursor or GitHub Copilot in VS Code to read a Memrize profile. Use separate tokens, try a sample lookup and check which editor opened the note.',
   }],
   ['/integrations/codex', {
     file: 'integration-codex.html', label: 'Shared memory in Codex',
@@ -67,6 +77,21 @@ export const pages = new Map([
     title: 'AGENTS.md, CLAUDE.md, Codex import or shared memory?',
     description: 'Choose between repo instructions, a handoff note, Codex /import and shared project memory. See which approach fits the next task in Claude Code or Codex.',
   }],
+  ['/guides/compare-mcp-memory-servers', {
+    file: 'guide-compare-mcp-memory-servers.html', label: 'Compare Memrize, Mem0, Zep, Letta and MCP Memory',
+    title: 'Compare MCP memory servers and agent memory tools',
+    description: 'Compare Memrize, Mem0, Zep, Letta and the MCP reference memory server. Choose a tool by how your agents store, retrieve and update decisions.',
+  }],
+  ['/guides/claude-code-forgets', {
+    file: 'guide-claude-code-forgets.html', label: 'Troubleshoot Claude Code memory',
+    title: 'Why does Claude Code forget project decisions?',
+    description: 'Check CLAUDE.md, auto memory and MCP access in a fresh Claude Code session. Find out whether a decision was saved, retrieved and used.',
+  }],
+  ['/guides/replace-outdated-decisions', {
+    file: 'guide-replace-outdated-decisions.html', label: 'Replace outdated decisions in Claude Code and Codex',
+    title: 'How to stop AI agents using outdated decisions',
+    description: 'Replace a saved project rule, preserve the earlier decision and check what Claude Code or Codex retrieves from a fresh chat and an old handoff.',
+  }],
 ]);
 
 function escapeHtml(value) {
@@ -120,6 +145,12 @@ export function publicMetadata(path, indexable) {
     if (article) head.push(structuredData({
       '@type': 'Article', mainEntityOfPage: url, headline: title, description, inLanguage: 'en',
       publisher: { '@type': 'Organization', name: 'memrize.ai', url: siteOrigin + '/' },
+    }));
+    if (path === '/guides/share-memory-claude-code-codex') head.push(structuredData({
+      '@type': 'VideoObject', name: 'Watch Claude Code hand off a decision to Codex',
+      description: 'An animated walkthrough of two project profiles, the answers Codex retrieved and the receipt for a saved note.',
+      thumbnailUrl: siteOrigin + '/handoff-poster.jpg', contentUrl: siteOrigin + '/handoff-demo.mp4',
+      uploadDate: '2026-12-13T20:00:00-05:00', duration: 'PT43S', inLanguage: 'en',
     }));
   }
   return head.join('\n  ');

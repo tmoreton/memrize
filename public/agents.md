@@ -1,5 +1,7 @@
 # memrize.ai for agents
 
+Memrize is an open-source memory MCP server. [Connect a client]({{workspaceOrigin}}/integrations/mcp) or [configure Cursor or VS Code]({{workspaceOrigin}}/integrations/cursor-vscode).
+
 ## Check the connection first
 
 1. Reuse the intended workspace, account and profile. If the account or profile is ambiguous, ask the user to choose before accessing data.
