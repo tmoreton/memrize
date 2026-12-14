@@ -134,6 +134,7 @@ test('public search pages are discoverable on the official host and keep session
     '/guides/share-project-brief-chatgpt-claude-code-codex',
     '/guides/agents-md-claude-md-handoff-shared-memory',
     '/guides/compare-mcp-memory-servers',
+    '/guides/memory-benchmark',
     '/guides/claude-code-forgets',
     '/guides/replace-outdated-decisions',
   ];
@@ -171,6 +172,7 @@ test('public search pages are discoverable on the official host and keep session
     assert.match(page.body, /id="analytics-choice"[^>]+hidden/u);
     assert.doesNotMatch(page.body, /googletagmanager|google-analytics\.com|utm_source=example/u);
     const policy = page.headers['content-security-policy'];
+    assert.equal(policy.match(/\bimg-src\b/gu)?.length, 1, path);
     assert.match(policy, /script-src 'self' https:\/\/www\.googletagmanager\.com;/u);
     assert.match(policy, /connect-src [^;]*https:\/\/\*\.google-analytics\.com/u);
     assert.doesNotMatch(policy, /unsafe-inline|unsafe-eval|doubleclick/u);
@@ -230,7 +232,7 @@ test('public search pages are discoverable on the official host and keep session
     .map(match => JSON.parse(match[1]).mcpServers.memrize);
   assert.deepEqual(examples.map(entry => entry.headers.Authorization), ['${env:MEMRIZE_CURSOR_AUTH}', '${MEMRIZE_COPILOT_AUTH}']);
   assert.ok(examples.every(entry => entry.url === official + '/mcp'));
-  for (const anchor of ['start-in-your-agent', 'verified-handoff']) {
+  for (const anchor of ['start-in-your-agent', 'verified-handoff', 'demo']) {
     assert.ok(hero?.includes('href="/guides/share-memory-claude-code-codex#' + anchor + '"'));
     assert.ok(handoff.body.includes('id="' + anchor + '"'));
   }
@@ -239,6 +241,26 @@ test('public search pages are discoverable on the official host and keep session
   }
   assert.match(hero, /href="\/guides\/agent-data-access"/u);
   assert.match(hero, /href="\/guides\/run-ai-memory-locally"/u);
+  assert.match(home.body, /<dialog id="memory-demo"[^>]+aria-describedby="demo-disclosure"/u);
+  assert.ok(home.body.includes('src="/memory-demo.js"'));
+  assert.match((await get('/memory-demo.js')).headers['content-type'], /^text\/javascript\b/u);
+  const report = (await get('/guides/memory-benchmark')).body;
+  assert.ok(report.includes('href="/memory-benchmark.json" download'));
+  const benchmark = await get('/memory-benchmark.json');
+  assert.match(benchmark.headers['content-type'], /^application\/json\b/u);
+  assert.equal(benchmark.body, await readFile(new URL('../public/memory-benchmark.json', import.meta.url), 'utf8'));
+  const { metrics, cases } = JSON.parse(benchmark.body);
+  for (const [key, score] of Object.entries(metrics)) {
+    if (score.total) {
+      assert.ok(report.includes(`data-metric="${key}">${score.count} / ${score.total}<`), key);
+    } else {
+      for (const percentile of ['p50', 'p95']) {
+        const value = score[percentile] + (key === 'latencyMs' ? ' ms' : '');
+        assert.ok(report.includes(`data-metric="${key}.${percentile}">${value}<`), key);
+      }
+    }
+  }
+  for (const miss of cases.filter(item => !item.top1)) assert.ok(report.includes(miss.question));
   const history = await get('/guides/review-ai-history');
   for (const path of ['/orchard-claude-code.jsonl', '/orchard-codex.jsonl']) {
     assert.ok(history.body.includes('href="' + path + '" download'));
@@ -253,7 +275,7 @@ test('public search pages are discoverable on the official host and keep session
   assert.equal(preview.readUInt32BE(16), 1200);
   assert.equal(preview.readUInt32BE(20), 630);
   assert.match((await get('/analytics.js')).headers['content-type'], /^text\/javascript\b/u);
-  for (const asset of ['/public-site.css', '/guides.css', '/landing.js', '/social-preview.png']) {
+  for (const asset of ['/public-site.css', '/guides.css', '/landing.js', '/memory-demo.js', '/memory-benchmark.json', '/social-preview.png']) {
     assert.equal((await get(asset)).headers['cache-control'], 'public, max-age=300');
   }
 

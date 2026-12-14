@@ -33,8 +33,8 @@ const root = new URL('../public/', import.meta.url);
 // Only static files shared across public page visits. Keep HTML and session responses uncached.
 const publicAssets = new Set([
   '/styles.css', '/public-site.css', '/guides.css', '/landing.css', '/landing.js', '/analytics.js',
-  '/memory-network.js', '/guide-handoff.js', '/setup.js', '/favicon.ico', '/social-preview.png', '/recall-receipt.png',
-  '/handoff-demo.mp4', '/handoff-poster.jpg',
+  '/memory-network.js', '/memory-demo.js', '/guide-handoff.js', '/setup.js', '/favicon.ico', '/social-preview.png', '/recall-receipt.png',
+  '/handoff-demo.mp4', '/handoff-poster.jpg', '/memory-benchmark.json',
 ]);
 // Explicit allowlist. Never map an arbitrary request path to the filesystem.
 function staticFiles(extension, type, names) {
@@ -50,7 +50,7 @@ const assets = new Map([
   ...staticFiles('js', 'text/javascript', [
     'account', 'account-client', 'analytics', 'app', 'backup', 'chatgpt', 'connections',
     'discovery', 'email-link', 'files', 'guide-handoff', 'handoff', 'history-archive', 'history-plan',
-    'history-read', 'history-review', 'history-ui', 'landing', 'map-layout', 'memory-graph', 'memory-map',
+    'history-read', 'history-review', 'history-ui', 'landing', 'map-layout', 'memory-demo', 'memory-graph', 'memory-map',
     'memory-network', 'memory-text', 'setup', 'site-tools', 'skill-bundle', 'sources', 'teams',
     'ui',
   ]),
@@ -58,6 +58,7 @@ const assets = new Map([
     'account', 'guides', 'history', 'landing', 'public-site', 'styles', 'teams',
   ]),
   ...staticFiles('jsonl', 'application/x-ndjson', ['orchard-claude-code', 'orchard-codex']),
+  ...staticFiles('json', 'application/json', ['memory-benchmark']),
   ['/email-wordmark.png', ['email-wordmark.png', 'image/png']],
   ['/recall-receipt.png', ['recall-receipt.png', 'image/png']],
   ['/handoff-demo.mp4', ['handoff-demo.mp4', 'video/mp4']],
@@ -439,7 +440,7 @@ export function createApp(defaultStore, { hosted } = {}) {
       const origin = validatedHost(request, server, hosted);
       const url = new URL(request.url, origin);
       const path = url.pathname;
-      if (['/app', '/connect', '/'].includes(path)) {
+      if (['/app', '/connect'].includes(path) || (!hosted && path === '/')) {
         response.setHeader('Content-Security-Policy', response.getHeader('Content-Security-Policy') + "; img-src 'self' blob:");
       }
       const parts = path.split('/').slice(1);

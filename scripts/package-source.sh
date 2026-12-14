@@ -17,7 +17,7 @@ cp server.json AGENTS.md README.md ROADMAP.md LICENSE THIRD-PARTY-NOTICES.txt pa
 cp docs/*.md "$folder/docs/"
 cp src/*.js "$folder/src/"
 cp public/*.html public/*.css public/*.js "$folder/public/"
-cp public/agents.md "$folder/public/"
+cp public/agents.md public/memory-benchmark.json "$folder/public/"
 cp public/orchard-claude-code.jsonl public/orchard-codex.jsonl "$folder/public/"
 cp public/*.py "$folder/public/"
 cp public/handoff-demo.mp4 public/handoff-poster.jpg public/email-wordmark.png public/recall-receipt.png public/social-preview.png public/favicon.ico "$folder/public/"

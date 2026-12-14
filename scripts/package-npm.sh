@@ -24,6 +24,10 @@ const pkg = JSON.parse(readFileSync('package.json'));
 const lock = JSON.parse(readFileSync('package-lock.json'));
 delete pkg.private;
 delete pkg.scripts;
+// The benchmark and its tokenizer are only part of the source distribution.
+delete pkg.devDependencies;
+delete lock.packages[''].devDependencies;
+for (const [name, entry] of Object.entries(lock.packages)) if (entry.dev) delete lock.packages[name];
 pkg.bin = lock.packages[''].bin = { memrize: 'scripts/memrize.mjs' };
 writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
 writeFileSync('npm-shrinkwrap.json', JSON.stringify(lock, null, 2) + '\n');

@@ -20,6 +20,9 @@ assert.match(home, /href="\/integrations"/u);
 assert.match(home, /href="\/agents\.md"/u);
 assert.ok(home.includes('href="/guides/share-memory-claude-code-codex#start-in-your-agent"'));
 assert.ok(home.includes('href="/guides/share-memory-claude-code-codex#verified-handoff"'));
+assert.match(home, /<dialog id="memory-demo"/u);
+assert.ok(home.includes('src="/memory-demo.js"'));
+assert.match((await check('/memory-demo.js', 200)).headers.get('content-type'), /^text\/javascript\b/u);
 assert.match(home, /<link rel="icon" href="\/favicon.ico"/u);
 const prompt = home.match(/<textarea id="cloud-setup-prompt"[^>]*>([^<]+)<\/textarea>/u)?.[1];
 assert.ok(prompt?.includes(origin + '/agents.md') && prompt.includes(origin + '/chatgpt') && prompt.includes(origin + '/signup'));
@@ -42,6 +45,7 @@ const guides = [
   '/guides/share-project-brief-chatgpt-claude-code-codex',
   '/guides/agents-md-claude-md-handoff-shared-memory',
   '/guides/compare-mcp-memory-servers',
+  '/guides/memory-benchmark',
   '/guides/claude-code-forgets',
   '/guides/replace-outdated-decisions',
 ];
@@ -79,6 +83,13 @@ for (const path of guides) {
   assert.ok(!html.includes('{{'), path);
   await check(path, 200, 'HEAD');
 }
+const report = publicPages.get('/guides/memory-benchmark');
+assert.ok(report.includes('href="/memory-benchmark.json" download'));
+const benchmark = await check('/memory-benchmark.json', 200);
+assert.match(benchmark.headers.get('content-type'), /^application\/json\b/u);
+const { metrics, cases } = await benchmark.json();
+assert.equal(cases.length, metrics.top1.total);
+assert.ok(report.includes(`data-metric="top1">${metrics.top1.count} / ${metrics.top1.total}<`));
 for (const path of ['/orchard-claude-code.jsonl', '/orchard-codex.jsonl']) {
   assert.ok(publicPages.get('/guides/review-ai-history').includes('href="' + path + '" download'), path);
   const sample = await check(path, 200);

@@ -100,6 +100,14 @@
 .guide-comparison thead { color: var(--muted); }
 .guide-comparison thead th { border-bottom-color: var(--muted); }
 .guide-comparison tr > :last-child { padding-right: 0; }
+.benchmark-misses th[scope="row"] { width: 43%; }
+.benchmark-bars { margin: 22px 0; font-variant-numeric: tabular-nums; }
+.benchmark-bars div { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 5px; margin-bottom: 16px; }
+.benchmark-bars strong { font-size: 1.15em; }
+.benchmark-bars meter { grid-column: 1 / -1; width: 100%; height: 12px; border: 0; border-radius: 3px; background: var(--edge); }
+.benchmark-bars meter::-webkit-meter-bar { background: var(--edge); border: 0; border-radius: 3px; }
+.benchmark-bars meter::-webkit-meter-optimum-value { background: var(--ink); }
+.benchmark-bars meter::-moz-meter-bar { background: var(--ink); }
 .article-action { margin-top: 24px; }
 .related-reading { border-top: 1px solid var(--edge); margin-top: 40px; padding-top: 24px; }
 .related-reading ul { list-style: none; margin: 12px 0 0; padding: 0; }

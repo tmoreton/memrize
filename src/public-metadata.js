@@ -82,6 +82,11 @@ export const pages = new Map([
     title: 'Compare MCP memory servers and agent memory tools',
     description: 'Compare Memrize, Mem0, Zep, Letta and the MCP reference memory server. Choose a tool by how your agents store, retrieve and update decisions.',
   }],
+  ['/guides/memory-benchmark', {
+    file: 'guide-memory-benchmark.html', label: 'Reproduce the Memrize MCP memory benchmark',
+    title: 'MCP memory benchmark for search and exact handoffs',
+    description: 'See how often Memrize retrieved the right project decision. Inspect missed searches, stale answers, profile isolation, local latency and result tokens.',
+  }],
   ['/guides/claude-code-forgets', {
     file: 'guide-claude-code-forgets.html', label: 'Troubleshoot Claude Code memory',
     title: 'Why does Claude Code forget project decisions?',

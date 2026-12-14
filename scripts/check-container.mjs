@@ -30,6 +30,12 @@ try {
   running = true;
   await ready();
   assert.equal(execute('-p', 'process.getuid() === 0').trim(), 'false');
+  execute('--input-type=module', '-e', `
+    for (const path of ['/welcome', '/memory-demo.js', '/guides/memory-benchmark', '/memory-benchmark.json']) {
+      const response = await fetch('http://127.0.0.1:4317' + path);
+      if (!response.ok || !(await response.text()).length) throw new Error('Missing public asset ' + path);
+    }
+  `);
   assert.equal(request('profiles', null, '', 'https://other.test').status, 403);
   const token = execute('src/invite.js', 'container@example.test').split('#invite=')[1].trim();
   const signup = request('invitations/accept', { token, password: randomUUID() });

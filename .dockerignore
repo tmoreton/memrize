@@ -9,6 +9,7 @@
 !public/*.js
 !public/*.py
 !public/agents.md
+!public/memory-benchmark.json
 !public/orchard-claude-code.jsonl
 !public/orchard-codex.jsonl
 !public/*.png

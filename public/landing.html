@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/public-site.css">
   <link rel="stylesheet" href="/landing.css">
   <script type="module" src="/landing.js"></script>
+  <script type="module" src="/memory-demo.js"></script>
 </head>
 <body class="landing">
   {{publicHeader}}
@@ -18,11 +19,11 @@
       <div class="hero-copy">
         <h1 id="headline">Save a decision in Claude Code. <em>Recall it in Codex.</em></h1>
         <p>Memrize is an open-source <a href="/integrations/mcp">MCP server</a> for shared project memory. See which agent opened a note, keep clients separate and replace old decisions without losing their history.</p>
-        <div class="hero-actions">
-          <a class="button primary" href="/guides/share-memory-claude-code-codex#start-in-your-agent">Try a handoff <span aria-hidden="true">→</span></a>
-          <a class="button secondary" href="/guides/run-ai-memory-locally">Run locally</a>
+        <div class="hero-actions" id="demo">
+          <a class="button primary" id="try-demo" href="/guides/share-memory-claude-code-codex#demo">Watch the handoff <span aria-hidden="true">→</span></a>
+          <a class="button secondary" href="/guides/share-memory-claude-code-codex#start-in-your-agent">Connect your agents</a>
         </div>
-        <p class="access-note">Each agent can read all notes in the profile you approve. <a href="/guides/agent-data-access">Check permissions</a></p>
+        <p class="access-note">No signup for the demo. <a href="/guides/run-ai-memory-locally">Run locally</a> · <a href="/guides/agent-data-access">Check permissions</a></p>
       </div>
       <figure class="note-scene" aria-label="Results of the two-profile handoff test">
         <div class="note-sheet">
@@ -33,12 +34,53 @@
             <div><dt>Juniper studio</dt><dd>Copper Finch</dd></div>
             <div><dt>Harbor studio</dt><dd>Ivory Harbor</dd></div>
           </dl>
-          <a href="/guides/share-memory-claude-code-codex#demo">Watch the demo</a>
+          <a href="/guides/share-memory-claude-code-codex#demo">Watch the video</a>
           <span aria-hidden="true"> · </span>
           <a href="/guides/share-memory-claude-code-codex#verified-handoff">See the receipt <span aria-hidden="true">↗</span></a>
         </div>
       </figure>
     </section>
+
+    <dialog id="memory-demo" aria-labelledby="demo-label" aria-describedby="demo-disclosure" data-nosnippet>
+      <div class="demo-bar">
+        <strong id="demo-label"><span class="brand-mark" aria-hidden="true"></span>Handoff simulation</strong>
+        <button type="button" id="demo-reset" hidden>Start over</button>
+        <button type="button" id="demo-close" aria-label="Close demo">×</button>
+      </div>
+      <div class="demo-content">
+        <div class="demo-progress" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+        <h2 tabindex="-1" id="demo-title"></h2>
+        <p id="demo-instruction"></p>
+        <div class="demo-paper">
+          <div id="demo-switch" role="group" aria-label="Try the same question in either profile" hidden>
+            <button type="button" id="demo-juniper">Juniper studio</button>
+            <button type="button" id="demo-harbor">Harbor studio</button>
+          </div>
+          <p id="demo-speaker"></p>
+          <fieldset id="demo-pick">
+            <legend>Remember our launch rehearsal callsign.</legend>
+            <div>
+              <label><input type="radio" name="callsign" value="Copper Finch" checked> Copper Finch</label>
+              <label><input type="radio" name="callsign" value="Amber Kite"> Amber Kite</label>
+            </div>
+          </fieldset>
+          <div id="demo-chat" hidden>
+            <p>“What’s the launch rehearsal callsign?”</p>
+            <div aria-live="polite" aria-atomic="true">
+              <p id="demo-answer"></p>
+              <p id="demo-history" hidden>Previous decision <s>Ivory Harbor</s></p>
+              <p id="demo-receipt"></p>
+            </div>
+          </div>
+        </div>
+        <div class="demo-actions">
+          <button class="button primary" type="button" id="demo-next"></button>
+          <a class="button primary" id="demo-connect" href="/guides/share-memory-claude-code-codex#start-in-your-agent" hidden>Connect your own agents <span aria-hidden="true">→</span></a>
+          <a id="demo-benchmark" href="/guides/memory-benchmark" hidden>See benchmark results</a>
+        </div>
+        <p id="demo-disclosure">This simulation runs in your browser with sample notes. It never calls an agent or changes a workspace.</p>
+      </div>
+    </dialog>
 
     <section class="example-band" aria-labelledby="examples-title">
       <div class="public-wrap">
@@ -132,6 +174,7 @@
           <li><a href="/guides/share-memory-claude-code-codex">Share memory between Codex and Claude Code</a></li>
           <li><a href="/guides/agents-md-claude-md-handoff-shared-memory">Compare shared memory, AGENTS.md and CLAUDE.md</a></li>
           <li><a href="/guides/compare-mcp-memory-servers">Compare memory servers for coding agents</a></li>
+          <li><a href="/guides/memory-benchmark">Check the MCP memory benchmark</a></li>
           <li><a href="/guides/review-ai-history">Review decisions from past chats</a></li>
           <li><a href="/guides">Browse all guides</a></li>
         </ul>

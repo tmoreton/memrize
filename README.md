@@ -2,7 +2,7 @@
 
 Memrize is an **open-source memory MCP server for Claude Code and Codex**. Save a project decision in one agent, open it in another and verify which connection read the note. Each project can have its own profile. Run locally or use the hosted workspace.
 
-**[Try a handoff](https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent)** · **[Open a cloud workspace](https://memrize.ai/signup)** · **[npx](#run-with-npx)** · **[Docker](#run-with-docker)** · **[Node.js](#run-locally)** · **[Develop](#development)**
+**[Try the 30-second demo](https://memrize.ai/welcome#demo)** · **[Open a cloud workspace](https://memrize.ai/signup)** · **[npx](#run-with-npx)** · **[Docker](#run-with-docker)** · **[Node.js](#run-locally)** · **[Develop](#development)**
 
 ## What did the next agent read?
 
@@ -11,6 +11,8 @@ Memrize is an **open-source memory MCP server for Claude Code and Codex**. Save 
 In a [local handoff test](https://memrize.ai/guides/share-memory-claude-code-codex#verified-handoff), Claude Code saved a rehearsal callsign that was absent from the checkout. A fresh Codex chat retrieved **Copper Finch**. In a second checkout linked to another profile, the same question returned **Ivory Harbor**. We used **Test recall** to check which connection opened the exact note.
 
 ![Verified · Codex · Juniper opened this memory in Juniper studio.](public/recall-receipt.png)
+
+In the [local MCP benchmark](https://memrize.ai/guides/memory-benchmark), a second client opened **32 of 32** notes by ID. Search ranked the right note first in **24 of 32** synthetic cases. [Inspect the misses](https://memrize.ai/guides/memory-benchmark#misses) or [run the benchmark](#memory-benchmark).
 
 To try a changed decision, [review two sample sessions](https://memrize.ai/guides/review-ai-history) without importing your own history.
 
@@ -137,6 +139,12 @@ Open **Files** to [upload, search and read scans](docs/files.md), save conversat
 ## Development
 
 Run `npm ci` and `npm test` from the repository root with Git and Python 3 available. Tests use disposable workspaces and run without AWS credentials by default. See [AGENTS.md](AGENTS.md) for the code map, focused tests and isolated development setup. Include verification steps and synthetic examples in pull requests.
+
+### Memory benchmark
+
+After `npm ci`, run `npm run --silent benchmark > results.json` for local SQLite and Stash. Use `npm run --silent benchmark -- --sqlite` for SQLite alone. The [script](scripts/benchmark-memory.mjs) starts a disposable loopback server with separate sending and receiving MCP clients for each profile. It uses synthetic notes and makes no model calls.
+
+The [published run](public/memory-benchmark.json) includes all 16 questions in both profiles, 8 corrections and 320 timed searches. Token counts cover the text returned by `search_memory` using `cl100k_base`. Local timings and token counts can vary. See the [method and pinned revision](https://memrize.ai/guides/memory-benchmark#reproduce) to repeat this run.
 
 ### Public pages and analytics
 

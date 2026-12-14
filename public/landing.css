@@ -102,3 +102,49 @@
   .scenario-tabs { display: none; }
   .scenario[hidden] { display: block !important; }
 }
+
+/* The rehearsal uses the same paper and ink as the real handoff above. */
+body:has(#memory-demo[open]) { overflow: hidden; }
+#memory-demo { width: min(36rem, calc(100% - 24px)); padding: 0; overscroll-behavior: contain; }
+#memory-demo::backdrop { background: #10141280; }
+.demo-bar, .demo-bar strong, .demo-actions { display: flex; align-items: center; gap: 10px; }
+.demo-bar { padding: 7px clamp(12px, 4vw, 24px); border-bottom: 1px solid var(--edge); font-size: 14px; }
+.demo-bar strong { flex: 1; font-weight: 600; letter-spacing: -.025em; }
+.demo-bar .brand-mark { flex: none; --page: var(--surface); }
+.demo-bar button { min-height: 44px; border: 0; padding: 0; background: transparent; color: var(--muted); font-size: 14px; }
+#demo-reset:hover, #demo-benchmark { text-decoration: underline; text-underline-offset: 3px; }
+#demo-close { border-radius: 50%; font: 26px/1 system-ui, sans-serif; width: 44px; margin-right: -6px; }
+#demo-close:hover { color: var(--ink); background: var(--hover); }
+.demo-content { padding: clamp(16px, 4vw, 32px); }
+.demo-progress { display: flex; gap: 5px; margin-bottom: 22px; }
+.demo-progress span { flex: 1; height: 3px; border-radius: 5px; background: var(--edge); }
+.demo-progress .filled { background: var(--ink); }
+#demo-title { font: 400 clamp(30px, 5vw, 42px)/1.06 var(--serif); letter-spacing: -.04em; text-wrap: balance; }
+#demo-title:focus { outline: none; }
+#demo-instruction { color: var(--muted); line-height: 1.5; margin-top: 10px; }
+.demo-paper { background: var(--paper); margin: 20px 0 24px; padding: clamp(14px, 3.5vw, 22px); border: 1px solid var(--paper-edge); border-radius: 9px; box-shadow: 0 4px 0 -1px var(--paper-back), 0 4px 0 var(--paper-edge); }
+#demo-speaker { color: var(--muted); font: 500 13px/1.4 ui-monospace, monospace; margin-bottom: 12px; }
+#demo-pick { min-width: 0; border: 0; padding: 0; margin: 0; }
+#demo-pick legend, #demo-chat > p { padding: 0; font-size: 17px; line-height: 1.45; }
+#demo-pick div, #demo-switch { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 8px; }
+#demo-pick label, #demo-switch button { display: flex; justify-content: center; align-items: center; gap: 8px; flex: 1 0 auto; min-height: 44px; padding: 7px 12px; border: 1px solid var(--paper-edge); border-radius: 7px; background: var(--paper); color: var(--ink); cursor: pointer; font-size: 14px; }
+#demo-pick label:hover, #demo-switch button:hover { border-color: var(--ink); }
+#demo-pick label:has(:checked), #demo-switch [aria-pressed="true"] { border-color: var(--ink); background: var(--paper-back); font-weight: 600; }
+#demo-pick input { accent-color: var(--ink); margin: 0; width: 16px; height: 16px; }
+#demo-chat #demo-answer { margin-top: 10px; font: 400 clamp(24px, 4vw, 32px)/1.2 var(--serif); letter-spacing: -.03em; }
+#demo-history { font-size: 14px; color: var(--muted); margin-top: 7px; }
+#demo-history s { margin-left: 6px; }
+#demo-receipt { margin-top: 18px; padding-top: 13px; border-top: 1px dashed var(--paper-edge); font: 500 12px/1.55 ui-monospace, monospace; color: var(--muted); }
+#demo-switch { margin: 0 0 18px; }
+.demo-actions { flex-wrap: wrap; gap: 10px 18px; }
+.demo-actions .button { min-height: 46px; padding: 10px 20px; white-space: normal; }
+#demo-benchmark { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; }
+#demo-disclosure { margin-top: 14px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+@media (max-width: 480px) {
+  .demo-bar { gap: 6px; }
+  .demo-actions { flex-direction: column; gap: 0; }
+  .demo-actions .button { width: 100%; }
+  #demo-switch button { font-size: 13px; padding-inline: 7px; }
+  #demo-disclosure { margin-top: 10px; }
+  .demo-progress { margin-bottom: 15px; }
+}

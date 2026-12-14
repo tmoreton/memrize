@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  {{pageMetadata}}
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64 96x96">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/public-site.css">
+  <link rel="stylesheet" href="/guides.css">
+  <link rel="alternate" type="application/json" title="Benchmark results" href="/memory-benchmark.json">
+</head>
+<body class="guides-page">
+  {{publicHeader}}
+  <main id="main" tabindex="-1">
+    <article class="public-wrap guide-layout">
+      <header class="guide-intro">
+        <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
+        <h1>How often did Memrize find the right note?</h1>
+        <p>In our local MCP benchmark, search ranked the right note first in 24 of 32 cases (75%). When the sender supplied the note ID, the receiving client opened the right note in all 32 cases.</p>
+      </header>
+      <nav class="guide-contents" aria-label="On this page">
+        <details open>
+          <summary>On this page</summary>
+          <ul>
+            <li><a href="#retrieval">Search and handoffs</a></li>
+            <li><a href="#misses">All eight misses</a></li>
+            <li><a href="#profiles">Profiles and corrections</a></li>
+            <li><a href="#performance">Latency and tokens</a></li>
+            <li><a href="#reproduce">Run the benchmark</a></li>
+          </ul>
+        </details>
+      </nav>
+      <div class="guide-body">
+        <section class="guide-section">
+          <h2 id="retrieval" tabindex="-1">What difference did a note ID make?</h2>
+          <figure class="benchmark-bars" aria-label="Retrieval across 32 synthetic cases">
+            <div><span>First search result</span><strong data-metric="top1">24 / 32</strong>
+              <meter min="0" max="32" value="24" aria-label="Correct first search results"></meter></div>
+            <div><span>Exact handoff by ID</span><strong data-metric="handoffs">32 / 32</strong>
+              <meter min="0" max="32" value="32" aria-label="Correct handoffs by ID"></meter></div>
+          </figure>
+          <p>We asked 16 questions twice, once in each of two profiles. Each profile held 16 decisions with different answers and four extra notes on similar topics. An MCP client saved the notes. A separate read-only client searched for up to five matches per question. To score a hit, the first result had to match both the saved ID and the text.</p>
+          <p>For the same 32 notes, the sender called <code>prepare_handoff</code> and the receiver used the supplied ID with <code>get_memory</code>. If you already know which decision a teammate needs, <a href="/guides/share-memory-claude-code-codex#start-in-your-agent">pass the exact note</a> to avoid an ambiguous search.</p>
+          <p>These are scripted calls to the local Memrize server. The test measures retrieval. It leaves out whether a language model would choose the tool or use the answer correctly. For a real chat example, see the <a href="/guides/share-memory-claude-code-codex#verified-handoff">Claude Code to Codex handoff</a>.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="misses" tabindex="-1">Which questions did search miss?</h2>
+          <p>The same four questions missed in both profiles. Six searches returned nothing. Two ranked the right note second.</p>
+          <table class="guide-comparison benchmark-misses">
+            <thead><tr><th scope="col">Question</th><th scope="col">What happened in both profiles</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Which editor theme should I use?</th><td>No result. The notes specified dark or light mode.</td></tr>
+              <tr><th scope="row">Who helps new customers get started?</th><td>No result. The notes named the onboarding lead.</td></tr>
+              <tr><th scope="row">How long do we keep snapshots?</th><td>No result. The notes described how long to retain daily database backups.</td></tr>
+              <tr><th scope="row">Who reads the welcome guide?</th><td>The writing style came first. The intended audience came second.</td></tr>
+            </tbody>
+          </table>
+          <p><a href="/memory-benchmark.json" download>Download all 32 cases and 320 timings (JSON)</a>. Each case includes the expected note, the returned titles in rank order and the outcome of each check.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="profiles" tabindex="-1">Did old or unrelated notes show up?</h2>
+          <p>We searched by question and by exact title. We also tried opening each note from the other profile using its ID. Then we replaced four decisions per profile and repeated those questions. For example, the rehearsal callsign in one profile changed from Ivory Harbor to Silver Pine.</p>
+          <table class="guide-comparison">
+            <thead><tr><th scope="col">Cases</th><th scope="col">Observed outcome</th></tr></thead>
+            <tbody>
+              <tr><th scope="row" data-metric="isolated">32 / 32</th><td>Both searches stayed within the approved profile and the title search found the note.</td></tr>
+              <tr><th scope="row" data-metric="denied">32 / 32</th><td>The other profile’s connection could not open the note by ID.</td></tr>
+              <tr><th scope="row" data-metric="replacements">8 / 8</th><td>The replacement ranked first.</td></tr>
+              <tr><th scope="row" data-metric="stale">0 / 8</th><td>The previous decision appeared in the current results.</td></tr>
+              <tr><th scope="row" data-metric="history">8 / 8</th><td>Asking for the previous decision and opening its original ID both showed it as superseded.</td></tr>
+            </tbody>
+          </table>
+        </section>
+        <section class="guide-section">
+          <h2 id="performance" tabindex="-1">How fast was local search and how many tokens did it return?</h2>
+          <p>On <time datetime="2026-12-13T20:53:35-05:00">December 13, 2026</time>, we ran Memrize on an Apple M4 with macOS, Node.js 24.14.1, SQLite and Stash. After one warm-up pass, we ran ten rounds of 32 searches, one call at a time, over Streamable HTTP on the same computer.</p>
+          <table class="guide-comparison">
+            <thead><tr><th scope="col">320 calls</th><th scope="col">Median</th><th scope="col">95th percentile</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Round trip</th><td data-metric="latencyMs.p50">1.042 ms</td><td data-metric="latencyMs.p95">2.129 ms</td></tr>
+              <tr><th scope="row">Result tokens</th><td data-metric="resultTokens.p50">108</td><td data-metric="resultTokens.p95">191</td></tr>
+            </tbody>
+          </table>
+          <p>We timed the receiving client’s <code>search_memory</code> call, including empty results. We counted tokens in <code>content[0].text</code> using <code>cl100k_base</code> after timing. These counts exclude prompts, tool definitions, separate structured data and model replies.</p>
+          <p>This small synthetic workload measures one local configuration. Hosted latency, larger collections and billed model usage fall outside the test. Generated IDs and timestamps can change token counts slightly between runs.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="reproduce" tabindex="-1">How can I run the same benchmark?</h2>
+          <p>Use Git, npm and Node.js 22.13 or newer. The commands below use the <a href="https://github.com/tmoreton/memrize/blob/4f7d958421867fa12e02f4e6165fc104e5733106/scripts/benchmark-memory.mjs">exact benchmark source</a> for this run. The script creates a temporary workspace on loopback and removes it when finished. It needs no account, model or API key.</p>
+          <pre tabindex="0"><code>git clone https://github.com/tmoreton/memrize.git
+cd memrize
+git checkout --detach 4f7d958421867fa12e02f4e6165fc104e5733106
+npm ci
+npm run --silent benchmark &gt; results.json</code></pre>
+          <p>For a SQLite-only run without native Stash, use <code>npm run --silent benchmark -- --sqlite</code>. Compare the search misses as well as the summary scores. To try your own questions, edit the sample decisions in <code>scripts/benchmark-memory.mjs</code>.</p>
+        </section>
+        <a class="button primary article-action" href="/welcome#demo">Try a simulated handoff</a>
+        <nav class="related-reading" aria-label="Related guides">
+          <h2>Related guides</h2>
+          <ul>
+            <li><a href="/guides/compare-mcp-memory-servers">Compare MCP memory servers</a></li>
+            <li><a href="/guides/replace-outdated-decisions">Replace a decision and check an old handoff</a></li>
+            <li><a href="/guides/separate-project-memories">Keep two client projects separate</a></li>
+          </ul>
+        </nav>
+      </div>
+    </article>
+  </main>
+  {{publicFooter}}
+</body>
+</html>
