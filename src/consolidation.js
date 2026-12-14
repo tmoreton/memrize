@@ -71,7 +71,9 @@ async function overview(store, profile) {
   if (expired.length || config.suggestions.length !== prior) await db.commit(state, [...expired, ['organizer', config]]);
   const recent = config.recent.filter(r => match(index, r) && index.get(r.id).status !== 'conflicting')
     .map(({ id }) => ({ id, title: index.get(id).title }));
-  const suggestions = config.suggestions.filter(s => current(index, s)).map(s => {
+  const visible = config.suggestions.filter(s => current(index, s));
+  // Show expiring proposals first, preserving the order within each group.
+  const suggestions = visible.sort((a, b) => Number(!!b.note) - Number(!!a.note)).map(s => {
     const { body, title, kind } = s.note ?? index.get(s.from.id);
     const target = s.to && index.get(s.to.id);
     return { id: s.id, action: s.action, body, title, kind, ...(target && { targetTitle: target.title, targetBody: target.body }) };
@@ -147,20 +149,25 @@ async function processBatch(store, profile, db, config, state, extract) {
   rows.forEach(track);
   config.suggestions = config.suggestions.filter(s => current(index, s));
   const seen = new Set([...config.suggestions, ...(config.dismissed ?? [])].map(s => s.id));
-  const pending = new Set(config.suggestions.filter(s => s.note).map(s => fingerprint(s.note.body)));
+  // A backlog of cleanup suggestions must not stall incoming captures.
+  const unsaved = config.suggestions.filter(s => s.note);
+  const pending = new Set(unsaved.map(s => fingerprint(s.note.body)));
+  const counts = { unsaved: unsaved.length, historical: config.suggestions.length - unsaved.length };
   const suggestions = [];
   function suggest(action, from, to, note) {
     const id = suggestionId(profile, { action, from: from && plan.committed(from), to: to && plan.committed(to), note });
     if (seen.has(id)) return;
-    if (config.suggestions.length + suggestions.length >= 40) {
+    const group = note ? 'unsaved' : 'historical';
+    if (counts[group] >= 40) {
       if (note) throw new FileError('Review or dismiss pending suggestions to make room for new ones. This batch is still waiting.', 409);
       return;
     }
+    counts[group]++;
     seen.add(id);
     if (note) pending.add(fingerprint(note.body));
     suggestions.push({ id, action, from, to, note });
   }
-  const candidates = await proposals(batch.messages, rows, config.model ? async input => {
+  async function checkedExtract(input, options) {
     // Recheck active profile, consent and source generation immediately
     // before crossing the model boundary, including after slow index reads.
     const [latest, profileActive] = await Promise.all([organizerState(db), store.db
@@ -168,7 +175,15 @@ async function processBatch(store, profile, db, config, state, extract) {
       : store.profile(store.userId, profile)]);
     if (!profileActive || !latest.config.enabled || !latest.config.model || latest.state.generation !== state.generation ||
         batch.messages.some(m => m.received + config.retentionDays * day <= Date.now())) throw stale();
-    return extract(input);
+    return extract(input, options);
+  }
+  const candidates = await proposals(batch.messages, rows, config.model ? async input => {
+    try {
+      return await checkedExtract(input);
+    } catch (error) {
+      if (!error.retryFactsOnly) throw error;
+      return checkedExtract({ messages: input.messages, memories: [] }, { factsOnly: true });
+    }
   } : null);
   // An unusually dense turn may contain more facts than fit in one DynamoDB
   // transaction. Retain its source and resume after already committed facts.

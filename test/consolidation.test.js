@@ -148,6 +148,43 @@ test('old automatic notes are reviewed, corrected notes and dismissed suggestion
   assert.equal((await manage(run)).lastRun.added, 0);
 });
 
+for (const cloud of [false, true]) test('model proposals have priority and separate capacity from historical cleanup on ' +
+  (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
+  const { store, id, manage, send, enableFiles } = await fixture(t, cloud);
+  await enableFiles();
+  const legacy = Array.from({ length: 41 }, (_, i) => {
+    const body = 'We need to test build ' + i + '.';
+    return { title: body, body, kind: 'Fact', provider: 'Codex', at: null };
+  });
+  for (let i = 0; i < legacy.length; i += 20) await send({ action: 'notes', notes: legacy.slice(i, i + 20) });
+  process.env.MEMORY_CONSOLIDATION_MODEL = 'synthetic';
+  t.after(() => { delete process.env.MEMORY_CONSOLIDATION_MODEL; });
+  await manage({ ...options, model: true });
+  const cleanup = (await manage(run)).suggestions;
+  assert.equal(cleanup.length, 40);
+  assert.ok(cleanup.every(s => s.action === 'archive'));
+
+  const texts = Array.from({ length: 41 }, (_, i) => 'My studio specializes in accessible design for group ' + i + '.');
+  const extract = async ({ messages }) => messages.map(({ text }, message) =>
+    ({ message, quote: text, kind: 'Fact', title: 'Studio · Accessible design' }));
+  const processInbox = () => runConsolidation(store, id, { extract });
+  for (let i = 0; i < 40; i += 10) {
+    await send(payload(texts.slice(i, i + 10)));
+    assert.equal((await processInbox()).pending, 0);
+  }
+  const { suggestions } = await manage();
+  assert.deepEqual(suggestions.slice(0, 40).map(s => s.body), texts.slice(0, 40));
+  assert.deepEqual(suggestions.slice(40), cleanup);
+  await send(payload([texts[40]]));
+  await assert.rejects(processInbox(), { status: 409 });
+  assert.equal((await manage()).pending, 1);
+  await manage({ action: 'dismiss', id: suggestions[0].id });
+  assert.equal((await processInbox()).pending, 0);
+  const retried = await manage();
+  assert.deepEqual(retried.suggestions.slice(0, 40).map(s => s.body), texts.slice(1));
+  assert.deepEqual(retried.suggestions.slice(40), cleanup);
+});
+
 test('model is opt-in, grounded, scoped, atomic on failure and safe on concurrent opt-out', async t => {
   const { store, id, other, manage, send, enableFiles } = await fixture(t);
   await enableFiles();
@@ -300,4 +337,36 @@ test('an explicit edit during extraction prevents stale backlinks and preserves 
   const result = await manage(run);
   assert.equal(result.lastRun.added, 1);
   assert.equal(result.lastRun.linked, 0);
+});
+
+test('malformed selections retry once without context and recheck consent before resending', async t => {
+  const { store, id, manage, enableFiles, send } = await fixture(t);
+  await enableFiles();
+  process.env.MEMORY_CONSOLIDATION_MODEL = 'synthetic';
+  t.after(() => { delete process.env.MEMORY_CONSOLIDATION_MODEL; });
+  await manage({ ...options, model: true });
+  const text = 'My studio specializes in accessible design.';
+  store.createMemory(id, { title: 'Studio', body: 'I work at a design studio.', kind: 'Fact' }, 'user', 'Test', Date.now());
+  await send(payload([text]));
+  const invalid = () => Object.assign(new Error('Invalid selection'), { retryFactsOnly: true });
+  let attempts = 0;
+  await runConsolidation(store, id, { extract: async (input, retry) => {
+    if (++attempts === 1) {
+      assert.equal(input.memories.length, 1);
+      throw invalid();
+    }
+    assert.ok(retry.factsOnly);
+    assert.deepEqual(input.memories, []);
+    return [{ message: 0, quote: text, kind: 'Fact', title: 'Studio · Accessible design' }];
+  } });
+  assert.equal(attempts, 2);
+  assert.equal((await manage()).suggestions[0].action, 'save');
+  await send(payload(['My studio is in Denver.']));
+  await assert.rejects(runConsolidation(store, id, { extract: async () => {
+    attempts++;
+    await manage(options);
+    throw invalid();
+  } }), { status: 409 });
+  assert.equal(attempts, 3);
+  assert.equal((await manage()).pending, 1);
 });

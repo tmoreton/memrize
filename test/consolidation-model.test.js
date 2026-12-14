@@ -75,6 +75,23 @@ test('selections resolve to the right turn even across filtered questions and re
     { client: { send: () => assert.fail('No selectable sentences') }, modelId }), []);
 });
 
+test('facts-only retry strips context and keeps only grounded, link-free selections', async () => {
+  const choice = { source: 's1', title: 'Database · SQLite', kind: 'Workflow' };
+  const run = response => extractWithBedrock({ messages, memories }, { modelId, factsOnly: true, client: {
+    async send(command) {
+      assert.equal(JSON.parse(command.input.messages[0].content[0].text).memories, undefined);
+      assert.doesNotMatch(command.input.system[0].text, /supersedes/u);
+      return response;
+    },
+  } });
+  const invalid = [selection, { ...choice, source: 'r0' }, { ...choice, title: 'Password' }];
+  const json = JSON.stringify([...invalid, choice, choice]);
+  assert.deepEqual(await run(reply('```json\n' + json + '\n```')), [{ message: 0, quote, title: choice.title, kind: choice.kind }]);
+  for (const response of [reply(JSON.stringify(invalid)), reply(json, 'content_filtered'), reply('not json')]) {
+    await assert.rejects(run(response), { status: 502, retryFactsOnly: false });
+  }
+});
+
 test('a match to a different sentence in the batch cannot justify a project link', async () => {
   const other = 'My studio specializes in accessible design.';
   const items = await proposals([{ text: quote }, { text: other }], memories, async () => [
