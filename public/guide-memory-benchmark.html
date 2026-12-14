@@ -18,7 +18,7 @@
       <header class="guide-intro">
         <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
         <h1>How often did Memrize find the right note?</h1>
-        <p>Search ranked the right note first in 32 of 32 cases, up from 24 of 32 on the same local MCP benchmark. On a separate set of questions, the score rose from 16 of 24 to 22 of 24.</p>
+        <p>Search ranked the right note first in 32 of 32 cases, up from 24 of 32 on the same local MCP benchmark. We also tested when search should return nothing. On 12 deliberately tricky questions without answers, false matches fell from 10 to 0.</p>
       </header>
       <nav class="guide-contents" aria-label="On this page">
         <details open>
@@ -27,6 +27,7 @@
             <li><a href="#retrieval">Before and after</a></li>
             <li><a href="#misses">Eight original misses</a></li>
             <li><a href="#validation">36 more questions</a></li>
+            <li><a href="#precision">False matches</a></li>
             <li><a href="#profiles">Profiles and corrections</a></li>
             <li><a href="#performance">Latency and tokens</a></li>
             <li><a href="#reproduce">Run the benchmark</a></li>
@@ -71,7 +72,22 @@
           </table>
           <p>Six additional questions found the right note first. Search still put writing style ahead of the annual report’s intended readers and missed a question about getting new suppliers started.</p>
           <p>Both versions also returned a newsletter deadline when asked who edits the newsletter, and a camera note when asked where satellite snapshots are stored. You can inspect <a href="https://github.com/tmoreton/memrize/blob/e71a343dc0b3d27b932dc7099423eeeb40d9321d/scripts/benchmark-queries.mjs">all 36 questions and their expected answers</a>.</p>
-          <p>We then used those errors to refine the search rules. A rerun on the same SQLite questions found all 24 expected notes first and returned no result on all 12 unanswered questions. These cases now check for regressions. To reproduce this follow-up, run <code>node scripts/benchmark-queries.mjs</code> from the current source checkout. The table above preserves the original comparison.</p>
+          <p>After reviewing those errors, we refined the search rules. On the same 36 questions, all 24 expected notes ranked first and the 12 unanswered questions returned no results. We now use these cases to check for regressions.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="precision" tabindex="-1">When should search return nothing?</h2>
+          <p>Ask “Who folds the gallery maps?” and the closest note says “Jia prints the gallery maps.” The subject matches, but the action is wrong. Search now checks both parts of the question and returns nothing for this example.</p>
+          <p>We built a second SQLite test with 28 synthetic notes. It includes 24 searches with answers, including partial keywords and similar names like Sol and Solar. Six more questions ask about a missing subject and six ask about a missing action. We count a false match whenever one of those 12 questions returns any note.</p>
+          <table class="guide-comparison benchmark-scores">
+            <thead><tr><th scope="col">Search rules</th><th scope="col">Right note first</th><th scope="col">False matches</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Before this follow-up</th><td>24 / 24</td><td>10 / 12</td></tr>
+              <tr><th scope="row">Check complete words and phrases</th><td>24 / 24</td><td>5 / 12</td></tr>
+              <tr><th scope="row">Also check the action and subject</th><td>24 / 24</td><td>0 / 12</td></tr>
+            </tbody>
+          </table>
+          <p>One tricky example was “Who pressures the kiln?” A note about a pressure gauge used “pressure” as a noun. Checking how the word appears in the sentence helped search reject that match while still finding role names like “reviewer” for “Who reviews the manual?”</p>
+          <p>We reviewed the failures while improving search. These examples check for regressions and cannot predict accuracy on your notes. <a href="https://github.com/tmoreton/memrize/blob/main/docs/search-precision.md">See all 72 searches, the returned titles and commands to repeat each run</a>.</p>
         </section>
         <section class="guide-section">
           <h2 id="profiles" tabindex="-1">Did handoffs and corrections still work?</h2>

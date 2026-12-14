@@ -12,7 +12,9 @@ In a [local handoff test](https://memrize.ai/guides/share-memory-claude-code-cod
 
 ![Verified · Codex · Juniper opened this memory in Juniper studio.](public/recall-receipt.png)
 
-In the [local MCP benchmark](https://memrize.ai/guides/memory-benchmark), search improved from **24/32 to 32/32** correct first results on 16 synthetic questions repeated across two profiles. Exact handoffs stayed at 32/32. On [separate questions](https://memrize.ai/guides/memory-benchmark#validation), search improved from **16/24 to 22/24**. Both versions returned a result for two of the 12 questions with no matching note. After reviewing those misses, we refined matching and reran the same SQLite cases. All 24 expected notes ranked first and all 12 unanswered questions returned no results. These are now regression tests.
+In the [local MCP benchmark](https://memrize.ai/guides/memory-benchmark), search improved from **24/32 to 32/32** correct first results on 16 synthetic questions repeated across two profiles. Exact handoffs stayed at 32/32.
+
+When should a search return nothing? On [12 deliberately tricky questions](https://memrize.ai/guides/memory-benchmark#precision) with no matching note, false matches fell from **10 to 0**. All 24 searches with an answer still found the right note first. We used these examples to improve the rules. [Inspect both SQLite tests and reproduce the results](docs/search-precision.md).
 
 To try a changed decision, [review two sample sessions](https://memrize.ai/guides/review-ai-history) without importing your own history.
 

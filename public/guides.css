@@ -102,7 +102,8 @@
 .guide-comparison tr > :last-child { padding-right: 0; }
 .benchmark-misses th[scope="row"] { width: 43%; }
 .benchmark-scores th[scope="row"] { width: 56%; font-weight: 550; }
-.benchmark-scores :is(td, th:not(:first-child)) { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.benchmark-scores :is(td, th:not(:first-child)) { text-align: right; font-variant-numeric: tabular-nums; }
+.benchmark-scores td { white-space: nowrap; }
 .benchmark-scores tr > :last-child { font-weight: 650; }
 .benchmark-bars { margin: 22px 0; font-variant-numeric: tabular-nums; }
 .benchmark-bars div { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 5px; margin-bottom: 16px; }
