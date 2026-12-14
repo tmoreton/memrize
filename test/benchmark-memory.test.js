@@ -44,7 +44,7 @@ test('local MCP benchmark isolates data and scores distinct decisions independen
     }
   }
   assert.deepEqual(metrics.top1, { count: cases.filter(item => item.top1).length, total: 32 });
-  assert.ok(metrics.top1.count >= 24, 'Local ranking fell below the original fixture baseline.');
+  assert.equal(metrics.top1.count, 32, 'Search missed a previously resolved decision.');
   for (const name of ['handoffs', 'isolated', 'denied']) assert.deepEqual(metrics[name], { count: 32, total: 32 });
   for (const name of ['replacements', 'history']) assert.deepEqual(metrics[name], { count: 8, total: 8 });
   assert.deepEqual(metrics.stale, { count: 0, total: 8 });
@@ -60,4 +60,18 @@ test('local MCP benchmark isolates data and scores distinct decisions independen
 test('benchmark CLI rejects custom endpoints', async () => {
   await assert.rejects(run(process.execPath, [script, '--url', 'http://example.test/mcp']),
     error => error.code === 1 && !error.stdout && error.stderr.includes('Usage:'));
+});
+
+test('separate SQLite search questions retain previous hits without increasing false positives', async () => {
+  const queries = fileURLToPath(new URL('../scripts/benchmark-queries.mjs', import.meta.url));
+  const { stdout } = await run(process.execPath, [queries]);
+  const { digest, top1, falsePositives, outcomes } = JSON.parse(stdout);
+  assert.equal(digest, 'a4968c68a9bfa22e5f7d11f27dabe8dff64069512dfca0c127db510f03dc651e');
+  assert.equal(top1.total, 24);
+  assert.ok(top1.count >= 22);
+  assert.equal(falsePositives.total, 12);
+  assert.ok(falsePositives.count <= 2);
+  for (const item of outcomes.filter(item => ['neighbor', 'control'].includes(item.category))) {
+    assert.equal(item.returned[0], item.expected, item.query);
+  }
 });

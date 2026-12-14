@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DynamoStore } from '../src/dynamo-store.js';
 import { listVectorMemories, timelineItem } from '../src/vector-memory.js';
+import { Store } from '../src/store.js';
 import { rankMemories, searchTerms } from '../src/workspace-records.js';
 
 // Track the difference between reading timeline references, reading selected
@@ -90,6 +91,64 @@ test('legacy and new notes match the text ranker on aliases, prefixes, exact tit
   }
   assert.equal(stats.pages, 1);
   assert.equal(stats.fallback, 0);
+});
+
+test('paraphrases preserve the subject in SQLite and beyond the hosted vector window', async t => {
+  const local = new Store(':memory:');
+  t.after(() => local.close());
+  const now = Date.now();
+  local.initialInvite('qa@example.test', 'invite', now, now + 60000);
+  const owner = local.acceptInvite('invite', 'hash', 'session', now, now + 60000);
+  const [work, personal] = local.profiles(owner.id);
+  const { note, search, stats } = fixture(100);
+  const samples = [
+    ['Terminal display', 'Set the terminal to dark mode.'],
+    ['Terminal shortcuts', 'Use command K to clear the terminal.'],
+    ['Bulletin audience', 'Send it to all staff.'],
+    ['Bulletin voice', 'Use an informal tone.'],
+    ['Volunteer onboarding', 'Talk to Erin.'],
+    ['Volunteer schedule', 'Ask Jo about the next shift.'],
+    ['Audit backups', 'Retention is six months.'],
+    ['Audit snapshots', 'Review the storage bucket configuration.'],
+    ['Receipts', 'Keep receipts in the blue folder.'],
+    ['Release notes', 'These are written for first-time contributors.'],
+    ['Review workflow', 'Mary reads invoices.'],
+    ['Scans', 'Keep scans for 90 days.'],
+    ['Camp brochure', 'The brochure is for new campers.'],
+  ];
+  for (const [i, [title, body]] of samples.entries()) {
+    local.createMemory(work.id, { title, body, kind: 'Fact' }, 'user', 'QA', now + i);
+    note(i + 101, title, body).legacy = i % 2 === 0;
+  }
+  const queries = [
+    ['Which theme does the terminal use?', 101],
+    ['Who reads the bulletin?', 103],
+    ['Who is the bulletin written for?', 103],
+    ['Who helps new volunteers get started?', 105],
+    ['How long are audit snapshots retained?', 107],
+    ['What is the audit snapshot retention period?', 107],
+    ['Audit snapshots', 108],
+    ['Who reads the release notes?', 110],
+    ['Who reads invoices?', 111],
+    ['How long should we keep scans?', 112],
+    ['Who is the brochure for?', 113],
+    ['Which theme does the calendar use?'],
+    ['Which terminal plugin do we use?'],
+    ['Who helps new drivers get started?'],
+    ['How long do we keep payroll snapshots?'],
+    ['How long do we keep receipts?'],
+    ['Who reads the release bulletin?'],
+    ['Terminal light mode'],
+  ];
+  for (const [query, id] of queries) {
+    const options = { query, limit: 5, offset: 0 };
+    assert.equal(local.listMemories(work.id, options).items[0]?.title, samples[id - 101]?.[0], query);
+    assert.deepEqual(local.listMemories(personal.id, options).items, []);
+    assert.equal((await search(query))[0], id?.toString(), query);
+  }
+  assert.deepEqual(await search('How long do we keep audit snapshots?'), ['107']);
+  assert.equal(stats.fallback, 0);
+  assert.equal(stats.pages, 1);
 });
 
 test('cold cache rebuilds are scoped by client, table, owner and profile, including legacy tables without markers', async () => {

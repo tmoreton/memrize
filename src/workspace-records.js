@@ -66,11 +66,26 @@ for (const group of [
   for (const term of group) aliases.set(term, group);
 }
 
+// These are alternatives for a question about a particular subject. They are
+// directional: asking for light mode should never match dark mode via "theme".
+const properties = new Map([
+  ['theme', ['theme', 'dark mode', 'light mode', 'color scheme', 'colour scheme']],
+  ['audience', ['audience', 'read', 'reader', 'readership', 'write for', 'written for', 'intended for', 'aimed at', 'meant for']],
+  ['onboarding', ['onboarding', 'onboard', 'orientation', 'getting started', 'get started']],
+  ['retention', ['retention', 'retain', 'retained', 'keep', 'kept', 'store', 'stored']],
+]);
+const memoryAliases = new Map([
+  ...aliases, ...properties,
+  ['retained-snapshot', ['snapshot', 'backup']],
+]);
+const memoryPhrases = new Set([...memoryAliases.values()].flat().filter(term => term.includes(' ')));
+const timePeriod = /\b(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?|forever|indefinitely|until)\b/iu;
+
 function phraseTerms(tokens, keepWords = false) {
   const terms = [];
   for (let i = 0; i < tokens.length; i++) {
     const pair = tokens[i] + ' ' + tokens[i + 1];
-    if (aliases.has(pair)) {
+    if (keepWords ? memoryPhrases.has(pair) : aliases.has(pair)) {
       if (keepWords) terms.push(tokens[i], tokens[i + 1]);
       terms.push(pair);
       i++;
@@ -79,10 +94,17 @@ function phraseTerms(tokens, keepWords = false) {
   return terms;
 }
 
-export function candidateTerms(terms) {
-  return [...new Set(terms.flatMap(term => term === 'package-manager'
-    ? [...packageWords, 'package', 'install', 'dependency']
-    : (aliases.get(term) ?? [term]).flatMap(variant => variant.split(' '))))];
+export function candidateTerms(terms, vocabulary = memoryAliases) {
+  return [...new Set(terms.flatMap(term => {
+    if (term === 'package-manager') return [...packageWords, 'package', 'install', 'dependency'];
+    const variants = vocabulary.get(term) ?? [term];
+    // One significant word is enough to retrieve a phrase candidate. Avoid
+    // pulling every note containing "for" or "at" into an audience lookup.
+    if (vocabulary === memoryAliases && properties.has(term)) {
+      return variants.map(variant => variant.split(' ').reduce((a, b) => a.length >= b.length ? a : b));
+    }
+    return variants.flatMap(variant => variant.split(' '));
+  }))];
 }
 
 // “Is used to install” describes current behavior. “We used to install”
@@ -96,7 +118,28 @@ export function recallEligible(row, historical) {
   return row.status !== 'archived' && (row.status !== 'superseded' || historical);
 }
 
-export function searchTerms(query) {
+// Keep the subject of the question. Collapse the words asking for a specific
+// property into one term so a single synonym cannot count as multiple hits.
+function memoryQuestion(topic) {
+  let text = topic
+    .replace(/\bwho (?:reads|will read|should read)\b/iu, 'audience')
+    .replace(/\b(?:written for|intended for|aimed at|meant for)\b/iu, 'audience');
+  if (/\b(?:get|getting) started\b/iu.test(text) && /\b(?:new|helps?|helping)\b/iu.test(text)) {
+    text = text.replace(/\b(?:get|getting) started\b/iu, 'onboarding')
+      .replace(/\b(?:new|helps?|helping)\b/giu, ' ');
+  }
+  const duration = /\bhow (?:long|many (?:days|weeks|months|years))\b/iu;
+  const storage = /\b(?:keep|kept|retain|retained|store|stored)\b/iu;
+  if (duration.test(text) && storage.test(text)) {
+    text = text.replace(duration, 'retention').replace(storage, ' ');
+  }
+  if (/\bretention\b/iu.test(text)) {
+    text = text.replace(/\b(?:policy|period)\b/iu, ' ');
+  }
+  return text;
+}
+
+function queryTerms(query, memory) {
   // The prompt hook sends word tokens, so the service name may arrive as "memrize ai".
   const question = query.replace(/^\s*(?:please\s+)?use memrize[.\s]+ai to (?:look up|find|search for|answer this question)\b[\s:,.]*/iu, '')
     .replace(/^\s*using (?:this |my |our )?(?:project[’']s )?memrize[.\s]+ai (?:connection|profile|workspace)\b[\s:,.]*/iu, '')
@@ -106,14 +149,26 @@ export function searchTerms(query) {
     .replace(/\b(who|what|which) needs? to\b/giu, '$1');
   const subject = packageQuestion.test(question);
   const topic = question.replace(historyCue, ' ').trim() || question;
-  const tokens = phraseTerms(words(subject ? topic.replace(packageQuestion, '') : topic));
+  const text = memory && !subject ? memoryQuestion(topic) : topic;
+  const tokens = phraseTerms(words(subject ? text.replace(packageQuestion, '') : text));
   const meaningful = tokens.filter(term => !filler.has(term));
   const terms = (meaningful.length || subject ? meaningful : tokens).map(singular);
   if (subject) {
     const focused = terms.filter(term => !['here', 'project', 'repo', 'repository'].includes(term));
     return ['package-manager', ...new Set(focused)].slice(0, 12);
   }
-  return [...new Set(terms)].slice(0, 12);
+  const retained = memory && terms.includes('retention');
+  return [...new Set(terms.map(term => retained && term === 'snapshot' ? 'retained-snapshot' : term))].slice(0, 12);
+}
+
+export function searchTerms(query) {
+  return queryTerms(query, true);
+}
+
+// Document chunks use substring matches, so the separate words of a phrase
+// such as "get started" cannot serve as evidence for a memory concept here.
+export function documentTerms(query) {
+  return queryTerms(query, false).map(term => candidateTerms([term], aliases));
 }
 
 // Titan v2 produces normalized vectors. Strong matches can stand alone. We
@@ -130,6 +185,12 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
   const queryWords = words(query);
   const phrase = queryWords.length > 1 ? ' ' + queryWords.join(' ') + ' ' : null;
   const historical = isHistoricalQuery(query);
+  // Matching "retention" and "backup" alone must not qualify a note for a
+  // question about payroll backups. Require the usual coverage of the subject.
+  const subjects = terms.filter(term => !properties.has(term));
+  const minimumSubject = lexicalMinimum(subjects);
+  const vocabulary = subjects.length ? memoryAliases : aliases;
+  const needsRetention = terms.includes('retention');
   const now = Date.now();
   function relevance(row) {
     if (!recallEligible(row, historical)) return 0;
@@ -138,24 +199,34 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
     const title = phraseTerms(titleWords, true).map(singular);
     const body = phraseTerms(bodyWords, true).map(singular);
     let matched = 0;
+    let subjectHits = 0;
+    let hasRetention = false;
     let quality = 0;
     for (const term of terms) {
       const concept = term === 'package-manager' && (packageQuestion.test(row.title + ' ' + row.body)
         || packageWords.some(word => title.includes(word) || body.includes(word)));
-      const variants = aliases.get(term);
+      const variants = vocabulary.get(term);
       let score = 0;
-      if (title.includes(term)) score = 6;
-      else if (body.includes(term)) score = 5;
+      const literal = term === 'retained-snapshot' ? 'snapshot' : term;
+      if (title.includes(literal)) score = 6;
+      else if (body.includes(literal)) score = 5;
       else if (concept) score = 4;
       else if (variants) {
+        // "Keep files in this folder" describes a location, not a duration.
+        if (term === 'retention' && !timePeriod.test(row.title + ' ' + row.body)) continue;
         if (variants.some(word => title.includes(word))) score = 4;
         else if (variants.some(word => body.includes(word))) score = 3;
       } else if (title.some(word => word.startsWith(term))) score = 2;
       else if (body.some(word => word.startsWith(term))) score = 1;
-      if (score) matched++;
+      if (score) {
+        matched++;
+        if (term === 'retention') hasRetention = true;
+        if (!properties.has(term)) subjectHits++;
+      }
       quality += score;
     }
-    const lexical = matched > 0 && matched >= lexicalMinimum(terms);
+    const lexical = matched > 0 && matched >= lexicalMinimum(terms) && subjectHits >= minimumSubject
+      && (!needsRetention || hasRetention);
     const cosine = Math.min(1, Math.max(0, similarity(row) || 0));
     const exactTitle = queryWords.length > 0 && queryWords.join(' ') === titleWords.join(' ');
     if (!exactTitle && !lexical && cosine < (quality >= 3 ? corroboratedThreshold : semanticThreshold)) return 0;

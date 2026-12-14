@@ -2,7 +2,7 @@ import { fork } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { dirname, extname, resolve } from 'node:path';
 import { blockBytes, digest } from './file-storage.js';
-import { candidateTerms, searchTerms } from './workspace-records.js';
+import { documentTerms } from './workspace-records.js';
 
 export const maxFileBytes = 16 * 1024 * 1024;
 const textTypes = new Set(('txt md markdown mdx rst csv tsv log json jsonl ndjson yaml yml toml ini xml html htm css scss ' +
@@ -183,7 +183,7 @@ function excerpt(text, index) {
 export async function searchDocuments(documents, query, embed) {
   const term = query.trim().replace(/\s+/gu, ' ').toLowerCase();
   if (!term) return [];
-  const groups = searchTerms(term).map(word => candidateTerms([word]));
+  const groups = documentTerms(term);
   const vector = embed && documents.some(doc => doc.chunks?.some(chunk => chunk.vector))
     ? await vectorFor(embed, query) : null;
   const results = [];

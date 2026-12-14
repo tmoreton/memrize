@@ -130,6 +130,15 @@ test('plain text downloads preserve original UTF-8 bytes including whitespace be
   assert.equal(plainTextDocument(file('report.txt', 'binary\0')), null);
 });
 
+test('memory question aliases do not turn single words into file matches', async () => {
+  const documents = [{ id: 'file', version: 1, name: 'readme.txt', chunks: [
+    { text: 'Get a copy of the volunteer roster. The terminal is in maintenance mode.', location: 'Line 1' },
+  ] }];
+  assert.deepEqual(await searchDocuments(documents, 'volunteer onboarding'), []);
+  assert.deepEqual(await searchDocuments(documents, 'terminal theme'), []);
+  assert.equal((await searchDocuments(documents, 'volunteer roster')).length, 1);
+});
+
 test('semantic recall embeds a query once, picks one citation per revision, and falls back to text', async () => {
   const input = file('policy.md', 'Reimbursements need written authorization.\n'.repeat(1200));
   const document = await indexDocument(input, async () => Array(256).fill(1 / 16));
