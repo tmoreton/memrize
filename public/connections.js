@@ -264,13 +264,13 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     const existing = app.profiles.find(matchesProfile);
     const profiles = profile ? [existing ? [existing.id, existing.name] : ['create', 'Create profile “' + profile + '”']]
       : profileOptions();
-    const levels = Object.entries(permissions);
-    const choices = levels.slice(0, levels.findIndex(([value]) => value === access) + 1);
     dialog({ title: 'Connect ' + name + '?', description: 'Signed in as ' + email + '. Match this code with the one in your agent before approving.',
       controls: [element('strong', { class: 'pairing-code' }, hash.slice(0, 8).toUpperCase()),
         field('Shared profile', select('profileId', profiles, profile ? profiles[0][0] : app.profileId)),
-        field('Permission', select('permission', choices, access)),
-        element('p', { class: 'muted' }, 'This connection can read all notes in the selected profile. Auto-save and file access are off by default. ',
+        permissionField('Permission', 'permission', 'autoSave', { access }),
+        element('p', { class: 'muted' }, 'This connection can read all notes in the selected profile. ',
+          access === 'read' ? '' : 'Auto-save lets the agent save short facts and preferences. ',
+          'File access is off. ',
           session ? 'Access lasts one hour.' : 'Access lasts 30 days.')],
       extra: account ? [] : [switchButton],
       action: 'Approve connection', submit: async values => {
@@ -280,7 +280,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
           profileId = current?.id ?? (await api('/profiles', 'POST', { name: profile })).profile.id;
         }
         await api('/agent-setup/approve', 'POST', { client, id, hash, deadline, account, requestedProfile: profile, session,
-          profileId, permission: values.permission });
+          profileId, permission: values.permission, autoSave: !!values.autoSave });
         const next = values.permission === 'read'
           ? 'Paste a handoff prompt to open the saved note, then check the answer against the original.'
           : 'Ask it to save one project decision and prepare a handoff prompt for your other agent.';
@@ -365,7 +365,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
   function approveProject({ owner, profileId, project, deadline, agents: detected }) {
     if (owner !== app.userId || deadline <= Date.now()) return notice('Run setup again from the signed-in workspace.', true);
     const choices = detected.map(({ client, hash }) => permissionField(
-      agentClientNames[client] + ' · ' + hash.slice(0, 8).toUpperCase(), client, client + '-auto', true));
+      agentClientNames[client] + ' · ' + hash.slice(0, 8).toUpperCase(), client, client + '-auto', { allowDisconnect: true }));
     const details = ['Each connected agent can read all notes in this profile for 30 days. Clear auto-save to skip automatic capture of facts and preferences.'];
     if (detected.some(agent => agent.client === 'claude')) details.push('Connecting Claude Code turns off its optional usage metrics and error reporting for this checkout.');
     dialog({ title: 'Link ' + project, description: 'Match the codes shown during setup, then choose what each agent can do.',
@@ -395,17 +395,20 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     } catch (error) { notice(error.message, true); }
   }
 
-  function permissionField(label, name, captureName, allowDisconnect = false) {
-    const choices = Object.entries(permissions);
+  function permissionField(label, name, captureName, { access, allowDisconnect = false } = {}) {
+    const levels = Object.entries(permissions);
+    const choices = access ? levels.slice(0, levels.findIndex(([value]) => value === access) + 1) : levels;
     if (allowDisconnect) choices.push(['off', 'Leave disconnected']);
-    const permission = select(name, choices, 'write');
-    const capture = element('input', { name: captureName, type: 'checkbox', checked: '' });
+    const permission = select(name, choices, access ?? 'write');
+    const capture = element('input', { name: captureName, type: 'checkbox' });
     let preferred = true;
     capture.addEventListener('change', () => { preferred = capture.checked; });
-    permission.addEventListener('change', () => {
+    function updateCapture() {
       capture.disabled = !['write', 'edit'].includes(permission.value);
       capture.checked = preferred && !capture.disabled;
-    });
+    }
+    permission.addEventListener('change', updateCapture);
+    updateCapture();
     return element('div', {}, field(label, permission),
       element('label', { class: 'capture-choice' }, capture, 'Auto-save useful memories'));
   }

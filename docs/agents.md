@@ -27,6 +27,8 @@ Ask the agent with your decision to follow the [agent setup guide](https://memri
 
 Run setup on the machine that runs each agent. If sign-in is required, open the email link on either device or enter the email code in the original tab. Match the code shown by the agent to the one on the approval screen, then confirm the account, profile and permission. You can create the requested profile there. The agent finishes by running the continuation command from that request and using the MCP server named in the result.
 
+New connections with add or edit access have **Auto-save useful memories** selected by default, including one-hour sessions. Clear it before approval to skip automatic saves of facts and preferences. Reusing a connection keeps its saved setting.
+
 On a shared computer, add `--account you@example.com` to select the account. An existing connection for that address can be reused when its permissions match. Without an address, a new setup asks for approval again. If you previously approved read-only access and now want to save a note, run setup with `--access write --begin` and choose **Read and add**.
 
 For a receiving Claude Code client, use `claude --profile 'Work' --access read --begin` in place of the Codex arguments. To send the other way, give Claude Code write access and Codex read access. Choose the same account and profile on both machines.

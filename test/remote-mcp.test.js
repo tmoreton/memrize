@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
@@ -196,6 +196,7 @@ test('a new agent can claim only its authenticated profile approval with the ori
   assert.equal((await approve(approval, 'anonymous')).status, 401);
   assert.equal((await approve({ ...approval, session: false })).status, 400);
   assert.equal((await approve({ ...approval, session: undefined })).status, 400);
+  assert.equal((await approve({ ...approval, autoSave: 'false' })).status, 400);
   assert.equal((await approve(approval, 'fixture=other')).status, 403);
   assert.equal((await approve(approval, 'fixture=owner', 'https://elsewhere.example')).status, 403);
   assert.equal((await approve({ ...approval, requestedProfile: 'Personal' })).status, 403);
@@ -217,6 +218,29 @@ test('a new agent can claim only its authenticated profile approval with the ori
   const receipt = [...rows.values()].find(row => row.id?.startsWith('agent-setup#'));
   receipt.expiresAt = 0;
   assert.equal((await poll({ id, proof })).status, 202);
+});
+
+test('direct session approvals expose automatic saves only for writable grants without an opt-out', async () => {
+  const { auth } = authFixture();
+  const { client } = tableFixture();
+  const request = endpoint(createGatewayHandler({ apiId: 'workspace', apiDomain, hosted: {
+    ...auth, agentSetup: agentSetupReceipts(client, 'receipts'), store: subject => new DynamoStore(client, 'fixture', subject),
+    user: req => req.headers.cookie === 'fixture=owner' ? user : null,
+  } }));
+  for (const [permission, autoSave, expected] of [
+    ['write', undefined, true], ['edit', undefined, true], ['write', true, true], ['edit', false, false], ['read', true, false],
+  ]) {
+    const id = randomUUID(), proof = 'x'.repeat(43), hash = createHash('sha256').update(proof).digest('hex');
+    const approved = await request('/api/agent-setup/approve', { method: 'POST', requestOrigin: origin, browser: 'fixture=owner',
+      body: { id, hash, deadline: Date.now() + 900_000, client: 'agent', session: true, profileId: work, permission, autoSave } });
+    assert.equal(approved.status, 204);
+    const call = await request('/mcp', { method: 'POST', token: 'mz_' + user.id + '.' + id + '.' + proof,
+      body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } });
+    assert.equal(call.status, 200);
+    const names = call.data.result.tools.map(tool => tool.name);
+    assert.equal(names.includes('auto_save_memory'), expected, `${permission} with autoSave=${autoSave}`);
+    assert.equal(names.includes('remember'), permission !== 'read');
+  }
 });
 
 test('hosted context returns current notes only inside the chosen project and grant', async () => {

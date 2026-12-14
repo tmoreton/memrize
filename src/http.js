@@ -124,6 +124,7 @@ const emailStart = z.strictObject({ email, agent: z.strictObject({
 }).refine(validSessionMode, 'A generic assistant needs a temporary session.').optional() });
 const agentApproval = z.strictObject({
   ...agentRequestFields, profileId: id, permission: grantInput.shape.permission, requestedProfile: profileInput.shape.name.optional(),
+  autoSave: grantInput.shape.autoSave,
 }).refine(validSessionMode, 'A generic assistant needs a temporary session.');
 const empty = z.object({});
 const listOptions = z.object({
@@ -718,7 +719,7 @@ export function createApp(defaultStore, { hosted } = {}) {
           (!input.requestedProfile || input.requestedProfile.toLowerCase() === profile.name.toLowerCase()), 403, 'Choose the requested account and profile.');
         const label = agentClientNames[input.client] + (input.session ? ' session · ' : ' · ') + profile.name;
         const expiresAt = now + (input.session ? 60 * 60_000 : GRANT_MS);
-        const grant = { ...input, label, autoSave: false, authentication: 'token' };
+        const grant = { ...input, label, authentication: 'token' };
         if (hosted) {
           assert(hosted.agentSetup, 404, 'This workspace requires a setup command from Agent connections.');
           const receipt = hosted.agentSetup.write(input.id, input.hash, user.id, digest(user.email.toLowerCase()), input.deadline);

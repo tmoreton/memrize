@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -69,11 +70,11 @@ else:
     const profile = store.profiles(user.id).find(p => p.name === 'Work');
     return { id: user.id, email, cookie, profile };
   }
-  async function approve(request, user, permission) {
+  async function approve(request, user, permission, autoSave) {
     const res = await fetch(origin + '/api/agent-setup/approve', { method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: 'memory_session=' + user.cookie, Origin: origin },
       body: JSON.stringify({ client: request.client, id: request.id, hash: request.hash, deadline: request.deadline,
-        account: request.account, requestedProfile: request.profile, profileId: user.profile.id, permission }),
+        account: request.account, requestedProfile: request.profile, profileId: user.profile.id, permission, autoSave }),
     });
     assert.equal(res.status, 204);
   }
@@ -95,6 +96,20 @@ else:
   }
   return { run, approve, account, installed, legacyCache, store };
 }
+
+test('direct approvals default auto-save on for writable grants and preserve each choice', async t => {
+  const { approve, account, store } = await nativeSetup(t);
+  const user = account('approval@example.test');
+  for (const [permission, autoSave, expected] of [
+    ['write', undefined, true], ['edit', undefined, true], ['write', true, true], ['write', false, false], ['read', true, false],
+  ]) {
+    const request = { client: 'claude', id: randomUUID(), hash: digest(token()), deadline: Date.now() + 900_000 };
+    await approve(request, user, permission, autoSave);
+    const grant = store.grant(request.hash, Date.now());
+    assert.equal(grant.permission, permission);
+    assert.equal(grant.autoSave, Number(expected), `${permission} with autoSave=${autoSave}`);
+  }
+});
 
 test('native setups without a named account require their own approval and can finish out of order', async t => {
   const { run, approve, account, installed, legacyCache } = await nativeSetup(t);
