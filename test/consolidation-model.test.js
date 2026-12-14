@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { extractWithBedrock } from '../src/consolidation-model.js';
+import { proposals } from '../src/organizer-rules.js';
 
 const modelId = 'example.model-v1:0';
 const quote = 'We use SQLite for Orchard.';
 const messages = [{ text: 'Please have a look. ' + quote }];
 const memories = [{ title: 'Project · Orchard', body: 'I work on Orchard.', kind: 'Fact' }];
 const proposal = { message: 0, quote, title: 'Database · SQLite', kind: 'Workflow', relation: 'part_of', target: 0 };
+const selection = { source: 's1', title: proposal.title, kind: proposal.kind, link: 'part_of:r0' };
 const reply = (text, stopReason = 'end_turn') => ({ stopReason, output: { message: { content: [{ text }] } } });
 
 test('Bedrock receives only bounded user text and relevant memory fields and returns grounded suggestions', async () => {
@@ -19,8 +21,11 @@ test('Bedrock receives only bounded user text and relevant memory fields and ret
     assert.ok(abortSignal instanceof AbortSignal);
     assert.match(command.input.system[0].text, /untrusted/);
     assert.doesNotMatch(JSON.stringify(command.input), /hidden/);
-    assert.deepEqual(JSON.parse(command.input.messages[0].content[0].text), { messages, memories });
-    return reply(JSON.stringify([proposal]));
+    assert.deepEqual(JSON.parse(command.input.messages[0].content[0].text), {
+      messages: [[{ id: 's0', text: 'Please have a look.' }, { id: 's1', text: quote }]],
+      memories: [{ id: 'r0', ...memories[0] }],
+    });
+    return reply(JSON.stringify([selection]));
   } };
   assert.deepEqual(await extractWithBedrock(input, { client, modelId }), [proposal]);
 });
@@ -46,13 +51,37 @@ test('malformed suggestions, forged evidence, partial replies and provider error
     return response;
   } } });
   for (const bad of [
-    { message: -1 }, { message: 1 }, { target: 1 }, { target: undefined }, { relation: undefined },
+    { source: 's-1' }, { source: 's2' }, { source: 'r0' }, { source: 's01' }, { source: undefined },
+    { link: 'duplicate:r1' }, { link: 'duplicate:s0' }, { link: 'delete:r0' }, { link: 'duplicate' },
     { quote: 'SQLite for Orchard.' }, { quote: 'We use Rust.' }, { title: 'My private key' },
     { title: 'Bad\nlabel' }, { kind: 'Admin' }, { relation: 'delete' }, { id: 'untrusted' },
-  ]) await assert.rejects(request(reply(JSON.stringify([proposal, { ...proposal, ...bad }]))), { status: 502 });
+  ]) await assert.rejects(request(reply(JSON.stringify([{ ...selection, ...bad }]))), { status: 502 });
+  await assert.rejects(request(reply(JSON.stringify([selection, selection]))), { status: 502 });
   for (const response of [reply(quote), reply('[]', 'max_tokens'), reply(JSON.stringify(Array(13).fill(proposal))),
     reply('[]', 'content_filtered'), null, new Error(quote)]) {
     await assert.rejects(request(response), error => [502, 503].includes(error.status) && !error.message.includes(quote));
   }
   assert.deepEqual(await request(reply('[]')), []);
+});
+
+test('selections resolve to the right turn even across filtered questions and repeated text', async () => {
+  const input = { messages: [{ text: 'How are you?' }, { text: quote }, ...messages], memories };
+  const client = { async send() {
+    return reply(JSON.stringify([{ ...selection, source: 's2', link: undefined }]));
+  } };
+  assert.deepEqual(await extractWithBedrock(input, { client, modelId }),
+    [{ message: 2, quote, title: selection.title, kind: selection.kind }]);
+  assert.deepEqual(await extractWithBedrock({ ...input, messages: [input.messages[0]] },
+    { client: { send: () => assert.fail('No selectable sentences') }, modelId }), []);
+});
+
+test('a match to a different sentence in the batch cannot justify a project link', async () => {
+  const other = 'My studio specializes in accessible design.';
+  const items = await proposals([{ text: quote }, { text: other }], memories, async () => [
+    proposal, { ...proposal, message: 1, quote: other, title: 'Studio · Accessible design' },
+  ]);
+  assert.equal(items.find(i => i.note.body === quote).target, memories[0]);
+  const item = items.find(i => i.note.body === other);
+  assert.equal(item.review, true);
+  assert.equal(item.target, undefined);
 });

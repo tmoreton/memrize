@@ -68,7 +68,15 @@ export async function proposals(messages, rows, extract) {
       const { quote: body, title, kind, relation, target } = claim;
       if (!safeText(body) || !safeText(title) || !m.text.split(/(?<=[.!?])\s+|[\r\n]+/u).some(s => s.trim() === body)) continue;
       const item = quotes.get(body) ?? { note: { ...source, body, title, kind }, review: true };
-      if (relation && context[target]) Object.assign(item, { relation, target: context[target] });
+      // A prior memory can be relevant to a different sentence in this
+      // batch. Require overlap with this specific claim before suggesting a link.
+      if (relation && context[target]) {
+        const prior = context[target];
+        const terms = keywords(prior.title + ' ' + prior.body);
+        if ([...keywords(body + ' ' + title)].some(word => terms.has(word))) {
+          Object.assign(item, { relation, target: prior });
+        }
+      }
       quotes.set(body, item);
     }
     result.push(...quotes.values());
