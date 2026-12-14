@@ -74,11 +74,18 @@ const properties = new Map([
   ['edit', ['edit', 'editor', 'editing', 'edited']],
   ['onboarding', ['onboarding', 'onboard', 'orientation', 'getting started', 'get started']],
   ['retention', ['retention', 'retain', 'retained', 'keep', 'kept', 'store', 'stored']],
-  ['location', ['location', 'store', 'stored', 'save', 'saved', 'keep', 'kept', 'storage']],
+  ['location', ['location', 'store', 'stored', 'save', 'saved', 'keep', 'kept', 'storage', 'folder', 'path']],
 ]);
 const memoryAliases = new Map([
   ...aliases, ...properties,
   ['retained-snapshot', ['snapshot', 'backup']],
+]);
+// These longer forms share the indexed prefix. Keep ordinary prefix
+// completion for a keyword like "auth" but avoid matching "author" in a question.
+const questionAliases = new Map([
+  ...memoryAliases,
+  ['config', ['config', 'configuration']],
+  ['auth', ['auth', 'authentication', 'authorization']],
 ]);
 const memoryPhrases = new Set([...memoryAliases.values()].flat().filter(term => term.includes(' ')));
 const timePeriod = /\b(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?|forever|indefinitely|until)\b/iu;
@@ -136,8 +143,10 @@ function memoryQuestion(topic) {
   const storage = /\b(?:keep|kept|retain|retained|store|stored)\b/iu;
   if (duration.test(text) && storage.test(text)) {
     text = text.replace(duration, 'retention').replace(storage, ' ');
-  } else if (/\bwhere (?:do|does|did|can|could|will|would|should)\b|\bwhere\b.*\b(?:kept|stored|saved)\b/iu.test(text)) {
-    text = text.replace(/\b(?:keep|kept|store|stored|save|saved)\b/iu, 'location');
+  } else if (/\bwhere\b/iu.test(text)) {
+    // Restrict active verbs to their verb slot so "app store link" stays intact.
+    text = text.replace(/\b(?:kept|stored|saved)\b/iu, 'location')
+      .replace(/\b(where (?:do|does|did|can|could|will|would|should) (?:the )?\w+) (?:keep|store|save)\b/iu, '$1 location');
   }
   if (/\bretention\b/iu.test(text)) {
     text = text.replace(/\b(?:policy|period)\b/iu, ' ');
@@ -200,11 +209,22 @@ export function lexicalMinimum(terms) {
 function questionAction(tokens, terms) {
   const [lead, verb, pronoun, operation] = tokens;
   const action = lead === 'who' ? verb
-    : lead === 'where' && ['do', 'did', 'should', 'can'].includes(verb)
+    : lead === 'where' && ['do', 'did', 'should', 'can', 'could', 'will', 'would'].includes(verb)
       && ['i', 'we', 'you'].includes(pronoun) ? operation : null;
   if (!action || filler.has(action) || terms.length < 2 || singular(action) !== terms[0]
       || properties.has(terms[0])) return null;
   return { term: terms[0], inflected: lead === 'who' && action !== terms[0] && !aliases.has(terms[0]) ? action : null };
+}
+
+function verbMatch(tokens, action) {
+  if (action === 'own' && tokens.includes('ownership')) return true;
+  const progressive = action.replace(/e$/u, '') + 'ing';
+  const suffix = action.endsWith('e') ? /^(?:r|d)$/u : /^(?:er|or|ed)$/u;
+  return tokens.some((word, i) => {
+    // "Lee is training the team" identifies a person. "Team training" alone doesn't.
+    if (word === progressive) return /^(?:am|is|are|was|were|been)$/u.test(tokens[i - 1]);
+    return word.startsWith(action) && suffix.test(word.slice(action.length));
+  });
 }
 
 function supportsAction({ term, inflected }, title, body) {
@@ -212,7 +232,7 @@ function supportsAction({ term, inflected }, title, body) {
   // in "the pressure gauge". Accept the full verb or a bare verb with
   // an object, including instructions and plural subjects. A following
   // copula, as in "the light meter is", also indicates a noun.
-  return [title, body].some(tokens => tokens.includes(inflected) || tokens.some((word, i) =>
+  return [title, body].some(tokens => tokens.includes(inflected) || verbMatch(tokens, term) || tokens.some((word, i) =>
     word === term && i + 1 < tokens.length
       && !['a', 'an', 'the', 'its', 'our', 'my'].includes(tokens[i - 1])
       && !['is', 'are', 'was', 'were'].includes(tokens[i + 1])));
@@ -227,11 +247,9 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
   const action = questionAction(queryWords, terms);
   const subjects = terms.filter(term => !properties.has(term) && term !== action?.term);
   const minimumSubject = lexicalMinimum(subjects);
-  const vocabulary = subjects.length ? memoryAliases : aliases;
-  // Prefix completion is useful while typing a keyword. In a question it
-  // lets "edition" stand in for the action "edit".
-  const prefixes = !/^(?:who|what|which|when|where|why|how)\b|\?\s*$/iu.test(query.trim());
-  const required = terms.filter(term => term === action?.term || properties.has(term) || phraseConcept(term));
+  const question = /^(?:who|what|which|when|where|why|how)\b|\?\s*$/iu.test(query.trim());
+  const vocabulary = !subjects.length ? aliases : question ? questionAliases : memoryAliases;
+  const required = terms.filter(term => properties.has(term) || phraseConcept(term) || term === action?.term);
   const now = Date.now();
   function relevance(row) {
     if (!recallEligible(row, historical)) return 0;
@@ -257,8 +275,15 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
         if (term === 'retention' && !timePeriod.test(row.title + ' ' + row.body)) continue;
         if (variants.some(word => title.includes(word))) score = 4;
         else if (variants.some(word => body.includes(word))) score = 3;
-      } else if (prefixes && title.some(word => word.startsWith(term))) score = 2;
-      else if (prefixes && body.some(word => word.startsWith(term))) score = 1;
+        else if (term === 'location' && /\b(?:is|are) (?:in|on|at)\b/iu.test(row.body)) score = 3;
+      }
+      if (!score && term === action?.term) {
+        if (verbMatch(title, term)) score = 4;
+        else if (verbMatch(body, term)) score = 3;
+      } else if (!question && !score && !variants) {
+        if (title.some(word => word.startsWith(term))) score = 2;
+        else if (body.some(word => word.startsWith(term))) score = 1;
+      }
       if (score) {
         matched++;
         if (required.includes(term)) requiredHits++;
@@ -266,11 +291,13 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
       }
       quality += score;
     }
-    const lexical = matched > 0 && matched >= lexicalMinimum(terms) && subjectHits >= minimumSubject
-      && requiredHits === required.length && (!action?.inflected || supportsAction(action, titleWords, bodyWords));
+    const focused = subjectHits >= minimumSubject && requiredHits === required.length
+      && (!action?.inflected || supportsAction(action, titleWords, bodyWords));
+    const lexical = matched > 0 && matched >= lexicalMinimum(terms) && focused;
     const cosine = Math.min(1, Math.max(0, similarity(row) || 0));
     const exactTitle = queryWords.length > 0 && queryWords.join(' ') === titleWords.join(' ');
-    if (!exactTitle && !lexical && cosine < (quality >= 3 ? corroboratedThreshold : semanticThreshold)) return 0;
+    const corroborated = quality >= 3 && (!question || focused);
+    if (!exactTitle && !lexical && cosine < (corroborated ? corroboratedThreshold : semanticThreshold)) return 0;
     let phraseBonus = 0;
     const titlePhrase = ' ' + titleWords.join(' ') + ' ';
     if (phrase && (titlePhrase.includes(phrase) || (titleWords.length > 1 && phrase.includes(titlePhrase)))) phraseBonus = 2;
