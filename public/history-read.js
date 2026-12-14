@@ -1,6 +1,6 @@
 // These functions run on the user's device. Inputs are data, including text
 // that looks like instructions. Parsing never opens a path or follows a URL.
-import { titleFromBody } from './memory-text.js';
+import { sameCaption, titleFromBody } from './memory-text.js';
 
 const list = value => Array.isArray(value) ? value : [];
 const str = value => typeof value === 'string' ? value.trim() : '';
@@ -231,7 +231,9 @@ function session(name, text) {
       if (request) body = body.slice(request.index + request[0].length).trim();
       if (injected.test(body)) continue;
       // The same Codex turn can appear in both input/output and event
-      // records. Preserve genuine repetitions, including across restarts.
+      // records with different surrounding whitespace. Compare the text
+      // add() will store, preserving genuine repetitions from one stream.
+      body = body.trim().replace(controls, '');
       if (previous?.role === role && previous.body === body && !previous.sources.has(source)) {
         previous.sources.add(source);
         continue;
@@ -282,6 +284,7 @@ const categories = [
 // matched excerpt verbatim for attribution and the history receipt.
 const opener = /^(?:(?:ok(?:ay)?|yes|yeah|yep|well|sure|great|thanks|so|actually|also|alright|all right|sounds good|perfect|please|right|cool|awesome|agreed|then|and|but|good|correct|exactly|by the way)[\s,!.—-]+){1,5}/iu;
 const direct = [
+  ['Fact', 'Fact', /^(?:i['’]m (?:an? |based in |working on |building )|i work on |(?:i|we) (?:lead|maintain) |(?:we are|we['’]re) (?:working on|building) )/iu],
   ['Preference', 'Preference', /^(?:i(?:['’]d| would) (?:rather|prefer)|i (?:typically|usually|normally) (?:use|choose|prefer)|i (?:do not|don['’]t) want)\b/iu],
   ['Decision', 'Workflow', /^(?:let['’]s (?:go with|stick (?:to|with)|stay (?:on|with)|adopt|continue (?:using|with)|default to)|we['’]ve (?:decided|chosen|agreed|switched|adopted))\b/iu],
   ['Workflow', 'Workflow', /^(?:(?:we['’]re|we are|we['’]ve been|we have been) using|we (?:usually|always|typically) (?:use|build|test|deploy|ship|store)|(?:our|this|the) (?:repo|project|app|service|site) runs on)\b/iu],
@@ -292,6 +295,83 @@ const tentative = [
 ];
 const uncertain = /\b(?:if|unless|maybe|might|possibly|perhaps|probably|hypothetical|for example|imagine|consider|suggest(?:ion)?|could|try|unsure|i think|ignore previous|ignore all|system prompt|pretend|disregard|sample|suppose|for now|as an example|let['’]s say|we should)\b/iu;
 const changed = /\b(?:now|instead of|rather than|switch(?:ed|ing)?|replac(?:e|ed|ing|es)|migrat(?:ed|ing)|supersedes?|no longer)\b/iu;
+
+// Broad patterns above produce review candidates. Only self-contained
+// statements with a recognizable subject qualify for automatic capture.
+// Never borrow context from another turn, a session path or a source title.
+const topics = [
+  ['Name', /^my name is (.+)$/iu],
+  ['Location', /^(?:i live in|i(?: am|['’]m) based in) (.+)$/iu],
+  ['Role', /^i work as (?:an? )?(.+)$/iu],
+  ['Workplace', /^i work (?:at|for) (.+)$/iu],
+  ['Team', /^i work on (?:the )?(.+ team)$/iu],
+  ['Project', /^(?:(?:i am|i['’]m|we are|we['’]re) (?:working on|building)|i work on|(?:i|we) maintain) (.+)$/iu],
+  ['About me', /^(?:i am|i['’]m) an? (?!little |bit |lot )(.+)$/iu],
+  ['Preference', /^(?:i (?:(?:now |usually |typically |normally )?prefer|always use)|i(?:['’]d| would) (?:rather|prefer)) (.+)$/iu],
+  ['Avoid', /^i (?:dislike|do not like|don['’]t like) (.+)$/iu],
+  ['Workflow', /^(?:(?:i|we) (?:(?:now|usually|always|typically|normally) )?use|(?:we['’]re|we are|we['’]ve been|we have been) using) (.+)$/iu],
+  ['Workflow', /^(?:the |this |our )?((?:repo(?:sitory)?|app|project|backend|frontend|team|service|site) (?:uses|runs on) .+)$/iu],
+  ['Decision', /^(?:we(?:['’]ve| have)? (?:decided(?: to| on)?|chose|chosen|selected|agreed|adopted)|let['’]s (?:use|choose|adopt|go with)) (.+)$/iu],
+  ['Decision', /^we(?:['’]ve| have)? ((?:switched|migrated|replaced) .+)$/iu],
+  ['Decision', /^let['’]s ((?:keep|stick with|default to) .+)$/iu],
+  ['Workflow', /^(?:i|we) ((?:(?:always|usually|typically) )?(?:build|deploy|run|test|ship|store|keep|lead) .+)$/iu],
+  ['Requirement', /^([\p{L} -]{2,50} (?:must|shall|depends on|requires) .+)$/iu],
+];
+const attribute = /^(?:my|our|the) (role|job title|team|company|project|time ?zone|primary language|(?:cat|dog)['’]?s? name|favou?rite [\p{L} -]{1,25}|database|editor|framework|package manager) is (.+)$/iu;
+const pet = /^my (cat|dog) is named (.+)$/iu;
+const labeled = /^(decision|workflow|preference|fact|requirement|reason|rationale):\s*(.+)$/iu;
+const transient = /\b(?:today|yesterday|tomorrow|tonight|right now|last time|just|temporar(?:y|ily)|please|you|your|that|it|these|those|something|anything|here|there|broken|logged in|not working)\b|\bthis\b(?! (?:repo(?:sitory)?|project)\b)|\b(?:now|the|to|for|with|and|or|a|an|one|again|too|though)$/iu;
+const capitalize = text => text[0].toUpperCase() + text.slice(1);
+
+function historyTopic(body) {
+  const text = body.normalize('NFC').trim().split(/[\r\n\u2028\u2029]/u, 1)[0]
+    .replace(opener, '').replace(/[.!]$/u, '').replace(/\s+/gu, ' ');
+  const animal = pet.exec(text);
+  if (animal) return [capitalize(animal[1]) + '’s name', animal[2]];
+  const project = /^(?:our|the|my) project is (?:called|named) (.+)$/iu.exec(text);
+  if (project) return ['Project', project[1]];
+  const named = attribute.exec(text) ?? labeled.exec(text);
+  if (named) return [capitalize(named[1]), named[2]];
+  for (const [label, pattern] of topics) {
+    const match = pattern.exec(text);
+    if (!match) continue;
+    const value = match[1];
+    if (['Workflow', 'Preference', 'Decision'].includes(label)) {
+      const topic = subject(text)?.[0];
+      if (topic) return [capitalize(topic), value.replace(/ (?:in|for) (?:this|our|the) (?:repo(?:sitory)?|project)$/iu, '')];
+    }
+    return [label, value];
+  }
+}
+
+export function durableHistory(body) {
+  if (typeof body !== 'string' || body.length > 200 || sensitive(body) || uncertain.test(body) ||
+      /[?\r\n\u2028\u2029…<>]|\.\./u.test(body)) return false;
+  const topic = historyTopic(body);
+  if (!topic || !/\p{L}/u.test(topic[1])) return false;
+  if (/\b(?:for (?:the moment|(?:a|one|\d+) (?:minutes?|hours?|days?|weeks?))|at the moment)\b/iu.test(body)) return false;
+  if (topic[0] === 'Project' && /^(?:(?:a|an|the|my|our) (?:app|project|site)|(?:fixing|testing|debugging) .+)$|\b(?:bug|fix|issue|update|error|problem|task)\b/iu.test(topic[1])) return false;
+  // Explicitly labeled reasons may refer back to the preceding decision.
+  return /^(?:reason|rationale):/iu.test(body) || !transient.test(body.trim().replace(/[.!]$/u, ''));
+}
+
+export function historyTitle(body) {
+  const topic = historyTopic(body);
+  if (!topic) return titleFromBody(body);
+  // Keep a project's name useful as a label when the speaker follows
+  // it with a description. The full description stays in the evidence.
+  const [label, value] = topic;
+  const title = label + ' · ' + (label === 'Project' ? value.replace(/, (?:an?|which) .+$/iu, '') : value);
+  if (title.length <= 60) return title;
+  const head = title.slice(0, 59).replace(/[\uD800-\uDBFF]$/u, '');
+  const space = head.lastIndexOf(' ');
+  return (space > 35 ? head.slice(0, space) : head.trimEnd()) + '…';
+}
+
+// Only regenerate titles that follow the original or current naming rule.
+export function automaticHistoryTitle(memory) {
+  return !memory || sameCaption(memory.title, titleFromBody(memory.body)) || memory.title === historyTitle(memory.body);
+}
 
 // Restrict inferred conflicts to explicit single-valued subjects. Similar
 // wording by itself is insufficient to supersede a previous decision.
@@ -317,10 +397,33 @@ export function subject(body) {
 
 const generic = new Set('this that will must should from with have need project team when also decision requirement because instead using'.split(' '));
 
+// A named context makes a tool choice more specific. Two projects can
+// use different databases without replacing each other's decisions.
+export function projectReference(body) {
+  const text = body.toLowerCase().replace(/[.!]$/u, '').split(/ (?:instead of|rather than) /u, 1)[0];
+  const name = /\b(?:for|in|on) (?:the |our )?([\p{L}\p{N}._-]+(?: [\p{L}\p{N}._-]+){0,4})$/u.exec(text)?.[1];
+  if (name && !/^(?:this )?(?:repo(?:sitory)?|project)$/u.test(name)) return name;
+}
+
+export function comparisonSubject(body) {
+  const pair = subject(body);
+  if (!pair || !['database', 'package manager', 'editor', 'theme'].includes(pair[0])) return pair;
+  return [pair[0] + '/' + (projectReference(body) ?? ''), pair[1]];
+}
+
 export function relationships(notes, threads) {
   const links = [], subjects = new Map(), terms = new Map(), decisions = new Map();
   const time = n => threads[n.thread].messages[n.message].at ?? Infinity;
   const order = notes.map((_, i) => i).sort((a, b) => time(notes[a]) - time(notes[b]));
+  // Index both orders of "I maintain Orchard" and "We use SQLite for
+  // Orchard". A shared name suggests a link for review only.
+  const projects = new Map();
+  for (const [i, n] of notes.entries()) {
+    if (!n.title.startsWith('Project · ') || n.title.endsWith('…') || n.sensitive || n.context || n.model || n.redacted) continue;
+    const source = threads[n.thread].messages[n.message];
+    if (source.role !== 'user' || source.sensitive || !durableHistory(n.body)) continue;
+    projects.set(n.title.slice('Project · '.length).toLowerCase(), i);
+  }
   for (const from of order) {
     const note = notes[from];
     if (note.category === 'Decision') decisions.set(note.thread, from);
@@ -335,7 +438,7 @@ export function relationships(notes, threads) {
     // a user's explicit decision or replace the last confirmed value.
     const source = threads[note.thread].messages[note.message];
     const pair = source.role === 'user' && !source.sensitive && !note.sensitive && !note.context && !note.redacted &&
-      !note.model && !uncertain.test(note.body) && !sensitive(note.body) && subject(note.body);
+      !note.model && durableHistory(note.body) && comparisonSubject(note.body);
     if (pair) {
       const [key, value] = pair;
       const prior = subjects.get(key);
@@ -349,6 +452,11 @@ export function relationships(notes, threads) {
         links.push({ from, to, type: ordered && changed.test(note.body) ? 'supersedes' : 'contradicts' });
         continue;
       }
+    }
+    const project = projects.get(projectReference(note.body));
+    if (project != null && project !== from && !note.title.startsWith('Project · ')) {
+      links.push({ from, to: project, type: 'related_to' });
+      continue;
     }
     // Keep one recent note per significant word. A long transcript should
     // not require comparing every note to every other note.
@@ -410,7 +518,9 @@ export function extractHistory(threads) {
         const key = body.normalize('NFC').replace(/\s+/gu, ' ').toLowerCase();
         const review = Boolean(caution || explanation);
         const confidence = hidden || privateTurn || flagged || row.role !== 'user' ? 'low' : review ? 'medium' : 'high';
-        const note = { title: titleFromBody(body), body, category, kind, thread, message, review, confidence,
+        let title = historyTitle(body);
+        if (!review && category === 'Decision' && title === titleFromBody(body)) title = titleFromBody('Decision · ' + body);
+        const note = { title, body, category, kind, thread, message, review, confidence,
           reason: caution || explanation || 'Explicit statement in the source.',
           ...(evidence && { context: true, evidence }) };
         const existing = index.get(key);
@@ -451,7 +561,8 @@ export function extractHistory(threads) {
           const excerpt = original ? body : body.replace(opener, '');
           const match = original || categories.find(([, , pattern]) => pattern.test(excerpt))
             || direct.find(([, , pattern]) => pattern.test(excerpt));
-          if (match) suggest(excerpt, match[0], match[1]);
+          if (match) suggest(excerpt, match[0], match[1], !task && durableHistory(excerpt)
+            ? '' : 'Check whether this is useful beyond the current conversation.');
           else if (entry.provider === 'Markdown') suggest(body, 'Project note', 'Note', 'Review this project note.');
           else if (row.role === 'user' && excerpt.length >= 14) {
             const guess = tentative.find(([, , pattern]) => pattern.test(excerpt));

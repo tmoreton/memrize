@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseHistory, extractHistory, sensitive } from '../public/history-read.js';
+import { parseHistory, extractHistory, sensitive, durableHistory, historyTitle } from '../public/history-read.js';
 
 const stamp = '2025-09-01T13:10:01.123Z';
 const lines = rows => rows.map(row => JSON.stringify(row)).join('\n');
@@ -72,6 +72,19 @@ test('Codex rollout merges response and event representations, ignores setup ins
   assert.deepEqual(end.messages.map(m => m.text), ['We use pnpm for this repo.', 'guide.md', 'Done.', 'Next task']);
   assert.equal(end.messages[1].files[0].name, 'guide.md');
   assert.ok(!JSON.stringify(end).includes('private'));
+});
+
+test('Codex compares trimmed event and response text while retaining genuine repeated turns', () => {
+  const message = 'I prefer a dark theme.';
+  const event = { type: 'event_msg', payload: { type: 'user_message', message } };
+  const response = { type: 'response_item', payload: { type: 'message', role: 'user',
+    content: [{ type: 'input_text', text: '  ' + message + '\n' }] } };
+  for (const [first, second] of [[event, response], [response, event]]) {
+    const [session] = parseHistory('session.jsonl', lines([first, second, first, second, first]));
+    assert.deepEqual(session.messages.map(m => [m.key, m.text]), [['0', message], ['2', message], ['4', message]]);
+    const [repeat] = parseHistory('session.jsonl', lines([first, first]));
+    assert.equal(repeat.messages.length, 2);
+  }
 });
 
 test('Claude Code supports text arrays, session identity, prompt file references and structured tool paths', () => {
@@ -181,10 +194,34 @@ test('a new confirmation of an earlier statement stays eligible after a sync bas
   assert.equal(notes[0].message, 2);
 });
 
+test('history titles describe the person, project or practice while note bodies keep their exact evidence', () => {
+  const entries = [
+    ['My name is Robin.', 'Name · Robin'],
+    ['I work as a product designer.', 'Role · product designer'],
+    ['I work at Harbor Labs.', 'Workplace · Harbor Labs'],
+    ['I’m working on Orchard, a billing service.', 'Project · Orchard'],
+    ['We maintain Trailhead.', 'Project · Trailhead'],
+    ['I prefer short reports.', 'Preference · short reports'],
+    ['We chose SQLite for Orchard.', 'Database · SQLite for Orchard'],
+    ['We use pnpm for this repo.', 'Package manager · pnpm'],
+    ['My dog is named Clover.', 'Dog’s name · Clover'],
+  ];
+  const { notes } = extractHistory(claude(...entries.map(([body]) => body)));
+  assert.deepEqual(notes.map(n => [n.body, n.title]), entries);
+  for (const n of notes) {
+    assert.ok(durableHistory(n.body) && !n.review && n.confidence === 'high', n.body);
+    assert.equal(historyTitle(n.body), n.title);
+  }
+  const body = 'I prefer ' + '🌿'.repeat(35) + ' in reports.';
+  const title = historyTitle(body);
+  assert.ok(title.length <= 60 && title.endsWith('…') && title.isWellFormed());
+});
+
 test('explicit decisions retain the requested passage and connect to a directly supplied rationale', () => {
   const threads = claude('Remember this decision: Ship on Wednesday.\nReason: Staff coverage starts then.');
   const { notes, links } = extractHistory(threads);
   assert.deepEqual(notes.map(n => n.body), ['Ship on Wednesday.', 'Reason: Staff coverage starts then.']);
+  assert.equal(notes[0].title, 'Decision · Ship on Wednesday.');
   assert.deepEqual(links, [{ from: 0, to: 1, type: 'decided_because' }]);
   const markdown = parseHistory('AGENTS.md', '~~~\n\nWe use Python.\n\n~~~\n\nWe use Go.');
   assert.deepEqual(extractHistory(markdown).notes.map(n => n.body), ['We use Go.']);

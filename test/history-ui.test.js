@@ -69,6 +69,18 @@ test('merging stages one versioned update and resets affected link approvals', (
   assert.equal(other.selected, false);
 });
 
+test('editing regenerates topic titles for both legacy and current automatic merge captions', () => {
+  for (const title of [record.body, 'Database · PostgreSQL']) {
+    const saved = { ...record, title };
+    const data = bundle([{ body: 'We chose SQLite.' }]);
+    const [note] = data.notes;
+    stageEdit(data, note, 'We use SQLite for Orchard.', 'Workflow', [saved], saved);
+    assert.equal(note.title, 'Database · SQLite for Orchard');
+    assert.equal(saved.title, title);
+    assert.equal(note.merge, saved);
+  }
+});
+
 test('editing rejects sensitive text, duplicate notes and stale merges before changing selection', () => {
   const data = bundle([{ body: 'We use MySQL.' }, { body: 'A second suggestion.' }]);
   const [note] = data.notes;
@@ -82,7 +94,7 @@ test('editing rejects sensitive text, duplicate notes and stale merges before ch
   assert.equal(note.body, 'We use MySQL.');
   edit('I work on the support team.');
   assert.equal(note.kind, 'Fact');
-  assert.equal(note.title, note.body);
+  assert.equal(note.title, 'Team · support team');
   assert.equal(note.selected, true);
   assert.equal(note.edited, true);
   assert.equal(note.merge, undefined);

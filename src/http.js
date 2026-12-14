@@ -53,7 +53,7 @@ const assets = new Map([
   ...staticFiles('js', 'text/javascript', [
     'account', 'account-client', 'analytics', 'app', 'backup', 'chatgpt', 'connections',
     'discovery', 'email-link', 'files', 'guide-handoff', 'handoff', 'history-archive', 'history-plan',
-    'history-read', 'history-review', 'history-ui', 'landing', 'map-layout', 'memory-demo', 'memory-graph', 'memory-map',
+    'history-read', 'history-review', 'history-ui', 'landing', 'map-layout', 'map-overview', 'memory-demo', 'memory-graph', 'memory-map',
     'memory-network', 'memory-text', 'review-index', 'setup', 'site-tools', 'skill-bundle', 'sources', 'teams',
     'profiles', 'ui',
   ]),

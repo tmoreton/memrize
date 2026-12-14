@@ -7,8 +7,11 @@ export function propose(a, b) {
   if (retired(a)) return;
   const from = a.snippet;
   if (!b) {
-    if (!a.expired || a.status !== 'active') return;
-    return { key: a.signature, from, reason: 'Check the past date ' + a.expired, category: 'expired', priority: 50 };
+    if (a.status !== 'active') return;
+    if (a.expired) return { key: a.signature, from, reason: 'Check the past date ' + a.expired, category: 'expired', priority: 50 };
+    if (a.temporary && !a.neighbors.length) return { key: a.signature, from,
+      reason: 'This synced note may be temporary or unclear outside its conversation.', category: 'temporary', priority: 45 };
+    return;
   }
   const to = b.snippet;
   if (retired(b) || a.neighbors.includes(to.id) || b.neighbors.includes(from.id) || from.updatedAt < to.updatedAt) return;

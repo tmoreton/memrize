@@ -447,8 +447,9 @@ export class DynamoStore {
       TableName: this.table, ConsistentRead: true, Limit: graphPageSize,
       KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
       ExpressionAttributeValues: { ':pk': this.pk, ':prefix': memoryPrefix(profileId) },
-      ProjectionExpression: '#id, #title, #kind, #updatedAt, #status, #links',
-      ExpressionAttributeNames: { '#id': 'id', '#title': 'title', '#kind': 'kind', '#updatedAt': 'updatedAt', '#status': 'status', '#links': 'links' },
+      ProjectionExpression: '#id, #title, #kind, #updatedAt, #status, #links, #source, #label, #version',
+      ExpressionAttributeNames: { '#id': 'id', '#title': 'title', '#kind': 'kind', '#updatedAt': 'updatedAt',
+        '#status': 'status', '#links': 'links', '#source': 'source', '#label': 'sourceLabel', '#version': 'version' },
       ...(after ? { ExclusiveStartKey: this.key(memoryKey(profileId, after)) } : {}),
     }));
     return { items: (Items ?? []).map(graphNode), next: LastEvaluatedKey?.sk.slice(memoryPrefix(profileId).length) ?? null };

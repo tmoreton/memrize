@@ -25,6 +25,7 @@ test('review files contain no original paths, transcript, approval or mutation i
   const reopened = planHistory(await readHistoryFiles([new File([JSON.stringify(file)], 'review.json')]), 'files');
   assert.equal(reopened.mode, 'memories');
   assert.ok(reopened.bundle && reopened.notes.every(n => n.review && !n.selected && !n.merge && !n.duplicate));
+  assert.deepEqual(reopened.notes.map(n => n.title), ['Database · SQLite', 'Preference · blue']);
   assert.equal(reopened.threads[0].messages[1].at, 1003);
   for (const n of reopened.notes) n.selected = true;
   await applyHistory(reopened, () => assert.fail('Uploaded a review file automatically'), { sync: true });
@@ -125,4 +126,24 @@ test('local review requires no grant, confines sources and cannot replace an exi
   await assert.rejects(run(join(project, 'unsafe.json')));
   await assert.rejects(run(join(folder, 'unsafe.json'), '--apply'));
   assert.equal(await readFile(review, 'utf8'), json);
+});
+
+test('explicit project names suggest reviewable links in either order and scope conflicting decisions', () => {
+  const project = 'I maintain Orchard.', choice = 'We use SQLite for Orchard.';
+  for (const messages of [[choice, project], [project, choice]]) {
+    const plan = planHistory([source(...messages, 'We use PostgreSQL for billing.')]);
+    assert.ok(plan.notes.every(n => n.selected && !n.localConflict));
+    assert.deepEqual(plan.links.map(l => [l.from, l.to, l.type, l.selected]),
+      [[messages.indexOf(choice), messages.indexOf(project), 'related_to', false]]);
+  }
+  const other = saved('We use PostgreSQL for billing.');
+  const plan = planHistory([source(choice)]);
+  compareHistory(plan, [other, { ...saved(project, 'project'), title: 'Project · Orchard' }]);
+  assert.ok(plan.notes[0].selected);
+  assert.equal(plan.links.length, 1);
+  assert.equal(plan.links[0].existing.id, 'project');
+  assert.equal(plan.links[0].selected, false);
+  const same = planHistory([source('We use PostgreSQL for Orchard.', choice)]);
+  assert.equal(same.links[0].type, 'contradicts');
+  assert.ok(same.notes.every(n => !n.selected && n.review));
 });

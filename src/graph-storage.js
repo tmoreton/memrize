@@ -1,3 +1,5 @@
+import { isSyncedHistory } from '../public/memory-text.js';
+
 // Metadata has its own revision. Linking or pinning a memory must never change
 // the note's version, its timeline position or its embedding.
 export function graphFields({ status, links, graphVersion }, includeLinks = false, includeVersion = false) {
@@ -15,8 +17,10 @@ export function graphLinks(links = []) {
   return links.map(({ from, to, type }) => ({ from, to, type }));
 }
 
-export function graphNode({ id, title, kind, updatedAt, status = 'active', links }) {
-  return { id, title, kind, status, updatedAt, links: graphLinks(links) };
+export function graphNode(row) {
+  const { id, title, kind, updatedAt, status = 'active', links } = row;
+  return { id, title, kind, status, updatedAt, links: graphLinks(links),
+    ...(isSyncedHistory(row) && { synced: true }) };
 }
 
 function other(id, edge) {

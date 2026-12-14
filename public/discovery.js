@@ -1,4 +1,5 @@
 import { reviewIndex, usageSummary } from './review-index.js';
+import { sameCaption } from './memory-text.js';
 
 // A search result opens the cited revision or message in the existing viewer.
 export function discovery({ api, element: el, button, dialog, field, input, currentProfile, loadMemory, openFile, refreshList, dateLong }) {
@@ -105,6 +106,7 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
           ['conflict', 'Possible conflicts', proposals.filter(item => item.conflict)],
           ['flagged', 'Flagged conflicts', flagged],
           ['expired', 'Past dates', proposals.filter(item => item.category === 'expired')],
+          ['temporary', 'Temporary or unclear', proposals.filter(item => item.category === 'temporary')],
           ['related', 'Related memories', proposals.filter(item => item.category === 'related')],
           ['activity', 'Agent activity', history?.events ?? []],
           ['used', 'Opened or returned', usage.used],
@@ -113,7 +115,8 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
         ];
         const open = (row, caption = dateLong(row.updatedAt)) => el('button',
           { type: 'button', class: 'discovery-hit', click: () => loadMemory(row.id) },
-          el('small', {}, caption), el('strong', {}, row.title), el('span', {}, row.preview));
+          el('small', {}, caption), el('strong', {}, row.title),
+          ...(sameCaption(row.title, row.preview) ? [] : [el('span', {}, row.preview)]));
         function summary() {
           panel.replaceChildren(el('div', { class: 'health-heading' },
             el('strong', {}, count(notes.size, 'memory', 'memories') + ' · ' + usage.current.length + ' current'),
@@ -124,7 +127,8 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
             control.disabled = !rows.length;
             return control;
           };
-          panel.append(el('div', { class: 'health-grid' }, ...sections.slice(0, 6).map(tile)));
+          const activityStart = sections.findIndex(([key]) => key === 'activity');
+          panel.append(el('div', { class: 'health-grid' }, ...sections.slice(0, activityStart).map(tile)));
           if (limited) panel.append(hint('Showing up to 500 suggestions per category. Resolve or dismiss some to see more.'));
           if (hide.size) panel.append(button('Show dismissed suggestions', () => {
             localStorage.removeItem(hiddenKey());
@@ -136,7 +140,7 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
             const oldest = history.events.at(-1);
             panel.append(hint(oldest ? count(history.events.length - searches, 'open') + ' · ' + count(searches, 'result list') + ' since ' + dateLong(oldest.at)
               : 'No agent activity recorded for this profile yet.'),
-            el('div', { class: 'health-grid' }, ...sections.slice(6).map(tile)),
+            el('div', { class: 'health-grid' }, ...sections.slice(activityStart).map(tile)),
             hint('Memory counts cover the last ' + history.limit + ' recorded requests. Earlier reads may be missing. A result shows a preview. An open fetches the full memory.'));
           } else panel.append(hint('Could not load recent agent activity.'));
           panel.closest('dialog').scrollTop = 0;
@@ -186,7 +190,7 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
             actions.append(button('Link as related', () => apply('related_to')));
             if (item.conflict) actions.append(button('Flag conflict', () => apply('contradicts')));
             if (item.conflict || item.category === 'duplicate') actions.append(button('Replace older memory', () => apply('supersedes')));
-          } else actions.append(button('Archive expired fact', () => apply('archive')));
+          } else actions.append(button(item.category === 'expired' ? 'Archive expired fact' : 'Archive memory', () => apply('archive')));
           actions.append(button('Dismiss', () => apply('dismiss'), 'text-button'));
           return el('section', { class: 'review-pair' }, el('strong', {}, item.reason),
             open(item.from), ...(item.to ? [open(item.to)] : []), actions, error);
@@ -200,9 +204,11 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
           if (health) panel.append(button('Back to memory health', summary, 'text-button'));
           panel.append(el('strong', {}, label + ' · ' + rows.length), hint('Checked ' + count(examined, 'memory', 'memories') + ' in this profile.'));
           if (key === 'activity') panel.append(hint('Open a result list to see the matching memories. Previews show their current text.'));
-          const suggestions = ['all', 'duplicate', 'conflict', 'expired', 'related'].includes(key);
+          const suggestions = ['all', 'duplicate', 'conflict', 'expired', 'temporary', 'related'].includes(key);
           if (suggestions) {
-            panel.append(hint('Check the full text before acting. Replacing keeps the older memory for historical searches. Dismissals stay on this device.'));
+            panel.append(hint(key === 'temporary'
+              ? 'Open each note to check its context. You can restore archived memories by marking them active. Dismissals stay on this device.'
+              : 'Check the full text before acting. Replacing keeps the older memory for historical searches. Dismissals stay on this device.'));
             if (limited) panel.append(hint('Up to 500 suggestions per category. Resolve or dismiss some to see more.'));
             if (hide.size) panel.append(button('Show dismissed suggestions', () => {
               localStorage.removeItem(hiddenKey());

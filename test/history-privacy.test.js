@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { extractHistory, privacyReasons, redactForReview, sensitive } from '../public/history-read.js';
+import { durableHistory, extractHistory, privacyReasons, redactForReview, sensitive } from '../public/history-read.js';
 import { applyHistory, planHistory } from '../public/history-plan.js';
 
 const thread = (...input) => ({ title: 'Example chat', provider: 'Codex', key: 'session',
@@ -91,6 +91,29 @@ test('ambiguous requests, assistant claims and conflicting preferences require r
   assert.equal(conflicting.links[0].type, 'contradicts');
 });
 
+test('one-off turns remain available for manual review without creating memories or vetoing a standing choice', async () => {
+  const transient = ['I am logged in.', 'I have a preview installed.', 'We need to test the change.',
+    'I want a button on the left.', 'Next steps for the launch.', 'I like that.', 'I prefer the other one.',
+    'We use npm just for today.', 'I am working on debugging the issue.', 'Let’s go with the official one.',
+    'I am working on a bug fix.', 'I am working on my project.', 'I am working on an update.',
+    'I prefer blue for the moment.', 'I prefer dark mode for a minute.',
+    'We must do this now.', 'The project is broken.', 'TODO: Review the release notes.'];
+  const plan = planHistory([thread(...transient, 'We use pnpm for this project.')], 'conversations');
+  assert.deepEqual(plan.notes.filter(n => n.review && !n.selected).map(n => n.body), transient);
+  assert.ok(transient.every(text => !durableHistory(text)));
+  assert.equal(durableHistory('My name is qa@example.invalid.'), false);
+  assert.equal(durableHistory('I work at Harbor Labs.\nI also use Python.'), false);
+  // Even if selected for a manual import, these notes cannot enter a sync.
+  for (const n of plan.notes) n.selected = true;
+  const posts = [];
+  await applyHistory(plan, async p => {
+    posts.push(p);
+    return { added: 1, ids: ['project'] };
+  }, { sync: true });
+  assert.deepEqual(posts[0].notes.map(n => [n.title, n.body]), [['Package manager · pnpm', 'We use pnpm for this project.']]);
+  assert.deepEqual(posts[1].messages.map(m => m.text), [...transient, 'We use pnpm for this project.']);
+});
+
 test('a confirmed proposal records all three sources and can never be sent automatically', async () => {
   const answer = 'We could keep the backend and improve retrieval.';
   const plan = planHistory([thread('Which approach?', [answer], "Okay, let's do that.")]);
@@ -116,4 +139,26 @@ test('context extraction ignores excluded turns, multiple options and ambiguous 
   const hidden = thread('What database?', proposal, 'Yes.');
   hidden.messages[0].sensitive = true;
   assert.ok(!extractHistory([hidden]).notes.some(n => n.context));
+});
+
+test('only an included user statement with a saved note can title a generic coding session', async () => {
+  const original = 'Codex session · 2026-01-01T12:00Z';
+  async function title({ name = original, includeMessage = true, includeNote = true, id = 'saved' } = {}) {
+    const input = thread('My name is Avery.', 'I need a test.', 'I have a question.');
+    input.title = name;
+    const plan = planHistory([input], 'conversations');
+    plan.threads[0].messages[0].selected = includeMessage;
+    plan.notes[0].selected = includeNote;
+    const posts = [];
+    await applyHistory(plan, async body => {
+      posts.push(body);
+      return { added: 1, ids: [id] };
+    }, { sync: true });
+    return posts.find(p => p.action === 'messages').title;
+  }
+  assert.equal(await title(), 'Name · Avery · Codex');
+  assert.equal(await title({ includeMessage: false }), original);
+  assert.equal(await title({ includeNote: false }), original);
+  assert.equal(await title({ id: null }), original);
+  assert.equal(await title({ name: 'Design meeting' }), 'Design meeting');
 });

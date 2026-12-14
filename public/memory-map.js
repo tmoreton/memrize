@@ -33,7 +33,8 @@ export function memoryMap(root, open) {
     const { nodes, edges } = graph;
     const unchanged = !reset && previous?.nodes.length === nodes.length && previous.nodes.every((n, i) =>
       n.row.id === nodes[i].row.id && n.row.updatedAt === nodes[i].row.updatedAt &&
-      n.row.status === nodes[i].row.status && JSON.stringify(n.row.links) === JSON.stringify(nodes[i].row.links));
+      n.row.status === nodes[i].row.status && n.row.title === nodes[i].row.title &&
+      JSON.stringify(n.row.links) === JSON.stringify(nodes[i].row.links));
     if (unchanged) {
       graph = previous;
       return;
@@ -59,7 +60,19 @@ export function memoryMap(root, open) {
       dot.textContent = ({ pinned: '✦', conflicting: '!', superseded: '−' })[row.status] ?? '';
       const label = document.createElement('span');
       label.className = 'map-label';
-      label.textContent = row.title;
+      const parts = !row.resource && row.kind !== 'Skill' && /^([^·]{1,26}) · (.+)$/u.exec(row.title);
+      const measure = text => ctx?.measureText(text).width ?? Array.from(text).length * 7.5;
+      if (parts) {
+        const topic = document.createElement('small');
+        topic.textContent = parts[1];
+        label.append(topic, parts[2]);
+        n.labelWidth = 16 + Math.max(measure(parts[1]), measure(parts[2]));
+        n.halfHeight = 19;
+      } else {
+        label.textContent = row.title;
+        n.labelWidth = 14 + measure(row.title);
+        n.halfHeight = 12;
+      }
       const relation = document.createElement('span');
       relation.className = 'map-relation';
       button.append(dot, label, relation);
@@ -84,7 +97,6 @@ export function memoryMap(root, open) {
       button.addEventListener('blur', () => { if (highlighted === n) highlight(null); });
       n.button = button;
       n.relation = relation;
-      n.labelWidth = 14 + (ctx?.measureText(row.title).width ?? Array.from(row.title).length * 7.5);
       n.radius = Math.min(19, 5.5 + n.score * 1.8);
     }
     layer.replaceChildren(...nodes.map(n => n.button));
@@ -133,23 +145,25 @@ export function memoryMap(root, open) {
       points.get(key).push(n);
     }
     function spaceForLabel(box, node) {
-      if (box.y < 12 || box.y > height - 12 || boxes.some(b =>
-        Math.abs(b.x - box.x) < b.half + box.half && Math.abs(b.y - box.y) < 24)) return false;
-      for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) {
+      if (box.y < box.halfHeight || box.y > height - box.halfHeight || boxes.some(b =>
+        Math.abs(b.x - box.x) < b.half + box.half && Math.abs(b.y - box.y) < b.halfHeight + box.halfHeight)) return false;
+      for (let x = -2; x <= 2; x++) for (let y = -1; y <= 1; y++) {
         for (const other of points.get(cell(box.x + x * 110, box.y + y * 48)) ?? []) {
           if (node === other) continue;
           const pad = other.r + (other.row.status === 'pinned' ? 10 : 5);
-          if (Math.abs(box.x - other.px) < box.half + pad && Math.abs(box.y - other.py) < 12 + pad) return false;
+          if (Math.abs(box.x - other.px) < box.half + pad && Math.abs(box.y - other.py) < box.halfHeight + pad) return false;
         }
       }
       return true;
     }
     for (const n of graph.nodes) {
-      const labelWidth = Math.min(width < 530 ? 112 : 164, n.labelWidth);
+      const limit = n.halfHeight > 12 ? (width < 530 ? 138 : 220) : (width < 530 ? 112 : 164);
+      n.button.style.setProperty('--label-limit', limit + 'px');
+      const labelWidth = Math.min(limit, n.labelWidth);
       const center = clamp(n.px, labelWidth / 2 + 4, width - labelWidth / 2 - 4);
       const onScreen = n.px > 0 && n.px < width && n.py > 0 && n.py < height;
       // At overview scale, give scarce label space to the most important notes.
-      const distance = n.r + (n.row.status === 'pinned' ? 23 : 20);
+      const distance = n.r + (n.row.status === 'pinned' ? 11 : 8) + n.halfHeight;
       const half = labelWidth / 2 + 2;
       let box;
       if (onScreen && boxes.length < 180) {
@@ -158,8 +172,9 @@ export function memoryMap(root, open) {
           [center - half * .75, n.py + distance], [center + half * .75, n.py + distance],
           [center - half * .75, n.py - distance], [center + half * .75, n.py - distance],
           [n.px + half + distance - 8, n.py], [n.px - half - distance + 8, n.py]]) {
-          if (x < half || x > width - half || !spaceForLabel({ x, y, half }, n)) continue;
-          box = { x, y, half };
+          const candidate = { x, y, half, halfHeight: n.halfHeight };
+          if (x < half || x > width - half || !spaceForLabel(candidate, n)) continue;
+          box = candidate;
           boxes.push(box);
           break;
         }

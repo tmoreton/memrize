@@ -1,4 +1,5 @@
 import { historyDialog } from './history-ui.js';
+import { automaticHistoryTitle, historyTitle } from './history-read.js';
 import { teamWorkspace } from './teams.js';
 import { backupDialog } from './backup.js';
 import { discovery } from './discovery.js';
@@ -8,6 +9,7 @@ import { skillRows, skillFromText, skillFromFolder, encodeSkillText, decodeSkill
 import { sameCaption, splitSources, titleFromBody } from './memory-text.js';
 import { statuses, memoryGraph, profileExport, planImport, importRelationships } from './memory-graph.js';
 import { memoryMap } from './memory-map.js';
+import { mapOverview, mapSources } from './map-overview.js';
 import { fileWorkspace, fileNodes } from './files.js';
 import { agentRequest, projectRequest, pairingRequest, recallTestPrompt } from './setup.js';
 import { agentConnections } from './connections.js';
@@ -180,6 +182,8 @@ function resetView() {
   app.nextOffset = null;
   app.listKey = null;
   app.graphPages = 4;
+  app.allItems = false;
+  $('#map-topic').replaceChildren();
   app.statusEnd = 0;
   app.fileGraph = null;
   files.clear();
@@ -205,7 +209,7 @@ function resetView() {
   if (app.view === 'graph') $('.list-results').append(more);
   else $('#memories-page').append(more);
   more.className = app.view === 'graph' ? 'text-button' : 'button secondary load-more';
-  for (const tab of document.querySelectorAll('.view-switch button')) {
+  for (const tab of document.querySelectorAll('.view-switch [data-view]')) {
     tab.setAttribute('aria-pressed', String(tab.dataset.view === app.view));
   }
   $('#list-label').textContent = 'Loading…';
@@ -291,6 +295,33 @@ function editStamp(memory) {
   return [who ? (memory.version === 1 ? 'Saved by ' : 'Updated by ') + who : 'Updated', when].join(' · ');
 }
 
+function graphRows(memories, query, filtered) {
+  const header = $('.map-header'), picker = $('#map-topic');
+  const library = app.fileGraph;
+  const count = memories.length + (library ? library.files.length + library.conversations.length : 0);
+  const overview = mapOverview(memories);
+  const switchable = !filtered && count > overview.rows.length;
+  const all = filtered || (switchable && app.allItems);
+  header.hidden = !switchable && (filtered || !overview.choices.length);
+  header.querySelector('.view-switch').hidden = !switchable;
+  $('#map-highlights').setAttribute('aria-pressed', String(!all));
+  $('#map-all').setAttribute('aria-pressed', String(all));
+  $('#map-all').textContent = 'All items (' + count + (app.nextOffset ? '+' : '') + ')';
+  picker.hidden = all || !overview.choices.length;
+  if (all) {
+    picker.value = '';
+    return library ? fileNodes(memories, filtered ? library : mapSources(memories, library), query) : memories;
+  }
+  const topic = picker.value;
+  picker.replaceChildren(...options([['', 'All topics'], ...overview.choices.map(key => [key, key])]));
+  if (overview.choices.includes(topic)) picker.value = topic;
+  return overview.groups.get(picker.value) ?? overview.rows;
+}
+
+$('#map-all').addEventListener('click', () => { app.allItems = true; renderList(); });
+$('#map-highlights').addEventListener('click', () => { app.allItems = false; renderList(); });
+$('#map-topic').addEventListener('change', () => renderList());
+
 function renderList(complete = true) {
   const list = $('#memory-list');
   const focusedRow = document.activeElement.closest('.memory-row')?.id;
@@ -300,21 +331,34 @@ function renderList(complete = true) {
   let rows = [...skills, ...app.items];
   if (!query && skills.length) rows.sort((a, b) => b.updatedAt - a.updatedAt);
   const graph = app.view === 'graph';
-  if (graph && app.fileGraph) rows = fileNodes(rows, app.fileGraph, query);
+  const hasItems = rows.length || (graph && !filtered && (app.fileGraph?.files.length || app.fileGraph?.conversations.length));
+  if (graph) rows = graphRows(rows, query, filtered);
   const visible = graph ? rows : rows.slice(0, app.visibleCount);
-  $('#memories-page').classList.toggle('empty-profile', complete && !filtered && !rows.length);
+  $('#memories-page').classList.toggle('empty-profile', complete && !filtered && !hasItems);
   const more = rows.length > visible.length || app.nextOffset !== null;
   const unit = skills.length || visible.some(row => row.resource)
     ? (visible.length === 1 ? 'item' : 'items') : (visible.length === 1 ? 'memory' : 'memories');
   $('#list-label').textContent = `${visible.length}${more ? '+' : ''} ${unit}`;
   $('#more').hidden = !more;
-  const draw = graph && rows.length > 0;
+  const draw = graph && Boolean(rows.length || (!filtered && hasItems));
   $('#map').hidden = $('#map-hint').hidden = !draw;
   list.hidden = draw;
   if (draw) {
-    map.show(rows.map(row => row.kind === 'Skill' ? { ...row, id: 'skill-' + row.title } : row), app.listKey);
+    $('#map-empty').hidden = Boolean(rows.length);
+    $('.map-stage').hidden = $('.map-footer').hidden = !rows.length;
+    if (!rows.length) {
+      map.clear();
+      $('#map-hint').hidden = true;
+      return;
+    }
+    const viewKey = JSON.stringify([app.listKey, app.allItems, $('#map-topic').value]);
+    map.show(rows.map(row => row.kind === 'Skill' ? { ...row, id: 'skill-' + row.title } : row), viewKey);
     $('#list-label').textContent += ' · ' + map.links + (map.links === 1 ? ' link' : ' links');
-    $('#map-hint').textContent = rows.length > 80
+    $('#map-hint').textContent = !filtered && !app.allItems && !$('.map-header').hidden
+      ? $('#map-topic').value === 'Projects'
+        ? 'Projects include linked memories and titles that mention the project. Lines show confirmed links.'
+        : 'Highlights show current memories. Pin a memory to keep it here. Lines show confirmed links.'
+      : rows.length > 80
       ? 'Zoom in to see more titles. Larger points reflect pins, connections and recent edits.'
       : rows.some(row => row.resource)
       ? 'Select an item to see details and links.'
@@ -696,6 +740,15 @@ function memoryEditor(memory) {
   const available = memory ? kinds : profileKinds();
   const kind = select('kind', available.map(k => [k, k]), memory?.kind || $('#kind-filter').value);
   const memoryField = field('Memory', textArea);
+  const automatic = automaticHistoryTitle(memory);
+  const title = input('title', automatic ? '' : memory.title, { maxlength: '120', autocomplete: 'off' });
+  title.required = false;
+  const titleField = field('Title (optional)', title);
+  const generated = body => memory && memory.body === body && automatic && memory.title !== titleFromBody(memory.body)
+    ? memory.title : historyTitle(body);
+  function suggestTitle() { title.placeholder = generated(textArea.value) || 'Generated from your memory'; }
+  suggestTitle();
+  textArea.addEventListener('input', suggestTitle);
   const mode = select('skillMode', [['write', 'Write instructions'], ['folder', 'Upload a folder']]);
   const name = input('skillName', '', { maxlength: '64', pattern: '[a-z0-9]+(-[a-z0-9]+)*', placeholder: 'e.g. release-check' });
   const description = input('skillDescription', '', { maxlength: '1024', placeholder: 'When should the agent use this skill?' });
@@ -707,7 +760,7 @@ function memoryEditor(memory) {
   const folderField = field('Skill folder containing SKILL.md', folder);
   const controls = () => kind.value === 'Skill'
     ? [kindField, modeField, ...(mode.value === 'folder' ? [folderField] : writeFields)]
-    : [memoryField, kindField];
+    : [memoryField, titleField, kindField];
   function update() {
     $('#dialog-content').replaceChildren(...controls());
     $('#dialog-submit').textContent = kind.value === 'Skill' ? 'Publish skill' : 'Save memory';
@@ -729,8 +782,7 @@ function memoryEditor(memory) {
         textArea.focus();
         throw new Error('Enter a memory before saving.');
       }
-      const keepTitle = memory && (memory.body === values.body || !sameCaption(memory.title, titleFromBody(memory.body)));
-      values.title = keepTitle ? memory.title : titleFromBody(values.body);
+      values.title = values.title.trim() || generated(values.body);
       const { memory: saved } = memory
         ? await api(`${memoriesPath(profileId)}/${memory.id}`, 'PATCH', { ...values, version: memory.version })
         : await api(memoriesPath(profileId), 'POST', values);
@@ -1064,7 +1116,7 @@ function showSkillInstall(profile, { name, version }) {
 }
 $('#export-json').addEventListener('click', () => exportProfile('json'));
 $('#export-markdown').addEventListener('click', () => exportProfile('markdown'));
-for (const tab of document.querySelectorAll('.view-switch button')) {
+for (const tab of document.querySelectorAll('.view-switch [data-view]')) {
   tab.addEventListener('click', () => changeView(tab.dataset.view));
 }
 document.addEventListener('click', event => {

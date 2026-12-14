@@ -185,12 +185,22 @@ export async function applyHistory(plan, send, { active = () => true, progress =
     progress({ done, total });
   }
   advance(0);
-  const ids = new Map(), references = new Map();
+  const ids = new Map(), references = new Map(), sessionTitles = new Map();
   function remember(n, id) {
     if (!id) return;
     ids.set(n, id);
     for (const ref of n.occurrences ?? [n]) {
-      const message = threads[ref.thread].messages[ref.message];
+      const thread = threads[ref.thread];
+      const message = thread.messages[ref.message];
+      // Only name an untitled coding session after a selected note whose
+      // actual user message will also be sent. Never promote review text,
+      // a private source, a path or the first raw prompt to a session title.
+      if (!sessionTitles.has(thread) && enabled(message) && message.role === 'user' && !n.review &&
+          !n.redacted && !n.context && !n.model && n.title.includes(' · ') && n.title.length <= 100 &&
+          ['Codex', 'Claude Code'].includes(thread.provider) &&
+          /^(?:Codex|Claude Code) session(?: · [\d:T-]+Z)?$/u.test(thread.title)) {
+        sessionTitles.set(thread, n.title + ' · ' + thread.provider);
+      }
       if (!references.has(message)) references.set(message, new Set());
       references.get(message).add(id);
     }
@@ -245,7 +255,8 @@ export async function applyHistory(plan, send, { active = () => true, progress =
   }
   const uploaded = new WeakMap();
   for (const thread of selected) {
-    const { provider, title } = thread;
+    const { provider } = thread;
+    const title = sessionTitles.get(thread) ?? thread.title;
     const key = await hash([provider, thread.key]);
     let messages = [], size = 0, refs = 0;
     async function flush() {

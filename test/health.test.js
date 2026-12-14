@@ -144,6 +144,52 @@ test('full review carries duplicates, conflicts and other suggestions across cur
   await api('/review?scan=1&after=invalid', null, 400);
 });
 
+test('only unedited, unlinked sync excerpts are proposed for cleanup and owners can reverse an archive', async t => {
+  const { api, work, other, store } = await dashboard(t);
+  const sync = 'Codex · Sync · Test';
+  const save = (body, title = body, label = sync, source = 'agent') =>
+    store.createMemory(work.id, { title, body, kind: 'Fact' }, source, label, Date.now());
+  const temporary = save('I am logged into my account.');
+  const task = save('We need to just test it.');
+  const durable = save('I prefer dark mode.');
+  const edited = save('I have one installed.');
+  const pinned = save('I want it globally.');
+  save('I want a button.', 'Interface');
+  save('I want a change.', undefined, 'Codex · History import', 'user');
+  save('I need a moment.', undefined, sync, 'user');
+  save('I need that.', undefined, 'Codex');
+  store.editMemory(work.id, edited.id, edited, Date.now(), 'Owner');
+  const status = (row, status) => api('/memories/' + row.id + '/related', { action: 'status', status });
+  await status(pinned, 'pinned');
+  const cleanup = items => {
+    const index = reviewIndex();
+    items.forEach(index.add);
+    return index.results().proposals.filter(row => row.category === 'temporary');
+  };
+  const proposals = cleanup((await api('/review?scan=1')).items);
+  assert.deepEqual(new Set(proposals.map(row => row.from.id)), new Set([temporary.id, task.id]));
+  assert.ok(proposals.every(row => !row.to && /temporary or unclear/u.test(row.reason)));
+  const approve = row => ({ action: 'archive', from: row.id, key: proposals.find(p => p.from.id === row.id).key });
+  await api('/review', approve(temporary), 401, work.id, true);
+  await api('/review', approve(temporary), 404, other.id);
+  assert.equal(store.memory(work.id, temporary.id).status, undefined);
+  await api('/memories/' + task.id + '/related', { action: 'link', type: 'related_to', from: task.id, to: durable.id });
+  await api('/review', approve(task), 409);
+  const hosted = new DynamoStore({ async send(command) {
+    assert.ok(command instanceof QueryCommand);
+    assert.equal(command.input.ExpressionAttributeValues[':prefix'], 'MEMORY#' + work.id + '#');
+    return { Items: store.exportPage(work.id).items };
+  } }, 'fixture', 'owner');
+  assert.deepEqual(cleanup((await reviewPage(hosted, work.id)).items), proposals.filter(p => p.from.id === temporary.id));
+  await api('/review', approve(temporary));
+  assert.equal(store.memory(work.id, temporary.id).status, 'archived');
+  assert.deepEqual(cleanup((await api('/review?scan=1')).items), []);
+  await status(temporary, 'active');
+  assert.deepEqual(store.memory(work.id, temporary.id), temporary);
+  store.editMemory(work.id, temporary.id, temporary, Date.now(), 'Owner');
+  await api('/review', approve(temporary), 409);
+});
+
 test('large clusters have a bounded queue, and dismissed pairs make room for others', async t => {
   const { add, store, work } = await dashboard(t);
   const index = reviewIndex();

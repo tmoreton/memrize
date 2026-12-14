@@ -4,6 +4,8 @@ import { id } from './contracts.js';
 import { neighborIds } from './graph-storage.js';
 import { changeGraph, keywords } from './memory-graph.js';
 import { stableId, summarizeMemory } from './workspace-records.js';
+import { durableHistory } from '../public/history-read.js';
+import { isSyncedHistory, titleFromBody } from '../public/memory-text.js';
 import { propose, reviewIndex } from '../public/review-index.js';
 
 export const reviewInput = z.strictObject({
@@ -29,6 +31,7 @@ function inspect(memory) {
     neighbors: neighborIds(memory), status, kind,
     fact: fact && { subject: fact.subject, value: stableId([fact.value]) },
     expired: kind === 'Note' ? undefined : pastDate(title + ' ' + memory.body),
+    temporary: isSyncedHistory(memory) && title === titleFromBody(memory.body) && !durableHistory(memory.body),
   };
 }
 

@@ -122,20 +122,30 @@ test('DynamoDB loads one projected page per request within the account and profi
     assert.equal(input.KeyConditionExpression, 'pk = :pk AND begins_with(sk, :prefix)');
     assert.deepEqual(input.ExpressionAttributeValues, { ':pk': pk, ':prefix': prefix });
     const fields = input.ProjectionExpression.split(/,\s*/u).map(name => input.ExpressionAttributeNames[name]);
-    assert.deepEqual(fields.sort(), ['id', 'kind', 'links', 'status', 'title', 'updatedAt']);
+    assert.deepEqual(fields.sort(), ['id', 'kind', 'links', 'source', 'sourceLabel', 'status', 'title', 'updatedAt', 'version']);
     if (requests++ === 0) {
       assert.equal(input.ExclusiveStartKey, undefined);
       return { Items: [legacy], LastEvaluatedKey: key };
     }
     assert.deepEqual(input.ExclusiveStartKey, key);
     return { Items: [{ ...legacy, id: 'two', body: note.body, autoReceipt: 'private', graphVersion: 2,
+      source: 'agent', sourceLabel: 'Codex · Sync · private', version: 1,
       status: 'archived', links: [{ ...edge, extra: 'private' }] }] };
   } };
   const store = new DynamoStore(client, 'qa', 'owner', assert.fail);
   const first = await store.graphPage('work');
   assert.deepEqual(first, { items: [{ ...legacy, status: 'active', links: [] }], next: 'one' });
   assert.deepEqual(await store.graphPage('work', first.next), {
-    items: [{ ...legacy, id: 'two', status: 'archived', links: [edge] }], next: null,
+    items: [{ ...legacy, id: 'two', status: 'archived', links: [edge], synced: true }], next: null,
   });
   assert.equal(requests, 2);
+});
+
+test('the graph marks initial history sync captures without serving grant labels or bodies', t => {
+  const { store, work, now } = workspace(t);
+  const id = store.createMemory(work, note, 'agent', 'Codex · Sync · private', now).id;
+  assert.deepEqual(store.graphPage(work).items, [{ id, kind: note.kind, title: note.title, updatedAt: now,
+    status: 'active', links: [], synced: true }]);
+  store.editMemory(work, id, { ...note, version: 1, title: 'Edited' }, now + 1, 'Owner');
+  assert.equal(store.graphPage(work).items[0].synced, undefined);
 });

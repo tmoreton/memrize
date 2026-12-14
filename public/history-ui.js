@@ -1,8 +1,8 @@
 import { applyHistory, planHistory, readHistoryFiles } from './history-plan.js';
-import { sensitive } from './history-read.js';
+import { automaticHistoryTitle, historyTitle, sensitive } from './history-read.js';
 import { compareHistory } from './history-review.js';
 import { relationshipLabel } from './memory-graph.js';
-import { sameCaption, titleFromBody } from './memory-text.js';
+import { titleFromBody } from './memory-text.js';
 
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const when = at => Number.isFinite(at) && Number.isFinite(new Date(at).getTime()) ? date.format(at) : '';
@@ -72,7 +72,7 @@ export function reviewQueues(data) {
 export function stageEdit(data, note, text, kind, records, merge) {
   const body = text.normalize('NFC').trim();
   if (!body || body.length > 4000 || !kinds.includes(kind)) throw new Error('Enter a memory of up to 4,000 characters.');
-  const title = merge && !sameCaption(merge.title, titleFromBody(merge.body)) ? merge.title : titleFromBody(body);
+  const title = automaticHistoryTitle(merge) ? historyTitle(body) : merge.title;
   if (note.sensitive || sensitive(body) || sensitive(title)) throw new Error('Remove sensitive details before selecting this memory.');
   const key = normalize(body);
   if (data.notes.some(n => n !== note && !n.sensitive && normalize(n.body) === key)) {
@@ -329,8 +329,10 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
       if (tab === 'note') {
         const source = sourceMessage(data, item);
         const number = data.bundle ? source.key + 1 : item.message + 1;
-        return [meta(item.category, item.model && 'Local AI', item.context && 'Context', item.redacted && 'Redacted',
-          source.role === 'assistant' && 'Assistant', when(source.at), by, 'Message ' + number), item.sensitive ? 'Private content withheld' : item.body];
+        const heading = !item.sensitive && !item.duplicate && item.title !== titleFromBody(item.body) ? item.title : '';
+        const caption = meta(item.category, item.model && 'Local AI', item.context && 'Context', item.redacted && 'Redacted',
+          source.role === 'assistant' && 'Assistant', when(source.at), by, 'Message ' + number);
+        return [caption, item.sensitive ? 'Private content withheld' : item.body, heading];
       }
       if (tab === 'message') return [meta(item.role === 'user' ? 'User' : 'Assistant', when(item.at), by),
         item.sensitive ? 'Private content withheld' : item.text];
@@ -427,7 +429,7 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
     }
     function display(row, i) {
       const { item } = row;
-      const [caption, body] = description(row);
+      const [caption, body, heading] = description(row);
       const reason = restriction(row);
       const check = el('input', { type: 'checkbox', name: tab });
       check.disabled = Boolean(reason);
@@ -442,6 +444,7 @@ export function historyDialog({ profile, profileRecords, api, element: el, butto
       if (body.length > 320) {
         text.append(el('details', {}, el('summary', {}, body.slice(0, 210) + '…'), el('p', {}, body)));
       } else text.textContent = body;
+      if (heading) text.prepend(el('strong', {}, heading), '\n');
       const box = el('div', { class: 'history-item' }, label, text);
       if (tab === 'note' && !item.sensitive) box.append(noteActions(item, reason));
       return box;

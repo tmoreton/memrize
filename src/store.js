@@ -409,7 +409,8 @@ export class Store {
   }
 
   graphPage(profileId, after) {
-    const rows = this.db.prepare(`SELECT id, title, kind, updated_at AS updatedAt, graph FROM memories
+    const rows = this.db.prepare(`SELECT id, title, kind, updated_at AS updatedAt, graph,
+      source, source_label AS sourceLabel, version FROM memories
       WHERE profile_id = ? AND id > ? ORDER BY id LIMIT ?`).all(profileId, after || '', graphPageSize + 1);
     const items = rows.slice(0, graphPageSize).map(row => graphNode(readMemory(row, true)));
     return { items, next: rows.length > items.length ? items.at(-1).id : null };

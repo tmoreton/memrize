@@ -18,13 +18,21 @@ Select files together to compare decisions across sessions. Standard ZIP exports
 
 1. Choose **Memories only** to transfer durable information. For a searchable transcript, choose **Memories and conversations**. To also store selected attachments, choose **Memories, conversations and files**.
 2. In **Sources**, clear conversations you want to leave out. Use the filter to narrow the list. Checked items outside the filter remain included.
-3. Review **Memories**. Local English-language rules extract excerpts for decisions, preferences, facts, requirements, workflows, tasks and file references. Assistant suggestions, uncertain text and possible conflicts need review. A question, a different language or an unusual phrasing can yield no suggestions. You can still import selected messages.
+3. Review **Memories**. Local English-language rules preselect clear statements about you, your projects, recurring work, preferences and decisions. A short title identifies the topic. For example, “I’m working on Orchard” becomes **Project · Orchard** and the original sentence stays in the note. One-time requests, open tasks, file references, assistant suggestions and possible conflicts need review. Questions and unfamiliar phrasing can yield no suggestions. You can still import selected messages.
 4. Review **Messages** separately. Clearing a suggested memory leaves its source message selected unless you clear that too. Unchecking the entire source excludes both. Flagged messages and replies to a flagged prompt stay blocked. Privacy checks can miss sensitive content. Keep private or untrusted content out of shared profiles.
 5. For **Files**, choose the matching originals together with the export. Each attachment requires approval, an available copy and a selected message. The importer matches a unique filename, so check the preview carefully. It never follows links or reads a path mentioned in a chat. When the export includes only an extracted text copy it is labeled `.extracted.txt`. An unavailable attachment requires an original copy before it can be transferred.
 6. In **Links**, approve individual relationships between selected notes. A contradiction marks both notes as conflicting. A replacement moves the earlier note to historical recall. Review dates and direction before accepting. You can change these relationships on the graph.
 7. Confirm the destination and choose **Import selected**. The local preview never sends the archive to a model. Hosted saves use the workspace's regular search embeddings. Check the graph, **Search all**, or **Files** after import.
 
 Imported notes, messages and files carry their provider and original date where available. Undated and future entries use the import time. Exact note text is compared after normalizing case and whitespace. Imported messages use their source identity and text. Attachment matching uses filename and content. Edits and deletions in Memrize take precedence over repeated copies. Missing source IDs may require a stable filename and message order across exports.
+
+## Explore imported memories
+
+The graph opens in **Highlights**. It shows current memories and skills, with short subject labels for recognizable synced statements. Pin a memory to keep it visible. **All items** also shows files, conversations, retired notes and older automatic captures that may need context. Searches and explicit filters still look beyond Highlights. Switching views leaves the stored text and agent recall unchanged.
+
+Use the topic menu to focus on details about the person, projects, preferences or workflows when available. The Projects view includes titles mentioning a named project and memories linked to it. Only confirmed links draw lines. A shared project name can suggest a link during import. Review it before saving.
+
+For earlier automatic captures, open **Memory health → Temporary or unclear**. This queue checks active, unedited sync excerpts without confirmed memory links. Archiving a note removes it from ordinary agent recall and keeps its source history. To restore it, filter by Archived and change its status to Active. Choose **Edit** to give a memory a custom title.
 
 ## Review queues
 

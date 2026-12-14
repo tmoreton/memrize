@@ -1,3 +1,10 @@
+// The history endpoint stamps automatic captures with the provider and
+// grant. Leave owner-approved imports and subsequent edits alone.
+export function isSyncedHistory({ source, sourceLabel, version }) {
+  return source === 'agent' && version === 1 &&
+    /^(?:Codex|Claude Code|ChatGPT|Claude|Markdown) · Sync · .+/u.test(sourceLabel);
+}
+
 export function titleFromBody(body) {
   const line = body.normalize('NFC').trim().split(/[\r\n\u2028\u2029]/u, 1)[0].replace(/\s+/gu, ' ').trimEnd();
   if (line.length <= 120) return line;
