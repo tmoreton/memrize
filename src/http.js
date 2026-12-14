@@ -34,7 +34,7 @@ const root = new URL('../public/', import.meta.url);
 const publicAssets = new Set([
   '/styles.css', '/public-site.css', '/guides.css', '/landing.css', '/landing.js', '/analytics.js',
   '/memory-network.js', '/memory-demo.js', '/guide-handoff.js', '/setup.js', '/favicon.ico', '/social-preview.png', '/recall-receipt.png',
-  '/handoff-demo.mp4', '/handoff-poster.jpg', '/memory-benchmark.json',
+  '/handoff-demo.mp4', '/handoff-poster.jpg', '/memory-benchmark.json', '/memory-benchmark-baseline.json',
 ]);
 // Explicit allowlist. Never map an arbitrary request path to the filesystem.
 function staticFiles(extension, type, names) {
@@ -58,7 +58,7 @@ const assets = new Map([
     'account', 'guides', 'history', 'landing', 'public-site', 'styles', 'teams',
   ]),
   ...staticFiles('jsonl', 'application/x-ndjson', ['orchard-claude-code', 'orchard-codex']),
-  ...staticFiles('json', 'application/json', ['memory-benchmark']),
+  ...staticFiles('json', 'application/json', ['memory-benchmark', 'memory-benchmark-baseline']),
   ['/email-wordmark.png', ['email-wordmark.png', 'image/png']],
   ['/recall-receipt.png', ['recall-receipt.png', 'image/png']],
   ['/handoff-demo.mp4', ['handoff-demo.mp4', 'video/mp4']],

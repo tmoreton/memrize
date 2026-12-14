@@ -12,7 +12,7 @@ In a [local handoff test](https://memrize.ai/guides/share-memory-claude-code-cod
 
 ![Verified · Codex · Juniper opened this memory in Juniper studio.](public/recall-receipt.png)
 
-In the [local MCP benchmark](https://memrize.ai/guides/memory-benchmark), a second client opened **32 of 32** notes by ID. Search ranked the right note first in **24 of 32** synthetic cases. [Inspect the misses](https://memrize.ai/guides/memory-benchmark#misses) or [run the benchmark](#memory-benchmark).
+In the [local MCP benchmark](https://memrize.ai/guides/memory-benchmark), search improved from **24/32 to 32/32** correct first results on 16 synthetic questions repeated across two profiles. Exact handoffs stayed at 32/32. On [separate questions](https://memrize.ai/guides/memory-benchmark#validation), search improved from **16/24 to 22/24**. Both versions returned a result for two of the 12 questions with no matching note.
 
 To try a changed decision, [review two sample sessions](https://memrize.ai/guides/review-ai-history) without importing your own history.
 
@@ -144,7 +144,9 @@ Run `npm ci` and `npm test` from the repository root with Git and Python 3 avail
 
 After `npm ci`, run `npm run --silent benchmark > results.json` for local SQLite and Stash. Use `npm run --silent benchmark -- --sqlite` for SQLite alone. The [script](scripts/benchmark-memory.mjs) starts a disposable loopback server with separate sending and receiving MCP clients for each profile. It uses synthetic notes and makes no model calls.
 
-The [published run](public/memory-benchmark.json) includes all 16 questions in both profiles, 8 corrections and 320 timed searches. Token counts cover the text returned by `search_memory` using `cl100k_base`. Local timings and token counts can vary. See the [method and pinned revision](https://memrize.ai/guides/memory-benchmark#reproduce) to repeat this run.
+The [original run](public/memory-benchmark-baseline.json) and [updated run](public/memory-benchmark.json) each cover 16 questions in both profiles, 8 corrections and 320 timed searches. Token counts cover the text returned by `search_memory` using `cl100k_base`. Local timings and token counts can vary.
+
+Run `node scripts/benchmark-queries.mjs` for a separate SQLite check with 24 answerable questions and 12 negative controls. The output includes the expected and returned titles for each question. See the [method and pinned revisions](https://memrize.ai/guides/memory-benchmark#reproduce) to repeat both comparisons.
 
 ### Public pages and analytics
 

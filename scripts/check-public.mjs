@@ -84,12 +84,17 @@ for (const path of guides) {
   await check(path, 200, 'HEAD');
 }
 const report = publicPages.get('/guides/memory-benchmark');
-assert.ok(report.includes('href="/memory-benchmark.json" download'));
-const benchmark = await check('/memory-benchmark.json', 200);
-assert.match(benchmark.headers.get('content-type'), /^application\/json\b/u);
-const { metrics, cases } = await benchmark.json();
-assert.equal(cases.length, metrics.top1.total);
-assert.ok(report.includes(`data-metric="top1">${metrics.top1.count} / ${metrics.top1.total}<`));
+async function benchmarkInputs(path, prefix) {
+  assert.ok(report.includes(`href="${path}" download`), path);
+  const benchmark = await check(path, 200);
+  assert.match(benchmark.headers.get('content-type'), /^application\/json\b/u);
+  const { metrics, cases, corpus } = await benchmark.json();
+  assert.equal(cases.length, metrics.top1.total, path);
+  assert.ok(report.includes(`data-metric="${prefix}top1">${metrics.top1.count} / ${metrics.top1.total}<`), path);
+  return { corpus, cases: cases.map(c => [c.profile, c.question, c.expected, c.expectedBody, c.replacementBody]) };
+}
+assert.deepEqual(await benchmarkInputs('/memory-benchmark.json', ''),
+  await benchmarkInputs('/memory-benchmark-baseline.json', 'baseline.'), 'Benchmark inputs changed between runs');
 for (const path of ['/orchard-claude-code.jsonl', '/orchard-codex.jsonl']) {
   assert.ok(publicPages.get('/guides/review-ai-history').includes('href="' + path + '" download'), path);
   const sample = await check(path, 200);

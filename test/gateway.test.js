@@ -245,22 +245,32 @@ test('public search pages are discoverable on the official host and keep session
   assert.ok(home.body.includes('src="/memory-demo.js"'));
   assert.match((await get('/memory-demo.js')).headers['content-type'], /^text\/javascript\b/u);
   const report = (await get('/guides/memory-benchmark')).body;
-  assert.ok(report.includes('href="/memory-benchmark.json" download'));
-  const benchmark = await get('/memory-benchmark.json');
-  assert.match(benchmark.headers['content-type'], /^application\/json\b/u);
-  assert.equal(benchmark.body, await readFile(new URL('../public/memory-benchmark.json', import.meta.url), 'utf8'));
-  const { metrics, cases } = JSON.parse(benchmark.body);
-  for (const [key, score] of Object.entries(metrics)) {
-    if (score.total) {
-      assert.ok(report.includes(`data-metric="${key}">${score.count} / ${score.total}<`), key);
-    } else {
-      for (const percentile of ['p50', 'p95']) {
-        const value = score[percentile] + (key === 'latencyMs' ? ' ms' : '');
-        assert.ok(report.includes(`data-metric="${key}.${percentile}">${value}<`), key);
+  async function verifyBenchmark(path, prefix) {
+    assert.ok(report.includes(`href="${path}" download`), path);
+    const benchmark = await get(path);
+    assert.equal(benchmark.statusCode, 200, path);
+    assert.match(benchmark.headers['content-type'], /^application\/json\b/u);
+    assert.equal(benchmark.headers['cache-control'], 'public, max-age=300');
+    assert.equal(benchmark.body, await readFile(new URL('../public' + path, import.meta.url), 'utf8'));
+    const { metrics, cases, corpus } = JSON.parse(benchmark.body);
+    assert.equal(cases.length, corpus.profiles * corpus.decisionsPerProfile);
+    assert.deepEqual(metrics.top1, { count: cases.filter(item => item.top1).length, total: cases.length });
+    for (const [key, score] of Object.entries(metrics)) {
+      const metric = prefix + key;
+      if (score.total) {
+        assert.ok(report.includes(`data-metric="${metric}">${score.count} / ${score.total}<`), metric);
+      } else {
+        for (const percentile of ['p50', 'p95']) {
+          const value = score[percentile] + (key === 'latencyMs' ? ' ms' : '');
+          assert.ok(report.includes(`data-metric="${metric}.${percentile}">${value}<`), metric);
+        }
       }
     }
+    for (const miss of cases.filter(item => !item.top1)) assert.ok(report.includes(miss.question), miss.question);
+    return { corpus, cases: cases.map(c => [c.profile, c.question, c.expected, c.expectedBody, c.replacementBody]) };
   }
-  for (const miss of cases.filter(item => !item.top1)) assert.ok(report.includes(miss.question));
+  assert.deepEqual(await verifyBenchmark('/memory-benchmark.json', ''),
+    await verifyBenchmark('/memory-benchmark-baseline.json', 'baseline.'), 'Benchmark inputs changed between runs');
   const history = await get('/guides/review-ai-history');
   for (const path of ['/orchard-claude-code.jsonl', '/orchard-codex.jsonl']) {
     assert.ok(history.body.includes('href="' + path + '" download'));
@@ -275,7 +285,7 @@ test('public search pages are discoverable on the official host and keep session
   assert.equal(preview.readUInt32BE(16), 1200);
   assert.equal(preview.readUInt32BE(20), 630);
   assert.match((await get('/analytics.js')).headers['content-type'], /^text\/javascript\b/u);
-  for (const asset of ['/public-site.css', '/guides.css', '/landing.js', '/memory-demo.js', '/memory-benchmark.json', '/social-preview.png']) {
+  for (const asset of ['/public-site.css', '/guides.css', '/landing.js', '/memory-demo.js', '/social-preview.png']) {
     assert.equal((await get(asset)).headers['cache-control'], 'public, max-age=300');
   }
 

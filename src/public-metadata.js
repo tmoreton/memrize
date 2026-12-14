@@ -84,8 +84,8 @@ export const pages = new Map([
   }],
   ['/guides/memory-benchmark', {
     file: 'guide-memory-benchmark.html', label: 'Reproduce the Memrize MCP memory benchmark',
-    title: 'MCP memory benchmark for search and exact handoffs',
-    description: 'See how often Memrize retrieved the right project decision. Inspect missed searches, stale answers, profile isolation, local latency and result tokens.',
+    title: 'MCP memory benchmark before and after search changes',
+    description: 'Compare two local Memrize runs on 32 MCP cases and 36 separate questions. Download both results and inspect missed searches, false matches and latency.',
   }],
   ['/guides/claude-code-forgets', {
     file: 'guide-claude-code-forgets.html', label: 'Troubleshoot Claude Code memory',

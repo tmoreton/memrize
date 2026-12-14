@@ -31,7 +31,7 @@ try {
   await ready();
   assert.equal(execute('-p', 'process.getuid() === 0').trim(), 'false');
   execute('--input-type=module', '-e', `
-    for (const path of ['/welcome', '/memory-demo.js', '/guides/memory-benchmark', '/memory-benchmark.json']) {
+    for (const path of ['/welcome', '/memory-demo.js', '/guides/memory-benchmark', '/memory-benchmark.json', '/memory-benchmark-baseline.json']) {
       const response = await fetch('http://127.0.0.1:4317' + path);
       if (!response.ok || !(await response.text()).length) throw new Error('Missing public asset ' + path);
     }

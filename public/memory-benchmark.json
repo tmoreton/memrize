@@ -1,5 +1,5 @@
 {
-  "recordedAt": "2026-12-14T01:53:35.872Z",
+  "recordedAt": "2026-12-14T02:39:28.700Z",
   "environment": {
     "node": "v24.14.1",
     "platform": "darwin",
@@ -20,7 +20,7 @@
   },
   "metrics": {
     "top1": {
-      "count": 24,
+      "count": 32,
       "total": 32
     },
     "handoffs": {
@@ -49,13 +49,13 @@
     },
     "latencyMs": {
       "samples": 320,
-      "p50": 1.042,
-      "p95": 2.129
+      "p50": 0.924,
+      "p95": 1.116
     },
     "resultTokens": {
       "samples": 320,
-      "p50": 108,
-      "p95": 191
+      "p50": 110,
+      "p95": 185
     }
   },
   "cases": [
@@ -67,18 +67,18 @@
       "returned": [
         "Launch rehearsal"
       ],
-      "resultTokens": 110,
+      "resultTokens": 112,
       "latencyMs": [
+        1.13,
+        0.919,
+        0.949,
         1.106,
-        1.274,
-        0.988,
-        1.617,
-        1.17,
-        0.997,
-        0.996,
-        1.245,
-        0.983,
-        0.935
+        1.037,
+        0.917,
+        0.888,
+        0.932,
+        0.855,
+        0.9
       ],
       "top1": true,
       "handoff": true,
@@ -97,18 +97,18 @@
       "returned": [
         "Release window"
       ],
-      "resultTokens": 113,
+      "resultTokens": 108,
       "latencyMs": [
-        1.068,
-        1.443,
-        0.955,
-        1.197,
-        1.164,
-        0.929,
-        0.96,
-        1.014,
-        0.924,
-        0.919
+        1.086,
+        1.038,
+        0.982,
+        1.048,
+        0.944,
+        0.879,
+        0.903,
+        0.68,
+        0.854,
+        0.853
       ],
       "top1": true,
       "handoff": true,
@@ -127,17 +127,17 @@
       "returned": [
         "Pilot database"
       ],
-      "resultTokens": 112,
+      "resultTokens": 106,
       "latencyMs": [
-        1.272,
-        1.273,
-        0.8,
-        1.194,
-        1.034,
-        0.897,
-        1.017,
-        1.002,
-        0.974,
+        1.091,
+        0.983,
+        0.973,
+        0.995,
+        0.916,
+        0.928,
+        0.856,
+        0.855,
+        0.913,
         0.863
       ],
       "top1": true,
@@ -157,18 +157,18 @@
       "returned": [
         "Package manager"
       ],
-      "resultTokens": 108,
+      "resultTokens": 107,
       "latencyMs": [
-        1.476,
-        1.126,
-        1.007,
-        1.137,
-        0.983,
-        0.92,
-        0.991,
-        0.939,
-        0.944,
-        0.973
+        1.042,
+        0.956,
+        0.93,
+        0.952,
+        0.919,
+        0.885,
+        0.862,
+        0.852,
+        0.901,
+        0.865
       ],
       "top1": true,
       "handoff": true,
@@ -187,18 +187,18 @@
       "returned": [
         "Deployment approval"
       ],
-      "resultTokens": 111,
+      "resultTokens": 110,
       "latencyMs": [
-        2.24,
-        1.127,
-        1.239,
-        1.116,
-        0.984,
-        0.906,
-        1.013,
-        1.006,
-        0.96,
-        0.935
+        1.059,
+        0.947,
+        1.025,
+        0.997,
+        0.938,
+        0.979,
+        0.715,
+        0.836,
+        0.869,
+        0.75
       ],
       "top1": true,
       "handoff": true,
@@ -213,18 +213,18 @@
       "returned": [
         "Invoice approvals"
       ],
-      "resultTokens": 116,
+      "resultTokens": 105,
       "latencyMs": [
-        2.396,
-        1.048,
-        1.764,
-        1.457,
-        0.996,
-        0.898,
-        1.009,
-        0.902,
-        0.941,
-        0.89
+        1.777,
+        0.974,
+        0.925,
+        2.048,
+        0.994,
+        1.145,
+        0.932,
+        0.819,
+        0.84,
+        0.84
       ],
       "top1": true,
       "handoff": true,
@@ -241,16 +241,16 @@
       ],
       "resultTokens": 111,
       "latencyMs": [
-        1.32,
-        1.066,
-        4.378,
-        2.722,
-        1.017,
-        0.949,
-        0.865,
-        0.943,
-        0.913,
-        1.019
+        1.084,
+        0.934,
+        0.888,
+        0.976,
+        0.924,
+        1.087,
+        0.856,
+        0.662,
+        0.843,
+        0.917
       ],
       "top1": true,
       "handoff": true,
@@ -262,21 +262,23 @@
       "question": "Which editor theme should I use?",
       "expected": "Editor preference",
       "expectedBody": "Set the editor to dark mode.",
-      "returned": [],
-      "resultTokens": 38,
-      "latencyMs": [
-        1.423,
-        1.155,
-        10.358,
-        1.605,
-        1.068,
-        1.013,
-        0.903,
-        1.006,
-        0.973,
-        1.156
+      "returned": [
+        "Editor preference"
       ],
-      "top1": false,
+      "resultTokens": 108,
+      "latencyMs": [
+        1.053,
+        0.977,
+        0.884,
+        0.972,
+        1.016,
+        1.087,
+        1.79,
+        0.85,
+        0.658,
+        0.907
+      ],
+      "top1": true,
       "handoff": true,
       "isolated": true,
       "denied": true
@@ -287,23 +289,23 @@
       "expected": "Welcome guide audience",
       "expectedBody": "The audience is first-time visitors.",
       "returned": [
-        "Welcome guide voice",
-        "Welcome guide audience"
+        "Welcome guide audience",
+        "Welcome guide voice"
       ],
-      "resultTokens": 191,
+      "resultTokens": 185,
       "latencyMs": [
-        1.347,
-        1.049,
-        3.046,
-        1.156,
-        1.06,
-        0.932,
-        0.946,
-        0.913,
+        1.026,
+        0.792,
         0.95,
-        1.02
+        0.95,
+        0.937,
+        1.045,
+        1.023,
+        0.89,
+        0.849,
+        0.876
       ],
-      "top1": false,
+      "top1": true,
       "handoff": true,
       "isolated": true,
       "denied": true
@@ -317,18 +319,18 @@
         "Welcome guide voice",
         "Welcome guide audience"
       ],
-      "resultTokens": 191,
+      "resultTokens": 185,
       "latencyMs": [
-        1.312,
-        0.973,
-        1.408,
-        1.047,
-        1.114,
+        0.994,
+        1.045,
         0.964,
-        2.039,
-        0.951,
-        0.929,
-        0.962
+        0.709,
+        0.942,
+        0.977,
+        0.866,
+        0.845,
+        0.85,
+        0.9
       ],
       "top1": true,
       "handoff": true,
@@ -343,18 +345,18 @@
       "returned": [
         "Catalog layout"
       ],
-      "resultTokens": 110,
+      "resultTokens": 107,
       "latencyMs": [
-        1.214,
-        1.612,
-        1.339,
-        1.058,
-        1.09,
-        0.947,
+        1.027,
+        0.941,
+        0.951,
+        0.872,
+        0.924,
+        0.958,
         0.99,
-        0.919,
-        0.935,
-        1.113
+        0.872,
+        0.852,
+        1.833
       ],
       "top1": true,
       "handoff": true,
@@ -369,18 +371,18 @@
       "returned": [
         "Support coverage"
       ],
-      "resultTokens": 110,
+      "resultTokens": 109,
       "latencyMs": [
-        1.215,
-        1.576,
-        2.263,
-        0.997,
-        1.068,
-        1.173,
-        0.95,
-        0.927,
-        0.874,
-        0.939
+        0.951,
+        1.013,
+        0.962,
+        0.856,
+        0.972,
+        1.011,
+        0.829,
+        0.85,
+        0.837,
+        0.936
       ],
       "top1": true,
       "handoff": true,
@@ -395,18 +397,18 @@
       "returned": [
         "Test runner"
       ],
-      "resultTokens": 110,
+      "resultTokens": 108,
       "latencyMs": [
-        1.208,
-        1.392,
-        1.71,
-        0.984,
-        1.019,
-        1.253,
-        0.936,
-        0.969,
-        0.885,
-        2.068
+        0.99,
+        0.988,
+        0.986,
+        0.884,
+        0.995,
+        1,
+        0.661,
+        0.66,
+        0.856,
+        0.657
       ],
       "top1": true,
       "handoff": true,
@@ -421,18 +423,18 @@
       "returned": [
         "Asset delivery"
       ],
-      "resultTokens": 110,
+      "resultTokens": 112,
       "latencyMs": [
-        1.251,
-        1.309,
-        1.396,
-        1.129,
-        0.972,
-        1.115,
-        0.911,
-        0.972,
-        0.755,
-        1.092
+        1.004,
+        0.975,
+        1.004,
+        0.92,
+        1.092,
+        0.98,
+        0.826,
+        0.842,
+        0.71,
+        0.833
       ],
       "top1": true,
       "handoff": true,
@@ -444,21 +446,23 @@
       "question": "Who helps new customers get started?",
       "expected": "Customer onboarding",
       "expectedBody": "The onboarding lead is Arun.",
-      "returned": [],
-      "resultTokens": 38,
-      "latencyMs": [
-        1.307,
-        1.421,
-        2.255,
-        0.98,
-        0.935,
-        1.067,
-        0.873,
-        0.912,
-        0.889,
-        0.979
+      "returned": [
+        "Customer onboarding"
       ],
-      "top1": false,
+      "resultTokens": 113,
+      "latencyMs": [
+        0.965,
+        0.998,
+        0.99,
+        0.886,
+        1.054,
+        0.922,
+        0.817,
+        0.852,
+        0.833,
+        0.857
+      ],
+      "top1": true,
       "handoff": true,
       "isolated": true,
       "denied": true
@@ -468,21 +472,23 @@
       "question": "How long do we keep snapshots?",
       "expected": "Backup retention",
       "expectedBody": "Retain daily database backups for 30 days.",
-      "returned": [],
-      "resultTokens": 38,
-      "latencyMs": [
-        1.246,
-        1.857,
-        1.719,
-        1.081,
-        1.045,
-        1.171,
-        0.976,
-        0.732,
-        0.881,
-        0.964
+      "returned": [
+        "Backup retention"
       ],
-      "top1": false,
+      "resultTokens": 113,
+      "latencyMs": [
+        0.976,
+        0.979,
+        0.962,
+        0.922,
+        1.013,
+        1.004,
+        1.057,
+        0.903,
+        0.83,
+        0.834
+      ],
+      "top1": true,
       "handoff": true,
       "isolated": true,
       "denied": true
@@ -495,18 +501,18 @@
       "returned": [
         "Launch rehearsal"
       ],
-      "resultTokens": 106,
+      "resultTokens": 111,
       "latencyMs": [
-        1.4,
-        3.305,
-        1.43,
-        1.044,
-        1.118,
-        1.024,
-        1.028,
-        0.952,
-        0.9,
-        0.964
+        1.036,
+        1.067,
+        0.985,
+        1.055,
+        0.95,
+        0.939,
+        1.063,
+        0.932,
+        0.853,
+        0.86
       ],
       "top1": true,
       "handoff": true,
@@ -525,18 +531,18 @@
       "returned": [
         "Release window"
       ],
-      "resultTokens": 104,
+      "resultTokens": 109,
       "latencyMs": [
-        1.542,
-        2.817,
-        1.641,
-        0.937,
-        0.998,
-        1.22,
-        0.929,
-        1.031,
-        0.861,
-        0.895
+        0.945,
+        0.971,
+        1.009,
+        0.902,
+        0.922,
+        1.042,
+        0.92,
+        0.841,
+        0.838,
+        0.694
       ],
       "top1": true,
       "handoff": true,
@@ -555,18 +561,18 @@
       "returned": [
         "Pilot database"
       ],
-      "resultTokens": 108,
+      "resultTokens": 110,
       "latencyMs": [
-        1.738,
-        1.877,
-        1.67,
-        1.317,
-        0.986,
-        1.105,
-        1.023,
-        1.057,
-        0.95,
-        0.898
+        0.988,
+        0.99,
+        1.144,
+        0.905,
+        0.915,
+        0.957,
+        0.861,
+        0.853,
+        0.66,
+        0.843
       ],
       "top1": true,
       "handoff": true,
@@ -585,18 +591,18 @@
       "returned": [
         "Package manager"
       ],
-      "resultTokens": 106,
+      "resultTokens": 110,
       "latencyMs": [
-        1.306,
-        1.663,
-        1.607,
-        1.068,
-        0.965,
-        1.178,
-        1.074,
-        0.964,
-        0.964,
-        0.887
+        0.99,
+        0.987,
+        1.043,
+        0.772,
+        0.76,
+        0.888,
+        0.86,
+        0.686,
+        0.831,
+        0.883
       ],
       "top1": true,
       "handoff": true,
@@ -615,18 +621,18 @@
       "returned": [
         "Deployment approval"
       ],
-      "resultTokens": 107,
+      "resultTokens": 109,
       "latencyMs": [
-        1.409,
-        3.645,
-        1.342,
-        1.013,
-        1.016,
-        1.054,
-        0.974,
-        0.986,
-        0.936,
-        0.75
+        1.033,
+        2.275,
+        2.27,
+        0.898,
+        0.988,
+        0.949,
+        0.85,
+        0.847,
+        0.86,
+        0.821
       ],
       "top1": true,
       "handoff": true,
@@ -641,18 +647,18 @@
       "returned": [
         "Invoice approvals"
       ],
-      "resultTokens": 108,
+      "resultTokens": 109,
       "latencyMs": [
-        1.123,
-        2.056,
-        1.95,
-        1.016,
-        1.052,
+        0.985,
         1.029,
-        1.06,
-        0.935,
-        0.912,
-        0.89
+        1.116,
+        0.902,
+        0.925,
+        0.905,
+        0.671,
+        0.838,
+        0.84,
+        0.864
       ],
       "top1": true,
       "handoff": true,
@@ -667,18 +673,18 @@
       "returned": [
         "Design repository"
       ],
-      "resultTokens": 110,
+      "resultTokens": 113,
       "latencyMs": [
-        1.188,
-        1.856,
-        2.256,
-        1.105,
-        1.062,
-        1.048,
-        1.113,
-        0.919,
-        0.957,
-        0.881
+        1.065,
+        0.927,
+        1.116,
+        0.893,
+        1.86,
+        0.707,
+        0.896,
+        0.842,
+        0.831,
+        0.843
       ],
       "top1": true,
       "handoff": true,
@@ -690,21 +696,23 @@
       "question": "Which editor theme should I use?",
       "expected": "Editor preference",
       "expectedBody": "Set the editor to light mode.",
-      "returned": [],
-      "resultTokens": 34,
-      "latencyMs": [
-        1.088,
-        1.216,
-        2.343,
-        1.032,
-        2.147,
-        1.147,
-        1.111,
-        0.909,
-        0.869,
-        0.819
+      "returned": [
+        "Editor preference"
       ],
-      "top1": false,
+      "resultTokens": 111,
+      "latencyMs": [
+        1.028,
+        0.988,
+        1.022,
+        0.93,
+        1.037,
+        0.88,
+        0.835,
+        0.892,
+        0.657,
+        0.667
+      ],
+      "top1": true,
       "handoff": true,
       "isolated": true,
       "denied": true
@@ -715,23 +723,23 @@
       "expected": "Welcome guide audience",
       "expectedBody": "The audience is museum staff.",
       "returned": [
-        "Welcome guide voice",
-        "Welcome guide audience"
+        "Welcome guide audience",
+        "Welcome guide voice"
       ],
       "resultTokens": 185,
       "latencyMs": [
-        1.325,
-        1.293,
-        2.909,
-        1.159,
-        1.245,
-        1.121,
-        0.936,
-        0.936,
-        0.747,
-        0.994
+        1.012,
+        0.774,
+        1.013,
+        0.928,
+        0.909,
+        0.955,
+        0.855,
+        0.698,
+        0.897,
+        0.851
       ],
-      "top1": false,
+      "top1": true,
       "handoff": true,
       "isolated": true,
       "denied": true
@@ -747,16 +755,16 @@
       ],
       "resultTokens": 185,
       "latencyMs": [
-        1.17,
-        1.329,
-        2.002,
-        1.06,
-        1.044,
-        1.042,
-        0.938,
-        0.964,
-        0.934,
-        1.118
+        0.986,
+        1.063,
+        1.064,
+        0.955,
+        0.921,
+        0.976,
+        0.839,
+        2.123,
+        0.984,
+        0.852
       ],
       "top1": true,
       "handoff": true,
@@ -771,18 +779,18 @@
       "returned": [
         "Catalog layout"
       ],
-      "resultTokens": 104,
+      "resultTokens": 109,
       "latencyMs": [
-        1.083,
-        1.192,
-        1.728,
-        1.024,
-        0.979,
-        1.167,
-        0.915,
-        2.129,
-        0.888,
-        0.973
+        0.945,
+        0.957,
+        1.062,
+        0.964,
+        0.841,
+        0.877,
+        0.846,
+        0.869,
+        1.141,
+        0.846
       ],
       "top1": true,
       "handoff": true,
@@ -799,16 +807,16 @@
       ],
       "resultTokens": 109,
       "latencyMs": [
-        1.229,
-        1.168,
-        1.821,
-        1.106,
-        0.998,
-        1.124,
-        0.87,
-        1.32,
-        0.86,
-        0.942
+        1.157,
+        0.979,
+        1.025,
+        0.978,
+        0.884,
+        0.84,
+        0.652,
+        0.843,
+        1.013,
+        0.893
       ],
       "top1": true,
       "handoff": true,
@@ -823,18 +831,18 @@
       "returned": [
         "Test runner"
       ],
-      "resultTokens": 104,
+      "resultTokens": 111,
       "latencyMs": [
-        1.06,
-        1.119,
-        1.307,
-        1.057,
-        0.932,
-        0.946,
-        1.006,
-        1.064,
-        0.966,
-        1.052
+        1.639,
+        0.919,
+        0.965,
+        1.215,
+        0.839,
+        0.907,
+        0.837,
+        0.841,
+        0.988,
+        0.654
       ],
       "top1": true,
       "handoff": true,
@@ -849,18 +857,18 @@
       "returned": [
         "Asset delivery"
       ],
-      "resultTokens": 107,
+      "resultTokens": 111,
       "latencyMs": [
-        2.313,
-        1.071,
-        1.274,
-        1.066,
-        0.865,
-        0.919,
-        1.173,
-        1.037,
+        1.132,
+        0.962,
+        0.937,
+        1.035,
+        0.676,
+        0.852,
+        0.86,
+        0.842,
         0.9,
-        1.03
+        0.823
       ],
       "top1": true,
       "handoff": true,
@@ -872,21 +880,23 @@
       "question": "Who helps new customers get started?",
       "expected": "Customer onboarding",
       "expectedBody": "The onboarding lead is Jules.",
-      "returned": [],
-      "resultTokens": 34,
-      "latencyMs": [
-        1.203,
-        1.038,
-        1.51,
-        1.053,
-        0.909,
-        0.892,
-        1.042,
-        0.903,
-        1.147,
-        0.964
+      "returned": [
+        "Customer onboarding"
       ],
-      "top1": false,
+      "resultTokens": 112,
+      "latencyMs": [
+        0.996,
+        1.013,
+        1.079,
+        1.013,
+        0.87,
+        0.68,
+        0.845,
+        0.84,
+        0.899,
+        0.87
+      ],
+      "top1": true,
       "handoff": true,
       "isolated": true,
       "denied": true
@@ -896,21 +906,23 @@
       "question": "How long do we keep snapshots?",
       "expected": "Backup retention",
       "expectedBody": "Retain daily database backups for 60 days.",
-      "returned": [],
-      "resultTokens": 34,
-      "latencyMs": [
-        1.207,
-        0.974,
-        1.356,
-        1.18,
-        0.759,
-        0.739,
-        0.967,
-        0.886,
-        1.058,
-        0.911
+      "returned": [
+        "Backup retention"
       ],
-      "top1": false,
+      "resultTokens": 118,
+      "latencyMs": [
+        0.939,
+        0.964,
+        1.04,
+        1.034,
+        0.888,
+        0.855,
+        0.916,
+        0.838,
+        0.892,
+        0.898
+      ],
+      "top1": true,
       "handoff": true,
       "isolated": true,
       "denied": true
