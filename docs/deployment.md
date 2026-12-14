@@ -47,6 +47,7 @@ The organizer starts off for every profile. Scheduling and model extraction are 
 2. In a separate, approved CloudFormation change, apply [infra/serverless-stack.yaml](../infra/serverless-stack.yaml) with `CAPABILITY_IAM`. Preserve the current `ReleaseKey` and unrelated parameters. Review the DynamoDB policy and IAM changes. The application receives permission to enroll and remove profiles from the scheduler registry.
 3. Set `NightlyConsolidation=true` to add the scheduled Lambda and its own execution role. The default is `false`. For GitHub releases, update the `MemrizeGitHubRelease` stack with the [release role template](../infra/github-release.yaml) and both physical names in the table above before the next application deployment. Clear both names when removing the worker.
 4. Optionally set `ConsolidationModelId` to a foundation model ID available directly in the workspace Region with [Bedrock Converse](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) and system prompt support. The template excludes cross-Region inference profiles. Leave it empty for rules only. Existing embeddings still use Titan. Review model access, retention, invocation logging and cost before enabling extraction.
+5. Leave `ProfileModelId` empty to reuse the extraction model for [optional profile analysis](history-sync.md#optional-model-settings). Setting a separate regional model adds invocation permission for that model to the application and scheduled worker. Review the cost and data handling of both models. Each profile owner must enable analysis separately. The equivalent local override is `MEMORY_PROFILE_MODEL`.
 
 If you later remove the model, switch affected profiles to **Rules only** in **Organize → Settings**. Profiles still configured for model extraction keep their batches pending until the model returns, settings change or the batches expire.
 
@@ -57,6 +58,10 @@ Use a disposable profile. Open **Organize**, enable the profile and save the set
 With rules only, sync “I maintain Orchard.” and “We use SQLite for Orchard.” as two user messages. Choose **Run now**. Confirm that **Highlights** shows the project and database linked together and that another profile stays unchanged.
 
 For a scheduled test, leave a new synthetic message pending. The worker starts a daily sweep at 07:00 UTC and can catch up on first activation. EventBridge invokes it every 15 minutes to resume unfinished work. Each sweep processes up to ten batches per profile. Check **Last run** and the pending count after the sweep. Failed batches stay queued until retry or expiry. The worker logs aggregate profile failures without message text.
+
+With **Connect topics across this profile** enabled, the worker also checks one window of up to 60 eligible sources after processing the inbox. It prioritizes unseen revisions and skips model calls for unchanged windows. **Update overview** forces a pass. The organizer caches up to eight windows of revision hashes, label positions and relationship references. Turning analysis off clears those annotations and keeps confirmed links.
+
+To compare models before enabling one, run `node scripts/benchmark-profile.mjs MODEL_ID` with regional AWS credentials. You can supply multiple space-separated IDs. Each distinct model receives two billable synthetic requests. The script scores five expected links, 15 relevant statements and three distractors after source validation. It does not read profiles. Treat this as a small regression check.
 
 ## Standard deployment
 

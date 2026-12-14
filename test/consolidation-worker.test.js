@@ -87,6 +87,21 @@ test('worker, schedule and invocation permission are optional, with no HTTP, S3 
     { logLevel: 'silent' });
   assert.equal(Parameters.NightlyConsolidation.Default, 'false');
   assert.equal(Parameters.ConsolidationModelId.Default, '');
+  assert.equal(Parameters.ProfileModelId.Default, '');
+  const modelId = new RegExp('^' + Parameters.ProfileModelId.AllowedPattern + '$', 'u');
+  assert.ok(modelId.test('mistral.mistral-large-3-675b-instruct'));
+  assert.ok(!modelId.test('model*') && !modelId.test('other/region'));
+  for (const name of ['Workspace', 'ConsolidationWorker']) {
+    const vars = Resources[name].Properties.Environment.Variables;
+    assert.equal(vars.MEMORY_PROFILE_MODEL, 'ProfileModelId');
+    assert.equal(vars.MEMORY_CONSOLIDATION_MODEL, 'ConsolidationModelId');
+  }
+  for (const name of ['RuntimeAccess', 'ConsolidationAccess']) {
+    const policy = Resources[name].Properties.PolicyDocument;
+    const invoke = policy.Statement.find(statement => statement.Action === 'bedrock:InvokeModel');
+    assert.deepEqual(invoke.Resource.at(-1), ['HasProfileModel',
+      'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ProfileModelId}', 'AWS::NoValue']);
+  }
   for (const name of ['ConsolidationWorker', 'ConsolidationSchedule', 'ConsolidationRole', 'ConsolidationAccess', 'InvokeConsolidation']) {
     assert.equal(Resources[name].Condition, 'ScheduleConsolidation');
   }

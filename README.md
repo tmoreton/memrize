@@ -120,7 +120,7 @@ Choose a profile and select **New memory**. If prompted to connect an agent firs
 
 | View | What you can do |
 | --- | --- |
-| Graph | Open a point to edit or link a note. Larger points reflect pins, links and recent edits. Drag to pan or move a point. |
+| Graph | Focus on a topic in **Highlights**. Choose **All items** to pan across notes, files and conversations or open a point to edit or link a note. |
 | List | Search or filter notes by type and status. Pin important notes or archive them to remove them from ordinary recall. |
 | JSON | Copy or download all profile memories and confirmed links. Filters apply to Graph and List only. |
 
@@ -128,7 +128,9 @@ Choose a profile and select **New memory**. If prompted to connect an agent firs
 
 Choose **Import / export → AI history** to [review conversations and notes](docs/history.md) before import. Extraction uses rules by default. [Continuous sync](docs/history-sync.md) and [one-time local AI review](docs/history-sync.md#local-review-with-optional-ollama) are separate options.
 
-Open **Organize** on a profile to [set up its temporary inbox](docs/history-sync.md#memory-organizer). Memrize can organize new captures nightly or on demand. **Graph → Highlights** groups current memories by topic and shows confirmed relationships under named projects. Select a topic to focus on it, or choose **All items** for the full interactive map with source files and conversations.
+Open **Organize** to [set up a profile's temporary inbox](docs/history-sync.md#memory-organizer). Memrize can process new captures nightly or on demand. You can also [preview saved history](docs/history-sync.md#revisit-saved-history) before queuing earlier messages.
+
+On enabled profiles, **Graph → Overview** groups [subjects and their sources](docs/history.md#explore-imported-memories) under headings such as About and Projects. Open a dashed branch to check a suggested connection. **Activity** shows recent organizer runs and updates.
 
 ### Files and conversations
 

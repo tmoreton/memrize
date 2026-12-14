@@ -63,7 +63,7 @@ export async function sweep({ client, table, remaining, run = runConsolidation, 
         }
         // Each batch rechecks profile consent and the inbox generation.
         for (let n = 0; n < 10; n++) {
-          const { pending } = await run(store, profileId, { extract: extractWithBedrock, scheduled: true });
+          const { pending } = await run(store, profileId, { extract: extractWithBedrock, scheduled: true, finalBatch: n === 9 });
           if (!pending || remaining() <= 100000) break;
         }
         stats.processed++;

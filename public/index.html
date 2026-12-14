@@ -110,11 +110,15 @@
           <section id="map" aria-label="Memory graph" hidden>
             <div class="map-header" hidden>
               <div class="view-switch" role="group" aria-label="Graph detail">
+                <button type="button" id="map-overview" aria-pressed="false" hidden>Overview</button>
                 <button type="button" id="map-highlights" aria-pressed="true">Highlights</button>
                 <button type="button" id="map-all" aria-pressed="false">All items</button>
+                <button type="button" id="map-activity" aria-pressed="false" hidden>Activity</button>
               </div>
               <select id="map-topic" aria-label="Focus highlights by topic" hidden></select>
+              <button type="button" id="map-review" class="text-button" aria-haspopup="dialog" hidden></button>
             </div>
+            <div id="profile-overview" hidden></div>
             <div id="map-groups" aria-describedby="map-hint" role="group" aria-label="Highlights by topic" hidden></div>
             <div class="map-stage" aria-describedby="map-hint" role="group" aria-label="Memories">
               <canvas aria-hidden="true"></canvas>

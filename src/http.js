@@ -1,5 +1,5 @@
 import { historyImport } from './history-import.js';
-import { organizer } from './consolidation.js';
+import { organizer, readOverview } from './consolidation.js';
 import { captureStatement } from './organizer-inbox.js';
 import { attributeUsage } from './usage.js';
 import { manageProfile, profileAction } from './profiles.js';
@@ -57,7 +57,7 @@ const assets = new Map([
     'discovery', 'email-link', 'files', 'guide-handoff', 'handoff', 'history-archive', 'history-plan',
     'history-read', 'history-review', 'history-ui', 'landing', 'map-layout', 'map-overview', 'memory-demo', 'memory-graph', 'memory-map',
     'memory-network', 'memory-text', 'review-index', 'setup', 'site-tools', 'skill-bundle', 'sources', 'teams',
-    'organizer', 'profiles', 'ui',
+    'organizer', 'profile-overview', 'profiles', 'ui',
   ]),
   ...staticFiles('css', 'text/css', [
     'account', 'guides', 'history', 'landing', 'public-site', 'styles', 'teams',
@@ -801,6 +801,9 @@ export function createApp(defaultStore, { hosted } = {}) {
         const profileId = parse(id, parts[2]);
         const profile = await store.profile(user.id, profileId, parts[3] === 'agent-access');
         assert(profile, 404, 'Profile not found.');
+        if (parts.length === 4 && parts[3] === 'overview' && method === 'GET') {
+          return send(response, 200, await readOverview(store, profileId));
+        }
         if (parts.length === 4 && parts[3] === 'organizer') {
           if (method === 'GET') return send(response, 200, await organizer(store, profileId));
           if (method === 'POST') {

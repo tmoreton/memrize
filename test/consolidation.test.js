@@ -8,7 +8,8 @@ import { DynamoStore } from '../src/dynamo-store.js';
 import { library } from '../src/files.js';
 import { records, digest } from '../src/file-storage.js';
 import { historyImport } from '../src/history-import.js';
-import { organizer, runConsolidation } from '../src/consolidation.js';
+import { organizer, readOverview, runConsolidation } from '../src/consolidation.js';
+import { reflectProfile } from '../src/profile-reflection.js';
 import { localSweep } from '../src/local-organizer.js';
 import { sweep } from '../src/consolidation-worker.js';
 import { mapOverview } from '../public/map-overview.js';
@@ -369,4 +370,282 @@ test('malformed selections retry once without context and recheck consent before
   } }), { status: 409 });
   assert.equal(attempts, 3);
   assert.equal((await manage()).pending, 1);
+});
+
+function configureModel(t) {
+  process.env.MEMORY_CONSOLIDATION_MODEL = 'synthetic';
+  t.after(() => { delete process.env.MEMORY_CONSOLIDATION_MODEL; });
+}
+
+for (const cloud of [false, true]) test('profile analysis is scoped, reversible, grounded and versioned on ' +
+  (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
+  const { store, id, other, manage, enableFiles, send } = await fixture(t, cloud);
+  configureModel(t);
+  await enableFiles();
+  const overview = () => readOverview(store, id);
+  const settings = { ...options, model: true, reflect: true };
+  const create = (title, body, profile = id) => store.createMemory(profile, { title, body, kind: 'Fact' }, 'user', 'Test', Date.now());
+  await create('Orchard tools', 'We deploy with CloudFront for Orchard.');
+  const orchard = await create('Project · Orchard', 'I maintain Orchard.');
+  await create('Work', 'I work on Snowfall.', other.id);
+  await create('Private', 'Email me at avery@example.test.');
+  const old = await create('Hidden', 'I used to work on Atlas.');
+  await store.updateGraph(id, [{ id: old.id, createdAt: old.createdAt, version: 1, graphVersion: 0, links: [], status: 'archived' }]);
+  assert.deepEqual(await overview(), { enabled: false });
+  await manage({ ...options, model: true });
+  await assert.rejects(manage({ action: 'reflect' }), { status: 409 });
+  await assert.rejects(manage({ ...options, reflect: true }), { status: 400 });
+  await manage(settings);
+  const text = 'My studio specializes in accessible design.';
+  await send(payload([text]));
+  let calls = 0;
+  const organize = async entries => {
+    calls++;
+    assert.equal(entries.length, 3);
+    for (const e of entries) assert.deepEqual(Object.keys(e).sort(), ['body', 'kind', 'title']);
+    assert.doesNotMatch(JSON.stringify(entries), /Snowfall|Atlas|Private|example.test/u);
+    const idx = fragment => entries.findIndex(e => e.body.includes(fragment));
+    return { groups: [
+      { title: 'Project · Orchard', topic: 'Projects', members: [idx('maintain')] },
+      { title: 'Workflow · CloudFront', topic: 'Workflows', members: [idx('deploy')] },
+      { title: 'Fact · accessible design', topic: 'Facts', members: [idx('studio')] },
+    ], edges: [{ from: idx('deploy'), to: idx('maintain'), type: 'part_of' }] };
+  };
+  const extract = async () => [{ message: 0, quote: text, kind: 'Fact', title: 'Studio · Accessible design' }];
+  await runConsolidation(store, id, { scheduled: true, extract, organize });
+  await runConsolidation(store, id, { scheduled: true, extract, organize });
+  assert.equal(calls, 1);
+  const config = await records(store, id).read('organizer');
+  assert.doesNotMatch(JSON.stringify(config.reflections), /CloudFront|design|Orchard/u);
+  assert.equal(config.lastReflection.entries, 3);
+  const first = await overview();
+  assert.equal(first.entities.find(e => e.provisional).title, 'Fact · accessible design');
+  assert.equal(first.entities.length, 3);
+  assert.equal(first.edges.length, 1);
+  assert.equal(first.edges[0].confirmed, false);
+  assert.equal(first.activity[0].proposed, 1);
+  assert.equal((await store.graphPage(id)).items.length, 4);
+  assert.deepEqual(await readOverview(store, other.id), { enabled: false });
+  const confirm = { action: 'confirmLink', id: first.edges[0].id };
+  await assert.rejects(organizer(store, other.id, confirm), { status: 409 });
+  await manage(confirm);
+  await assert.rejects(manage(confirm), { status: 409 });
+  const second = await overview();
+  assert.equal(second.edges[0].confirmed, true);
+  assert.equal((await store.graphPage(id)).items.filter(e => e.links?.length).length, 2);
+  assert.equal(second.edges[0].to, orchard.id);
+  await manage({ action: 'dismiss', id: first.entities.find(e => e.provisional).id });
+  assert.equal((await overview()).entities.length, 2);
+  await manage(options);
+  assert.equal((await records(store, id).read('organizer')).reflections, undefined);
+  assert.equal((await overview()).edges[0].confirmed, true);
+});
+
+test('overview groups project aliases, keeps stale edits out and never joins by a shared tool', async t => {
+  const { store, id, manage } = await fixture(t);
+  await manage(options);
+  const create = (title, body) => store.createMemory(id, { kind: 'Fact', title, body }, 'user', 'Test', 1);
+  create('Project · Orchard', 'I maintain Orchard.');
+  create('Project · Orchard', 'I work on Orchard.');
+  create('Project · Orchard Hill', 'I work on Orchard Hill.');
+  const atlas = create('Project · Atlas', 'I work on Atlas.');
+  create('Database · SQLite', 'We use SQLite for Orchard.');
+  create('Storage · SQLite', 'We use SQLite for Atlas.');
+  create('Ambiguous', 'Orchard and Atlas share a tool.');
+  const overview = () => readOverview(store, id);
+  const first = await overview();
+  assert.equal(first.entities.length, 6);
+  assert.equal(first.entities.find(e => e.title === 'Project · Orchard').evidence.length, 2);
+  assert.equal(first.entities.find(e => e.id === atlas.id).dormant, true);
+  assert.equal(first.edges.length, 2);
+  const edge = first.edges.find(e => e.to === atlas.id);
+  await manage({ action: 'dismissLink', id: edge.id });
+  assert.equal((await overview()).edges.length, 1);
+  await assert.rejects(manage({ action: 'confirmLink', id: edge.id }), { status: 409 });
+  store.editMemory(id, atlas.id, { version: 1, title: 'Project · Astra', body: 'I work on Astra.', kind: 'Fact' }, Date.now(), 'Test');
+  assert.equal((await overview()).edges.length, 1);
+});
+
+test('profile pass checks consent on every call, fails closed on edits, and rotates a bounded window', async t => {
+  const { store, id, manage } = await fixture(t);
+  configureModel(t);
+  const settings = { ...options, model: true, reflect: true };
+  await manage(settings);
+  const notes = Array.from({ length: 72 }, (_, i) => store.createMemory(id,
+    { title: 'Subject ' + i, body: 'Study ' + i, kind: 'Fact' }, 'user', 'Test', i + 1));
+  const seen = new Set();
+  const organize = async entries => {
+    assert.ok(entries.length <= 60);
+    entries.forEach(e => seen.add(e.title));
+    return { groups: [], edges: [] };
+  };
+  await reflectProfile(store, id, { organize });
+  await reflectProfile(store, id, { organize });
+  assert.equal(seen.size, 72);
+  await assert.rejects(reflectProfile(store, id, { organize: async entries => {
+    store.editMemory(id, notes.at(-1).id, { version: 1, title: 'Changed', body: 'Edited', kind: 'Fact' }, Date.now(), 'Test');
+    return organize(entries);
+  } }), { status: 409 });
+  await assert.rejects(reflectProfile(store, id, { organize: async entries => {
+    await manage(options);
+    return organize(entries);
+  } }), { status: 409 });
+  assert.equal((await manage()).lastReflection, null);
+});
+
+test('corroboration needs two different saved conversations, supports undo, and respects a rejection', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { store, id, manage, grant, enableFiles } = await fixture(t);
+  await enableFiles();
+  configureModel(t);
+  await manage({ ...options, model: true, autoPromote: true });
+  const api = library(store, id, 'Codex · Sync · Desktop', grant);
+  const text = 'My studio specializes in accessible design.';
+  const message = { role: 'user', text };
+  const extract = async ({ messages }) => messages.map((_, message) => ({
+    message, quote: text, kind: 'Fact', title: 'Studio · Accessible design',
+  }));
+  const process = () => runConsolidation(store, id, { extract });
+  const { conversation } = await api.saveConversation({ title: 'A', messages: [message, message] });
+  await process();
+  assert.equal((await manage()).suggestions.length, 1);
+  assert.equal(store.graphPage(id).items.length, 0);
+  await api.saveConversation({ title: 'A', id: conversation.id, version: 1, messages: [message] });
+  await process();
+  assert.equal(store.graphPage(id).items.length, 0);
+  t.mock.timers.tick(1000);
+  await api.saveConversation({ title: 'B', messages: [message] });
+  const run = await process();
+  assert.equal(run.promoted, 1);
+  assert.equal(run.added, 1);
+  assert.equal((await manage()).suggestions.length, 0);
+  const row = store.graphPage(id).items[0];
+  await manage({ action: 'undo', id: row.id });
+  assert.equal(store.memory(id, row.id).status, 'archived');
+  await api.saveConversation({ title: 'C', messages: [message] });
+  assert.equal((await process()).added, 0);
+});
+
+test('dismissing a proposed project link in either view keeps both views in sync', async t => {
+  const { store, id, manage, send } = await fixture(t);
+  const notes = ['I work on Orchard.', 'We use SQLite for Orchard.', 'We use SwiftUI for Orchard.']
+    .map((body, i) => ({ title: body, body, kind: i ? 'Workflow' : 'Fact', provider: 'Codex', at: null }));
+  await send({ action: 'notes', notes });
+  await manage(options);
+  const overview = () => readOverview(store, id);
+  assert.equal((await manage(run)).suggestions.length, 2);
+  const { edges } = await overview();
+  assert.equal(edges.length, 2);
+  const { suggestions } = await manage({ action: 'dismissLink', id: edges[0].id });
+  assert.equal(suggestions.length, 1);
+  assert.equal((await overview()).edges.length, 1);
+  await manage({ action: 'dismiss', id: suggestions[0].id });
+  assert.equal((await manage(run)).suggestions.length, 0);
+  assert.equal((await overview()).edges.length, 0);
+  assert.equal(store.graphPage(id).items.length, 3);
+});
+
+test('an imported conversation split across storage pages cannot corroborate itself', async t => {
+  const { store, id, manage, send, enableFiles } = await fixture(t);
+  await enableFiles();
+  configureModel(t);
+  await manage({ ...options, model: true, autoPromote: true });
+  const text = 'My studio specializes in accessible design.';
+  const process = () => runConsolidation(store, id, { extract: async () => [
+    { message: 0, quote: text, kind: 'Fact', title: 'Studio · Accessible design' },
+  ] });
+  const append = (n, messages) => send({ action: 'messages', key: digest('long-chat'), title: 'Design', provider: 'Codex',
+    messages: messages.map((m, i) => ({ ...m, at: n + i + 10, key: digest(String(n + i)) })) });
+  const message = { role: 'user', text };
+  await append(0, [message]);
+  await process();
+  for (let n = 1; n < 100; n += 20) {
+    await append(n, Array(Math.min(100 - n, 20)).fill({ role: 'assistant', text: 'A response.' }));
+  }
+  await append(100, [message]);
+  assert.equal((await records(store, id).list('history-thread#')).length, 2);
+  assert.equal((await process()).added, 0);
+  assert.equal((await manage()).suggestions.length, 1);
+  assert.equal(store.graphPage(id).items.length, 0);
+});
+
+test('evicting old overview windows does not keep billing for an unchanged large profile', async t => {
+  const { store, id, manage } = await fixture(t);
+  configureModel(t);
+  await manage({ ...options, model: true, reflect: true });
+  const rows = Array.from({ length: 525 }, (_, i) => store.createMemory(id,
+    { title: 'Subject ' + i, body: 'Study ' + i, kind: 'Fact' }, 'user', 'Test', i + 1));
+  const seen = new Set();
+  let runs = 0;
+  const organize = async entries => {
+    runs++;
+    entries.forEach(e => seen.add(e.title));
+    return { groups: [], edges: [] };
+  };
+  const sweep = () => reflectProfile(store, id, { scheduled: true, organize });
+  for (let n = 0; n < 11; n++) await sweep();
+  assert.equal(runs, 9);
+  assert.equal(seen.size, rows.length);
+  assert.equal((await records(store, id).read('organizer')).reflections.length, 8);
+  store.editMemory(id, rows[0].id, { version: 1, title: 'Revised', body: 'New subject', kind: 'Fact' }, Date.now(), 'Test');
+  await sweep();
+  assert.ok(seen.has('Revised'));
+});
+
+test('unsupported generated labels and one-off requests remain in Review without cluttering Overview', async t => {
+  const { store, id, manage, send, enableFiles } = await fixture(t);
+  await enableFiles();
+  configureModel(t);
+  await manage({ ...options, model: true });
+  const messages = ['We need to just test it.', 'I write web applications.', 'I teach physics.'];
+  const titles = ['Workflow · test', 'Project · Invented', 'Teaching · physics'];
+  await send(payload(messages));
+  await runConsolidation(store, id, { extract: async () => messages.map((quote, message) => ({
+    quote, message, kind: 'Fact', title: titles[message],
+  })) });
+  assert.equal((await manage()).suggestions.length, 3);
+  const overview = await readOverview(store, id);
+  assert.deepEqual(overview.entities.map(item => item.title), ['Teaching · physics']);
+  assert.equal(overview.entities[0].provisional, true);
+  assert.equal(store.graphPage(id).items.length, 0);
+});
+
+test('matching text cannot promote an invented heading, a temporary fact, or a conflict', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const { store, id, manage, grant, enableFiles } = await fixture(t);
+  await enableFiles();
+  configureModel(t);
+  await manage({ ...options, model: true, autoPromote: true });
+  store.createMemory(id, { title: 'Studio · architecture', body: 'My studio specializes in architecture.', kind: 'Fact' },
+    'user', 'Owner', Date.now());
+  const messages = ['I teach physics.', 'I teach history today.', 'My studio specializes in accessible design.'];
+  const titles = ['Company · physics', 'Teaching · history today', 'Studio · accessible design'];
+  const extract = async () => messages.map((quote, message) => ({ message, quote, kind: 'Fact', title: titles[message] }));
+  const api = library(store, id, 'Codex · Sync · Desktop', grant);
+  for (const title of ['A', 'B']) {
+    t.mock.timers.tick(1000);
+    await api.saveConversation({ title, messages: messages.map(text => ({ role: 'user', text })) });
+    assert.equal((await runConsolidation(store, id, { extract })).added, 0);
+  }
+  assert.deepEqual((await manage()).suggestions.map(s => s.action), ['save', 'save', 'contradicts']);
+  assert.equal(store.graphPage(id).items.length, 1);
+});
+
+test('turning off analysis during the last evidence read stops the outgoing request', async t => {
+  const { store, id, manage } = await fixture(t);
+  configureModel(t);
+  await manage({ ...options, model: true, reflect: true });
+  store.createMemory(id, { title: 'Project · Orchard', kind: 'Fact', body: 'I maintain Orchard.' }, 'user', 'Test', 1);
+  const read = store.organizerRows.bind(store);
+  let reads = 0, requests = 0;
+  store.organizerRows = async scope => {
+    if (++reads === 2) await manage(options);
+    return read(scope);
+  };
+  await assert.rejects(reflectProfile(store, id, { organize: async () => {
+    requests++;
+    return { groups: [], edges: [] };
+  } }), { status: 409 });
+  assert.equal(requests, 0);
+  assert.equal((await manage()).reflect, false);
 });

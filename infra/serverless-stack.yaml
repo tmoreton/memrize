@@ -89,6 +89,11 @@ Parameters:
     Description: Schedule inbox processing for profiles whose owners have opted in.
     AllowedValues: ['true', 'false']
     Default: 'false'
+  ProfileModelId:
+    Type: String
+    Description: Optional regional Bedrock model for profile analysis. Leave empty to reuse the consolidation model.
+    Default: ''
+    AllowedPattern: '(|[a-z0-9][a-z0-9._-]{1,125}(:[0-9]+)?)'
   ConsolidationModelId:
     Type: String
     Description: Optional regional Bedrock foundation model ID supporting Converse and system prompts. Leave empty for rules only.
@@ -136,6 +141,7 @@ Conditions:
   HasRelease: !Not [!Equals [!Ref ReleaseKey, '']]
   ScheduleConsolidation: !And [!Condition HasRelease, !Equals [!Ref NightlyConsolidation, 'true']]
   HasConsolidationModel: !Not [!Equals [!Ref ConsolidationModelId, '']]
+  HasProfileModel: !Not [!Equals [!Ref ProfileModelId, '']]
   PersonalizedEmail: !And [!Condition MagicLinks, !Condition HasRelease]
   HasRemoteMcp: !Not [!Equals [!Ref CodexCallbackId, '']]
 
@@ -387,6 +393,7 @@ Resources:
               - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:project/default'
               - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'
               - !If [HasConsolidationModel, !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ConsolidationModelId}', !Ref 'AWS::NoValue']
+              - !If [HasProfileModel, !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ProfileModelId}', !Ref 'AWS::NoValue']
           - Effect: Allow
             Action: s3:ListBucket
             Resource: !GetAtt WorkspaceFiles.Arn
@@ -775,6 +782,7 @@ Resources:
           MEMORY_CONSOLIDATION_REGISTRY: '1'
           MEMORY_CONSOLIDATION_SCHEDULED: !If [ScheduleConsolidation, '1', '0']
           MEMORY_CONSOLIDATION_MODEL: !Ref ConsolidationModelId
+          MEMORY_PROFILE_MODEL: !Ref ProfileModelId
           MEMRIZE_FILES_BUCKET: !Ref WorkspaceFiles
           MEMORY_PUBLIC_ORIGIN: !If [CustomDomain, !Sub 'https://${WorkspaceDomain}', !GetAtt Api.ApiEndpoint]
           MEMORY_REGIONAL_DOMAIN: !If [RegionalDomain, !Ref RegionalWorkspaceDomain, !Ref 'AWS::NoValue']
@@ -844,6 +852,7 @@ Resources:
               - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:project/default'
               - !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'
               - !If [HasConsolidationModel, !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ConsolidationModelId}', !Ref 'AWS::NoValue']
+              - !If [HasProfileModel, !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${ProfileModelId}', !Ref 'AWS::NoValue']
 
   ConsolidationWorker:
     Type: AWS::Lambda::Function
@@ -868,6 +877,7 @@ Resources:
           MEMORY_CONSOLIDATION_WORKER: '1'
           MEMORY_CONSOLIDATION_SCHEDULED: '1'
           MEMORY_CONSOLIDATION_MODEL: !Ref ConsolidationModelId
+          MEMORY_PROFILE_MODEL: !Ref ProfileModelId
 
   ConsolidationSchedule:
     Type: AWS::Events::Rule

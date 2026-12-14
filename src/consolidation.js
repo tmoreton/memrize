@@ -5,15 +5,20 @@ import { records, FileError } from './file-storage.js';
 import { stableId } from './workspace-records.js';
 import { sameRevision } from './trash.js';
 import { day, expire, inboxKey, messageCount, organizerState, registryKey, unavailable } from './organizer-inbox.js';
-import { active, fingerprint, forgottenKey, historyId, projectPairs, proposals, safeText, subjectOf, untouched } from './organizer-rules.js';
+import { active, corroborates, fingerprint, forgottenKey, historyId, projectPairs, proposals, safeText, subjectOf, untouched } from './organizer-rules.js';
 import { organizerWrites, stale } from './organizer-writes.js';
 import { durableHistory } from '../public/history-read.js';
+import { historyRequest, currentArchive, forgottenClaims, revisitHistory } from './organizer-history.js';
+import { overviewLinkId, profileOverview } from './profile-overview.js';
+import { reflectProfile, validSuggestions } from './profile-reflection.js';
 
 const request = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('settings'), enabled: z.boolean(), model: z.boolean(),
+    reflect: z.boolean().default(false), autoPromote: z.boolean().default(false),
     retentionDays: z.union([z.literal(1), z.literal(7), z.literal(30)]) }),
-  z.strictObject({ action: z.literal('run') }),
-  z.strictObject({ action: z.enum(['accept', 'dismiss', 'undo']), id }),
+  z.strictObject({ action: z.enum(['run', 'reflect']) }),
+  z.strictObject({ action: z.enum(['accept', 'dismiss', 'undo', 'confirmLink', 'dismissLink']), id }),
+  historyRequest,
 ]);
 
 const modelAvailable = () => Boolean(process.env.MEMORY_CONSOLIDATION_MODEL);
@@ -40,10 +45,16 @@ function refreshSuggestions(profile, config, plan) {
 async function settings(store, profile, input) {
   const db = records(store, profile);
   const { state, config } = await organizerState(db);
-  const { enabled, model, retentionDays } = input;
+  const { enabled, model, retentionDays, reflect, autoPromote } = input;
   if (enabled && !available(store)) throw new FileError('The hosted organizer needs a workspace update.', 503);
   if (model && (!enabled || !modelAvailable())) throw new FileError('Enable a configured model first.');
-  Object.assign(config, { enabled, model, retentionDays });
+  if ((reflect || autoPromote) && !model) throw new FileError('Enable a model before using these options.');
+  Object.assign(config, { enabled, model, retentionDays, reflect, autoPromote });
+  if (!reflect) {
+    delete config.reflections;
+    delete config.reflectionProgress;
+    delete config.lastReflection;
+  }
   const changes = expire(config);
   let extra;
   if (!store.db && available(store)) {
@@ -62,11 +73,21 @@ async function rowsById(store, profile, refs) {
   return new Map(rows.filter(Boolean).map(row => [row.id, row]));
 }
 
+export async function readOverview(store, profile) {
+  const db = records(store, profile);
+  const { config } = await organizerState(db);
+  if (!config.enabled) return { enabled: false };
+  expire(config);
+  await validSuggestions(store, profile, db, config);
+  return profileOverview(profile, await store.organizerRows(profile), config);
+}
+
 async function overview(store, profile) {
   const db = records(store, profile);
   const { state, config } = await organizerState(db);
   const prior = config.suggestions.length;
   const expired = expire(config);
+  await validSuggestions(store, profile, db, config);
   const index = await rowsById(store, profile, [...config.recent, ...config.suggestions.flatMap(s => [s.from, s.to])]);
   if (expired.length || config.suggestions.length !== prior) await db.commit(state, [...expired, ['organizer', config]]);
   const recent = config.recent.filter(r => match(index, r) && index.get(r.id).status !== 'conflicting')
@@ -80,11 +101,13 @@ async function overview(store, profile) {
   });
   const { enabled, model, retentionDays, lastRun, previousRuns = [] } = config;
   return { available: available(store), enabled, model, modelAvailable: modelAvailable(), scheduled: scheduled(store),
+    reflect: !!config.reflect, autoPromote: !!config.autoPromote, lastReflection: config.lastReflection ?? null,
     retentionDays, lastRun, previousRuns, recent, suggestions, pending: messageCount(config) };
 }
 
-async function readBatch(db, config) {
+async function readBatch(store, profile, db, config) {
   const messages = [], changes = [], threads = new Map();
+  const forgotten = config.queue.length ? await forgottenClaims(store, profile) : null;
   let processed = 0, characters = 0;
   // Limit model context, graph writes, and the number of pages touched by
   // a single transaction. Leave overflow in the inbox for a subsequent run.
@@ -99,10 +122,11 @@ async function readBatch(db, config) {
         if (!threads.has(m.thread)) threads.set(m.thread, await db.read('thread#' + m.thread));
         text = threads.get(m.thread)?.messages.find(row => row.id === m.id && row.role === 'user')?.text;
       }
+      if (m.archive && !await currentArchive(db, m.archive)) text = undefined;
       if (text && characters + text.length > 16000) break;
       items.shift();
       processed++;
-      if (!safeText(text)) continue;
+      if (!safeText(text) || forgotten(text)) continue;
       characters += text.length;
       messages.push({ ...m, text, received: page.at });
     }
@@ -130,8 +154,9 @@ function remember(config, plan) {
 
 async function processBatch(store, profile, db, config, state, extract) {
   const queue = structuredClone(config.queue);
-  const batch = await readBatch(db, config);
+  const batch = await readBatch(store, profile, db, config);
   const rows = await store.organizerRows(profile);
+  await validSuggestions(store, profile, db, config);
   const plan = organizerWrites(store, profile, rows);
   const { index } = plan;
   const stats = { at: Date.now(), processed: batch.processed, added: 0, linked: 0, skipped: 0, duplicates: 0 };
@@ -157,6 +182,7 @@ async function processBatch(store, profile, db, config, state, extract) {
   function suggest(action, from, to, note) {
     const id = suggestionId(profile, { action, from: from && plan.committed(from), to: to && plan.committed(to), note });
     if (seen.has(id)) return;
+    if (from && to && config.dismissedLinks?.includes(overviewLinkId(profile, action, from, to))) return;
     const group = note ? 'unsaved' : 'historical';
     if (counts[group] >= 40) {
       if (note) throw new FileError('Review or dismiss pending suggestions to make room for new ones. This batch is still waiting.', 409);
@@ -170,6 +196,12 @@ async function processBatch(store, profile, db, config, state, extract) {
   async function checkedExtract(input, options) {
     // Recheck active profile, consent and source generation immediately
     // before crossing the model boundary, including after slow index reads.
+    const forgotten = await forgottenClaims(store, profile);
+    if (input.messages.some(m => forgotten(m.text))) throw stale();
+    if (input.memories.some(m => forgotten(m.body))) {
+      input = { messages: input.messages, memories: [] };
+      options = { factsOnly: true };
+    }
     const [latest, profileActive] = await Promise.all([organizerState(db), store.db
       ? store.db.prepare('SELECT 1 FROM profiles WHERE id=? AND archived_at IS NULL').get(profile)
       : store.profile(store.userId, profile)]);
@@ -185,25 +217,60 @@ async function processBatch(store, profile, db, config, state, extract) {
       return checkedExtract({ messages: input.messages, memories: [] }, { factsOnly: true });
     }
   } : null);
+  const repeated = new Map();
+  const continuations = new Set();
+  const disputed = new Set();
+  if (config.autoPromote && config.model && batch.messages.some(m => m.thread)) {
+    // The importer may split one long conversation across several stored
+    // threads. Only the original part can count as independent evidence.
+    for (const receipt of await db.list('history-thread#')) if (receipt.part > 1) continuations.add(receipt.id);
+    for (const s of unsaved) {
+      if (s.action === 'save' && s.note.thread && !continuations.has(s.note.thread)) repeated.set(fingerprint(s.note.body), s);
+    }
+    const values = new Map();
+    for (const { note } of [...unsaved, ...candidates]) {
+      const pair = subjectOf(note.body);
+      if (!pair) continue;
+      if (values.has(pair[0]) && values.get(pair[0]) !== pair[1]) disputed.add(pair[0]);
+      values.set(pair[0], pair[1]);
+    }
+  }
   // An unusually dense turn may contain more facts than fit in one DynamoDB
   // transaction. Retain its source and resume after already committed facts.
   let complete = true, checks = 0;
   for (const { note, review, relation, target } of candidates) {
     const key = fingerprint(note.body);
-    if (existing.has(key) || pending.has(key) || await blocked(db, profile, note)) {
+    const pair = subjectOf(note.body), prior = pair && subjects.get(pair[0]);
+    const priorSuggestion = repeated.get(key);
+    const promote = !relation && !target && priorSuggestion && !continuations.has(note.thread) &&
+      !disputed.has(pair?.[0]) && corroborates(priorSuggestion.note, note);
+    if (existing.has(key) || pending.has(key) && !promote || await blocked(db, profile, note)) {
       stats.duplicates++;
       continue;
     }
     if (plan.added.size >= 12 || checks++ >= 24) { complete = false; break; }
-    const pair = subjectOf(note.body), prior = pair && subjects.get(pair[0]);
     if (prior && prior.value !== pair[1]) {
       const replacement = note.at > prior.row.createdAt && /\b(?:now|instead of|switched|replaced|migrated|no longer)\b/iu.test(note.body);
       suggest(replacement ? 'supersedes' : 'contradicts', null, prior.row, note);
     } else if (target && relation) {
       // A model alone cannot discard a new claim as a duplicate.
       suggest(relation, null, target, note);
+    } else if (promote) {
+      const thread = await db.read('thread#' + priorSuggestion.note.thread);
+      const original = thread?.messages.find(m => m.role === 'user' && m.id === priorSuggestion.note.messageId);
+      if (!original || !original.text.split(/(?<=[.!?])\s+|[\r\n]+/u).some(s => s.trim() === priorSuggestion.note.body)) continue;
+      const created = suggestions.indexOf(priorSuggestion);
+      if (created >= 0) suggestions.splice(created, 1);
+      else config.suggestions = config.suggestions.filter(s => s !== priorSuggestion);
+      counts.unsaved--;
+      repeated.delete(key);
+      track(plan.create(note));
+      stats.added++;
+      stats.promoted = (stats.promoted ?? 0) + 1;
     } else if (review) {
+      const before = suggestions.length;
       suggest('save', null, null, note);
+      if (config.autoPromote && config.model && note.thread && !continuations.has(note.thread) && suggestions.length > before) repeated.set(key, suggestions.at(-1));
     } else {
       track(plan.create(note));
       stats.added++;
@@ -222,6 +289,8 @@ async function processBatch(store, profile, db, config, state, extract) {
     else suggest('part_of', row, project);
   }
   refreshSuggestions(profile, config, plan);
+  const proposed = suggestions.filter(s => s.note).length;
+  if (proposed) stats.proposed = proposed;
   config.suggestions.push(...suggestions.map(({ action, from, to, note }) => ({
     id: suggestionId(profile, { action, from: from && plan.committed(from), to: to && plan.committed(to), note }),
     action, ...(note && { note }), ...(from && { from: plan.committed(from) }), ...(to && { to: plan.committed(to) }),
@@ -237,10 +306,10 @@ async function processBatch(store, profile, db, config, state, extract) {
   return { ...stats, pending: messageCount(config) };
 }
 
-// An idle scheduled profile does not read memory bodies or invoke a model.
+// With profile analysis off, an idle scheduled profile skips memory reads.
 // Consent, the queue and the reviewed graph revisions must all still match
 // when the transaction commits. Failed runs leave the source batch intact.
-export async function runConsolidation(store, profile, { extract = extractWithBedrock, scheduled = false } = {}) {
+export async function runConsolidation(store, profile, { extract = extractWithBedrock, scheduled = false, organize, finalBatch = false } = {}) {
   const db = records(store, profile);
   let { state, config } = await organizerState(db);
   if (!config.enabled) {
@@ -254,8 +323,37 @@ export async function runConsolidation(store, profile, { extract = extractWithBe
     ({ state, config } = await organizerState(db));
     if (!config.enabled) throw unavailable();
   }
-  if (scheduled && !config.queue.length && config.lastRun) return { pending: 0 };
-  return processBatch(store, profile, db, config, state, extract);
+  const result = scheduled && !config.queue.length && config.lastRun ? { pending: 0 }
+    : await processBatch(store, profile, db, config, state, extract);
+  // Run once after the sweep. Keep the interactive inbox request and
+  // manual overview action separate to respect the hosted request timeout.
+  if (scheduled && config.reflect && (!result.pending || finalBatch)) {
+    await reflectProfile(store, profile, { scheduled, organize });
+  }
+  return result;
+}
+
+async function reviewLink(store, profile, input) {
+  const db = records(store, profile);
+  const { config, state } = await organizerState(db);
+  if (!config.enabled) throw unavailable();
+  const expired = expire(config);
+  await validSuggestions(store, profile, db, config);
+  const rows = await store.organizerRows(profile);
+  const edge = profileOverview(profile, rows, config).edges.find(e => e.id === input.id && !e.confirmed);
+  if (!edge) throw stale();
+  const plan = organizerWrites(store, profile, rows);
+  const corresponds = s => s.action === edge.type && s.from?.id === edge.from && s.to?.id === edge.to;
+  const matching = config.suggestions.filter(corresponds);
+  config.suggestions = config.suggestions.filter(s => !corresponds(s));
+  if (input.action === 'dismissLink') {
+    config.dismissed = [...config.dismissed ?? [], ...matching.map(({ id }) => ({ id }))].slice(-500);
+    config.dismissedLinks = [...config.dismissedLinks ?? [], edge.id].slice(-500);
+  } else {
+    if (!await plan.link(plan.index.get(edge.from), plan.index.get(edge.to), edge.type)) throw stale();
+    refreshSuggestions(profile, config, plan);
+  }
+  await db.commit(state, [...expired, ['organizer', config]], undefined, undefined, plan.writes());
 }
 
 async function review(store, profile, input) {
@@ -274,9 +372,14 @@ async function review(store, profile, input) {
     config.suggestions = config.suggestions.filter(s => s.id !== input.id);
     if (input.action === 'dismiss') {
       config.dismissed = [...(config.dismissed ?? []), { id: item.id }].slice(-500);
+      if (item.from && item.to) {
+        const link = overviewLinkId(profile, item.action, item.from, item.to);
+        config.dismissedLinks = [...config.dismissedLinks ?? [], link].slice(-500);
+      }
     } else {
       if (!current(rows, item)) throw stale();
       if (item.note) {
+        if (item.note.archive && !await currentArchive(db, item.note.archive)) throw stale();
         if (await blocked(db, profile, item.note) || item.note.thread && !await db.read('thread#' + item.note.thread)) throw stale();
       }
       const source = item.note ? plan.create(item.note) : rows.get(from.id);
@@ -297,6 +400,9 @@ export async function organizer(store, profile, input) {
     const action = result.data;
     if (action.action === 'settings') await settings(store, profile, action);
     else if (action.action === 'run') await runConsolidation(store, profile);
+    else if (action.action === 'history') return revisitHistory(store, profile, action);
+    else if (action.action === 'reflect') await reflectProfile(store, profile);
+    else if (['confirmLink', 'dismissLink'].includes(action.action)) await reviewLink(store, profile, action);
     else await review(store, profile, action);
   }
   return overview(store, profile);

@@ -374,6 +374,10 @@ test('only the owner manages consolidation and MCP recall sees explicit saves im
   const agent = await connect(base, bearer, 'organizer');
   t.after(() => agent.close());
   const path = '/api/profiles/' + profile.id + '/organizer';
+  const projection = '/api/profiles/' + profile.id + '/overview';
+  const read = () => request(base, projection, { cookie: 'memory_session=' + session });
+  assert.equal((await request(base, projection, { bearer })).status, 401);
+  assert.deepEqual((await read()).data, { enabled: false });
   const update = (body, origin = base) => request(base, path, { method: 'POST', cookie: 'memory_session=' + session, body, origin });
   const settings = { action: 'settings', enabled: true, model: false, retentionDays: 7 };
   assert.equal((await request(base, path, { bearer })).status, 401);
@@ -389,5 +393,10 @@ test('only the owner manages consolidation and MCP recall sees explicit saves im
   const result = await update({ action: 'run' });
   assert.equal(result.data.lastRun.added, 1);
   assert.equal((await search(agent, 'Denver')).structuredContent.results[0].title, 'Location · Denver');
+  const { data } = await read();
+  assert.equal(data.activity[0].added, 1);
+  assert.equal(data.entities.length, 2);
+  assert.equal(data.entities.find(e => e.topic === 'About').title, 'Location · Denver');
+  assert.doesNotMatch(JSON.stringify(data), /"body"|I prefer green tea/u);
   assert.equal(store.graphPage(other.id).items.length, 0);
 });

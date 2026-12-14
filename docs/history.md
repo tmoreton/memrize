@@ -28,9 +28,13 @@ Imported notes, messages and files carry their provider and original date where 
 
 ## Explore imported memories
 
-The graph opens in **Highlights**. It shows current memories and skills, with short subject labels for recognizable synced statements. Pin a memory to keep it visible. **All items** also shows files, conversations, retired notes and older automatic captures that may need context. Searches and explicit filters still look beyond Highlights. Switching views leaves the stored text and agent recall unchanged.
+With the [memory organizer](history-sync.md#memory-organizer) enabled, **Graph** opens in **Overview** when there are subjects to show. Start with **About** and **Projects** to see who the profile describes and what they work on. A project can have branches for its tools, decisions and workflows. Open a subject to inspect the saved memory or compare multiple sources. Grouping preserves the original notes.
 
-Use the topic menu to focus on details about the person, projects, preferences or workflows when available. The Projects view includes titles mentioning a named project and memories linked to it. Only confirmed links draw lines. A shared project name can suggest a link during import. Review it before saving.
+- **Suggested** opens a proposal for the profile owner to review. Unsaved suggestions stay out of agent memory recall.
+- **Suggested link** marks a dashed branch. Open it to check both sources. When each side identifies one saved memory, choose **Confirm link** or **Dismiss**. Dismissing keeps both memories.
+- **Activity** shows recent organizer batches and updated subjects. To look for missed facts in earlier imports, [preview saved history](history-sync.md#revisit-saved-history).
+
+**Highlights** is the default when the organizer is off. Use its topic menu to focus on current memories and skills. Only confirmed links appear here. **All items** also shows files, conversations, retired notes and older captures. Searches and filters look beyond the grouped views.
 
 For earlier automatic captures, open **Memory health → Temporary or unclear**. This queue checks active, unedited sync excerpts without confirmed memory links. Archiving a note removes it from ordinary agent recall and keeps its source history. To restore it, filter by Archived and change its status to Active. Choose **Edit** to give a memory a custom title.
 

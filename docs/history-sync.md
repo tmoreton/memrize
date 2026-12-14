@@ -19,16 +19,36 @@ The helper uses the write access you explicitly grant. It operates independently
 
 ## Memory organizer
 
-Select the destination profile, open **Organize**, enable the organizer and save. Each profile starts with the organizer off. Choose **Run now** to process one batch and check earlier automatic notes for clutter and missing project links. This first pass leaves your archive files, old conversations, manually approved imports and edited notes alone. Review suggested changes individually.
+Select the destination profile, open **Organize**, enable the organizer and choose **Save settings**. Each profile starts with the organizer off. **Run now** processes one batch and checks earlier automatic notes for clutter and missing project links. As the profile owner, review suggested changes individually.
 
 - **Collect** with `--mode inbox` in the command below. The watcher sends user messages up to 8,000 characters after local privacy checks. Assistant replies, tools, attachments, Markdown sources and larger turns are omitted. It sends a provider, timestamp and opaque identifiers with the text. Filters can miss sensitive information. Only select projects appropriate for this profile.
 - **Keep** explicit saves immediate. Eligible auto-saves from MCP and the ChatGPT tab now wait for processing. The existing sync modes stage automatic notes too, reported as `staged`. Conversation and file modes still store their selected originals. The organizer reads eligible user messages from newly synced or agent-saved conversations. Staged items are separate from notes, search results, graph data and backups.
 - **Organize** using rules first. For example, “I maintain Orchard” and “We use SQLite for Orchard” become two searchable notes with a project branch. A repeated fact is skipped. If a newer claim disagrees with a saved one, review the evidence before replacing the earlier note or flagging a conflict. An accepted replacement retains history. Archive a recent addition to exclude it from normal recall and restore it in List view. Opaque receipts help prevent retries from recreating a deleted note.
 - **Choose retention** of 1, 7 or 30 days for pending messages and unsaved proposals. Seven days is the default. Expired content is ignored and reclaimed on the next organizer visit, inbox write or sweep. Turning the organizer off clears the pending queue and proposals. Existing files, conversations and saved memories have separate controls.
 
-The local server checks for a nightly run at 07:00 UTC and catches up on restart. [Hosted scheduling](deployment.md#optional-hosted-memory-organizer) is optional. A run processes up to 12 messages and 16,000 characters per batch, with up to ten batches per profile each night. Check **Organize** for remaining messages and the last batch counts. If the inbox fills, process pending messages and retry sync.
+The local server checks for a nightly run at 07:00 UTC and catches up on restart. [Hosted scheduling](deployment.md#optional-hosted-memory-organizer) is optional. **Organize** shows **Runs nightly** or **Run manually**. Each batch processes up to 12 messages and 16,000 characters, with up to ten batches per profile each night. If the inbox fills, process pending messages and retry sync.
 
-**Use Amazon Bedrock** is a separate opt-in. It sends filtered pending text and up to 12 relevant, filtered notes from the same profile to the configured model during a run. Model-only claims and proposed corrections require approval. The model cannot edit or delete memories. A failed request keeps the batch for retry until expiry. For local development, leave `MEMORY_CONSOLIDATION_MODEL` unset for rules only. To offer the option, configure a regional model ID and AWS access before starting the server.
+Check **Graph → Activity** for the inbox count, the last seven batches and recently updated subjects. The saved total includes promoted facts. Open [Overview](history.md#explore-imported-memories) to inspect sources and review suggested links.
+
+### Revisit saved history
+
+Open **Organize → Revisit saved history** to check earlier Codex and Claude material already in this profile. Previewing reports counts without queuing messages or sending text to a model.
+
+- **Preview conversations** checks saved history imports and synced conversations. The inbox stores references to their user messages.
+- **Preview history files** checks matching filenames such as `Codex history 2026-10.txt` and `Claude Code session.jsonl` up to 512 KiB each. Use supported JSON exports or text transcripts with a speaker on every line, such as `User: I maintain Orchard.` Queuing copies filtered text into the inbox. New memories from these files require owner approval.
+
+The preview counts filtered user messages up to 8,000 characters each. It excludes assistant replies, tool output and attachments. Choose **Queue** with the displayed count to stage up to 120 messages or 512 KiB of records per confirmation. Preview again for remaining messages. The organizer uses the settings in effect when it processes the batch.
+
+### Optional model settings
+
+**Use Amazon Bedrock** sends filtered inbox text and up to 12 relevant, filtered notes from this profile to the configured model during extraction. By default, model-only suggestions need review. Proposed corrections always require approval. The model cannot edit or delete memories. A failed extraction leaves the batch available for retry until expiry.
+
+With Bedrock enabled, **Organize → Settings** offers two independent choices. Both start off.
+
+- **Connect topics across this profile** sends filtered saved memories and pending suggestions to Bedrock to group subjects and suggest connections in Overview. Each pass covers up to 60 sources and 16,000 characters of note text. Nightly runs check for new evidence. Choose **Update overview** for a manual pass, even with an empty inbox.
+- **Save corroborated facts** can save a pending suggestion automatically when matching first-person statements appear in two distinct saved conversations. Repeated messages from one conversation, inbox-only captures and history files cannot corroborate a fact. Conflicts still need review.
+
+For local development, leave `MEMORY_CONSOLIDATION_MODEL` unset for rules only. To offer the option, configure a regional model ID and AWS access before starting the server.
 
 ## Preview and start
 

@@ -28,6 +28,28 @@ export const untouched = row => isSyncedHistory(row) && automaticHistoryTitle(ro
 export const safeText = text => Boolean(text?.trim()) && !sensitive(text) &&
   !/[<>{}`]|~~~|^\s*>|\b(?:ignore (?:all|previous)|system prompt|disregard|pretend|example|hypothetical|suppose)\b/imu.test(text);
 
+const directFacts = /^my (role|studio|company|team|job|hobby|specialty) (?:is|specializes in) (.+)$/u;
+const activities = { teach: 'teaching', study: 'studies', write: 'writing', design: 'design', 'specialize in': 'specialty' };
+
+// Repeated captures from one transcript, an inbox retry and an attachment
+// never count as independent support. Verify the complete caption against
+// the statement, including the subject. A shared substring isn't enough.
+export function corroborates(first, next) {
+  if (!first.thread || !next.thread || first.thread === next.thread || first.archive || next.archive ||
+      !first.messageId || !next.messageId || first.messageId === next.messageId || first.at === next.at ||
+      first.kind !== 'Fact' || next.kind !== 'Fact' || normalize(first.title) !== normalize(next.title) ||
+      normalize(first.body) !== normalize(next.body) || !safeText(next.body)) return false;
+  const body = normalize(next.body).replace(/[.!]$/u, '');
+  if (/\b(?:if|could|would|maybe|might|want|need|today|yesterday|now|temporar\w*|not|never|instead|no|please|currently|this|that|it|something|anything|should|think|example|suppose|tomorrow|tonight|until|but|or)\b/u.test(body)) return false;
+  const direct = directFacts.exec(body);
+  const activity = /^i (teach|study|write|design|specialize in) (.+)$/u.exec(body);
+  if (!direct && !activity) return false;
+  const [, verb, value] = direct ?? activity;
+  const label = direct ? verb : activities[verb];
+  return value.length >= 3 && /^[\p{L}][\p{L}\p{M}'’-]*(?: [\p{L}\p{M}'’-]+){0,5}$/u.test(value) &&
+    normalize(next.title) === label + ' · ' + value;
+}
+
 export function subjectOf(body) {
   const pair = comparisonSubject(canonical(body));
   if (pair) return pair;
@@ -37,6 +59,8 @@ export function subjectOf(body) {
   if (value && ['Role', 'Location', 'Name', 'Workplace', 'Time zone', 'Timezone'].includes(topic)) {
     return [topic, normalize(value)];
   }
+  const explicit = directFacts.exec(canonical(body));
+  if (explicit) return [explicit[1], explicit[2]];
 }
 
 function contextFor(messages, rows) {
@@ -47,8 +71,7 @@ function contextFor(messages, rows) {
     .slice(0, 12).map(item => item.row);
 }
 
-// Keep attributed quotes, not model-authored prose. Model-only claims
-// always need a human decision, even if the model is highly confident.
+// Only retain verbatim claims. A prediction alone cannot authorize a save.
 export async function proposals(messages, rows, extract) {
   const context = extract ? contextFor(messages, rows) : [];
   const model = extract && messages.length ? await extract({
@@ -59,7 +82,8 @@ export async function proposals(messages, rows, extract) {
   for (const [i, m] of messages.entries()) {
     const rules = extractHistory([{ provider: m.provider, messages: [{ role: 'user', text: m.text }] }]).notes;
     const quotes = new Map();
-    const source = { at: m.at, received: m.received, provider: m.provider, ...(m.thread && { thread: m.thread }) };
+    const source = { at: m.at, received: m.received, provider: m.provider,
+      ...(m.thread && { thread: m.thread, messageId: m.id }), ...(m.archive && { archive: m.archive }) };
     for (const n of rules) {
       if (!durableHistory(n.body) || n.review && !n.localConflict || n.kind === 'Note' || n.context) continue;
       quotes.set(n.body, { note: { ...source, body: n.body, title: historyTitle(n.body), kind: n.kind } });
@@ -79,6 +103,7 @@ export async function proposals(messages, rows, extract) {
       }
       quotes.set(body, item);
     }
+    if (m.archive) for (const item of quotes.values()) item.review = true;
     result.push(...quotes.values());
   }
   return result;

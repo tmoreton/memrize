@@ -12,7 +12,7 @@ export async function localSweep(store, now = Date.now()) {
   for (const { id } of profiles) {
     try {
       for (let i = 0; i < 10; i++) {
-        const result = await runConsolidation(store, id, { scheduled: true });
+        const result = await runConsolidation(store, id, { scheduled: true, finalBatch: i === 9 });
         if (!result.pending) break;
       }
       store.db.prepare(`UPDATE library SET record=json_set(record,'$.nightly',?)

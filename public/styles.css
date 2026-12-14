@@ -412,7 +412,7 @@ dialog::backdrop { background: var(--overlay); }
 #map-topic { min-height: 38px; width: auto; margin-left: auto; font-size: 13px; background-color: var(--surface); }
 #map-empty { margin: auto; padding: 24px; text-align: center; max-width: 380px; }
 #map-empty p { margin: 8px 0; }
-#map:has(#map-groups:not([hidden])) { height: auto; }
+#map:has(:is(#map-groups, #profile-overview):not([hidden])) { height: auto; }
 #map-groups {
   display: grid; gap: 14px; padding: 18px 16px; align-items: start;
   grid-template-columns: repeat(auto-fit, minmax(min(295px, 100%), 1fr));
@@ -454,6 +454,43 @@ dialog::backdrop { background: var(--overlay); }
 .map-section summary { padding: 12px 8px; font-size: 13px; font-weight: 550; color: var(--muted); cursor: pointer; }
 .map-section summary:hover { color: var(--ink); }
 .map-branches summary { padding-left: 19px; border-left: 1px solid var(--branch); }
+#map-review { margin-left: auto; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+#profile-overview {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(295px, 100%), 1fr)); align-items: start;
+  gap: 14px; padding: 16px;
+}
+#profile-overview .map-section { min-width: 0; }
+#profile-overview .map-section:is([data-topic=Projects], [data-topic=About]) { grid-column: 1 / -1; }
+#profile-overview :is([data-topic=Projects], [data-topic=About]) .profile-roots {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+  gap: 6px 14px; align-items: start;
+}
+.profile-roots > details { grid-column: 1 / -1; }
+.profile-roots > .map-tree > .map-point { font-weight: 620; }
+#profile-overview [data-topic=Projects] .profile-roots > .map-tree > .map-point { font-size: 16px; }
+#profile-overview [data-topic=Projects] .profile-roots > .map-tree > .map-point::before { border-radius: 3px; }
+#profile-overview .map-point > span:first-child { min-width: 0; }
+#profile-overview .source-count { margin-left: auto; white-space: nowrap; }
+#profile-overview .map-tree[data-provisional=true] > .map-point::before {
+  border: 2px solid var(--point); background: var(--surface); box-sizing: border-box;
+}
+#profile-overview .map-tree[data-provisional=true] > .map-point .badge { border-style: dashed; }
+#profile-overview .map-branches .map-tree[data-provisional=true]::before { border-style: dashed; }
+#profile-overview[data-detail=activity] { grid-template-columns: repeat(auto-fit, minmax(min(372px, 100%), 1fr)); }
+#profile-overview time { display: block; color: var(--muted); font-size: 12px; }
+.profile-run { position: relative; padding: 10px 8px 11px 31px; line-height: 1.6; }
+.profile-run::before {
+  content: ''; position: absolute; width: 7px; height: 7px; border-radius: 50%; top: 16px; left: 11px;
+  background: var(--surface); border: 1px solid var(--branch);
+}
+.profile-run:first-of-type::before { background: var(--ink); border-color: var(--ink); }
+.profile-run:not(:last-child)::after {
+  content: ''; position: absolute; left: 15px; top: 25px; bottom: -16px; border-left: 1px solid var(--edge);
+}
+.profile-run strong { font-weight: 580; }
+.profile-run p { font-size: 12px; }
+.profile-change { padding: 2px 0 12px; }
+.profile-change time { margin-left: 30px; }
 .map-stage { flex: 1; position: relative; min-height: 0; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; overflow: clip; }
 .map-stage:active { cursor: grabbing; }
 .map-stage canvas, #map-nodes { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -524,6 +561,10 @@ dialog::backdrop { background: var(--overlay); }
 @container (max-width: 530px) {
   .map-header { padding: 10px 10px 0; }
   #map-groups { padding: 12px 10px; gap: 10px; }
+  #profile-overview { padding: 12px 10px; gap: 10px; }
+  #profile-overview .map-section { padding-inline: 8px; }
+  #profile-overview .map-point .badge { max-width: 42%; min-width: min-content; overflow-wrap: normal; }
+  .map-header .view-switch:has(#map-activity:not([hidden])) { width: 100%; }
   .map-header .view-switch { flex: 0 1 auto; }
   .map-header .view-switch button { white-space: nowrap; padding-inline: 7px; font-size: 12px; }
   #map-topic { max-width: 120px; padding-inline: 6px; }
@@ -540,6 +581,11 @@ dialog::backdrop { background: var(--overlay); }
   .map-relation { max-width: 112px; }
   .map-footer { gap: 5px; }
   .map-key { gap: 5px 8px; }
+}
+@container (max-width: 376px) {
+  .map-header .view-switch:has(#map-activity:not([hidden])) {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 @media (max-width: 700px) {
   .page-content:has(#memories-page:not([hidden])) { padding: 18px 14px; }

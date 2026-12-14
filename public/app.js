@@ -11,6 +11,7 @@ import { sameCaption, splitSources, titleFromBody } from './memory-text.js';
 import { statuses, memoryGraph, profileExport, planImport, importRelationships } from './memory-graph.js';
 import { memoryMap } from './memory-map.js';
 import { mapOverview, mapSources } from './map-overview.js';
+import { profileOverview } from './profile-overview.js';
 import { fileWorkspace, fileNodes } from './files.js';
 import { agentRequest, projectRequest, pairingRequest, recallTestPrompt } from './setup.js';
 import { agentConnections } from './connections.js';
@@ -183,7 +184,8 @@ function resetView() {
   app.nextOffset = null;
   app.listKey = null;
   app.graphPages = 4;
-  app.allItems = false;
+  app.graphDetail = app.overview = app.drawnOverview = null;
+  $('#profile-overview').replaceChildren();
   $('#map-topic').replaceChildren();
   app.statusEnd = 0;
   app.fileGraph = null;
@@ -296,17 +298,41 @@ function editStamp(memory) {
   return [who ? (memory.version === 1 ? 'Saved by ' : 'Updated by ') + who : 'Updated', when].join(' · ');
 }
 
-function graphRows(memories, query, filtered) {
+const mapDetails = ['overview', 'highlights', 'all', 'activity'];
+for (const key of mapDetails) {
+  $('#map-' + key).addEventListener('click', () => {
+    app.graphDetail = key;
+    renderList();
+  });
+}
+
+function graphDetail(memories, filtered) {
   const header = $('.map-header'), picker = $('#map-topic');
   const library = app.fileGraph;
   const count = memories.length + (library ? library.files.length + library.conversations.length : 0);
-  const all = filtered || app.allItems;
+  const data = app.overview;
+  const hasOverview = Boolean(data?.entities.length);
+  const hasActivity = Boolean(hasOverview || data?.activity.length || data?.pending || data?.reviewCount);
   header.hidden = filtered;
-  $('#map-highlights').setAttribute('aria-pressed', String(!all));
-  $('#map-all').setAttribute('aria-pressed', String(all));
+  $('#map-overview').hidden = !hasOverview;
+  $('#map-activity').hidden = !hasActivity;
+  $('#map-highlights').hidden = $('#map-all').hidden = hasActivity && !count;
+  const fallback = hasOverview ? 'overview' : !count && hasActivity ? 'activity' : 'highlights';
+  const previous = app.graphDetail && !$('#map-' + app.graphDetail).hidden && app.graphDetail;
+  const detail = filtered ? 'all' : previous || fallback;
+  for (const key of mapDetails) $('#map-' + key).setAttribute('aria-pressed', String(detail === key));
   $('#map-all').textContent = 'All items (' + count + (app.nextOffset ? '+' : '') + ')';
-  if (all) {
-    picker.hidden = true;
+  const review = $('#map-review');
+  review.hidden = !data?.reviewCount || !['overview', 'activity'].includes(detail);
+  review.textContent = review.hidden ? '' : 'Review suggestions (' + data.reviewCount + ')';
+  picker.hidden = detail !== 'highlights';
+  return detail;
+}
+
+function graphRows(memories, query, filtered, detail) {
+  const picker = $('#map-topic');
+  if (detail === 'all') {
+    const library = app.fileGraph;
     picker.value = '';
     return library ? fileNodes(memories, filtered ? library : mapSources(memories, library), query) : memories;
   }
@@ -319,9 +345,39 @@ function graphRows(memories, query, filtered) {
   return overview.groups.get(picker.value) ?? overview.rows;
 }
 
-$('#map-all').addEventListener('click', () => { app.allItems = true; renderList(); });
-$('#map-highlights').addEventListener('click', () => { app.allItems = false; renderList(); });
+$('#map-review').addEventListener('click', () => organize());
 $('#map-topic').addEventListener('change', () => renderList());
+
+function showOverview(panel, detail) {
+  const data = app.overview, profileId = app.profileId;
+  const activity = detail === 'activity';
+  const noun = (count, singular) => count + ' ' + singular + (count === 1 ? '' : 's');
+  const suggested = data.edges.filter(edge => !edge.confirmed).length;
+  $('#list-label').textContent = activity
+    ? noun(data.activity.length, 'recent run') + ' · ' + data.pending + ' in inbox'
+    : [noun(data.entities.length, 'subject'), noun(data.edges.length - suggested, 'link'),
+      suggested && noun(suggested, 'suggested link')].filter(Boolean).join(' · ');
+  $('#map-hint').textContent = activity
+    ? 'Open a memory to see its details and version history.'
+    : suggested ? 'Dashed lines show suggested connections. Select a connection to check its sources.'
+    : 'Select a subject to see its sources. Suggestions stay out of agent recall until saved.';
+  $('#map-hint').hidden = $('#map').hidden = panel.hidden = false;
+  $('#more').hidden = $('#memory-list').hidden = $('#map-empty').hidden = true;
+  $('.map-stage').hidden = $('#map-groups').hidden = $('.map-footer').hidden = true;
+  $('#memories-page').classList.remove('empty-profile');
+  map.clear();
+  // Keep disclosure and focus state when the file library catches up.
+  if (app.drawnOverview === data && panel.dataset.detail === detail) return;
+  app.drawnOverview = data;
+  panel.dataset.detail = detail;
+  panel.replaceChildren(...profileOverview({ ...tools, data, activity, dateLong, loadMemory, organize,
+    async updateLink(id, action) {
+      if (app.profileId !== profileId) return;
+      await api('/profiles/' + profileId + '/organizer', 'POST', { action, id });
+      if (app.profileId === profileId) refreshOrganizer();
+    },
+  }));
+}
 
 function renderList(complete = true) {
   const list = $('#memory-list');
@@ -333,7 +389,13 @@ function renderList(complete = true) {
   if (!query && skills.length) rows.sort((a, b) => b.updatedAt - a.updatedAt);
   const graph = app.view === 'graph';
   const hasItems = rows.length || (graph && !filtered && (app.fileGraph?.files.length || app.fileGraph?.conversations.length));
-  if (graph) rows = graphRows(rows, query, filtered);
+  const panel = $('#profile-overview');
+  const detail = graph && graphDetail(rows, filtered);
+  if (detail === 'overview' || detail === 'activity') return showOverview(panel, detail);
+  panel.hidden = true;
+  panel.replaceChildren();
+  app.drawnOverview = null;
+  if (graph) rows = graphRows(rows, query, filtered, detail);
   const visible = graph ? rows : rows.slice(0, app.visibleCount);
   $('#memories-page').classList.toggle('empty-profile', complete && !filtered && !hasItems);
   const more = rows.length > visible.length || app.nextOffset !== null;
@@ -346,7 +408,7 @@ function renderList(complete = true) {
   list.hidden = draw;
   if (draw) {
     $('#map-empty').hidden = Boolean(rows.length);
-    const highlights = !filtered && !app.allItems;
+    const highlights = detail === 'highlights';
     $('.map-stage').hidden = highlights || !rows.length;
     $('#map-groups').hidden = !highlights || !rows.length;
     $('.map-footer').hidden = !rows.length;
@@ -665,6 +727,8 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
   const includeFiles = graph && app.files && !kind && !status;
   const resources = includeFiles && api(`/profiles/${profileId}/file-graph`)
     .then(data => ({ data }), error => ({ error }));
+  const overview = graph && !hasFilters() && api(`/profiles/${profileId}/overview`)
+    .then(data => data.enabled ? data : null, () => null);
   const [memories, pins] = await Promise.allSettled([
     memoryPage(),
     wantSkills ? api(`/profiles/${profileId}/skills?details=1`) : Promise.resolve({ skills: [] }),
@@ -688,10 +752,16 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
   if (pins.status === 'fulfilled') app.skillPins = pins.value.skills;
   else if (!sameList) app.skillPins = [];
   if (!includeFiles || !sameList) app.fileGraph = null;
+  if (!overview || !sameList) app.overview = null;
   const errors = [memories.status === 'rejected' && 'Memories: ' + memories.reason.message,
     pins.status === 'rejected' && 'Skills: ' + pins.reason.message].filter(Boolean);
   renderList(!errors.length && !includeFiles);
   if (errors.length) notice(errors.join(' '), true);
+  if (overview) void overview.then(data => {
+    if (!isCurrent() || JSON.stringify(data) === JSON.stringify(app.overview)) return;
+    app.overview = data;
+    renderList(!errors.length);
+  });
   if (resources) void resources.then(({ data, error }) => {
     if (!isCurrent()) return;
     if (error) {
@@ -1181,13 +1251,15 @@ $('#workspace-search').addEventListener('click', () => {
   setMenu(false);
   discover.search(['graph', 'list'].includes(app.view) ? $('#search').value : '');
 });
-$('#organizer').addEventListener('click', () => organizerDialog({
-  ...tools, dateLong, loadMemory, refresh: () => {
-    if (app.page !== 'memories') return;
-    void refreshList({ preserveCount: true });
-    void discover.check();
-  },
-}));
+function refreshOrganizer() {
+  if (app.page !== 'memories') return;
+  void refreshList({ preserveCount: true });
+  void discover.check();
+}
+function organize(focusId) {
+  return organizerDialog({ ...tools, dateLong, loadMemory, refresh: refreshOrganizer, focusId });
+}
+$('#organizer').addEventListener('click', () => organize());
 $('#review-links').addEventListener('click', () => discover.review());
 $('#memory-health').addEventListener('click', () => discover.review(true));
 document.addEventListener('keydown', event => {
