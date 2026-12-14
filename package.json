@@ -11,7 +11,8 @@
     "invite": "node src/invite.js",
     "test": "node --test",
     "stash:connect": "node scripts/connect-stash.mjs",
-    "skill:install": "node scripts/install-skill.mjs"
+    "skill:install": "node scripts/install-skill.mjs",
+    "benchmark": "node scripts/benchmark-memory.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-agentcore": "3.1185.0",
@@ -41,5 +42,8 @@
   },
   "optionalDependencies": {
     "@strands-agents/stash": "0.1.0"
+  },
+  "devDependencies": {
+    "js-tiktoken": "1.0.21"
   }
 }
