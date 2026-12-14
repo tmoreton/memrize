@@ -164,6 +164,7 @@ test('public search pages are discoverable on the official host and keep session
     assert.ok(page.body.includes('property="og:image" content="' + official + '/social-preview.png"'), path);
     assert.match(page.body, /name="twitter:card" content="summary_large_image"/u);
     assert.equal(page.body.includes('name="google-site-verification"'), path === '/', path);
+    assert.equal(page.body.includes('name="msvalidate.01"'), path === '/', path);
     assert.equal(page.body.match(/src="\/analytics.js" data-measurement-id="G-0123456789"/gu)?.length, 1, path);
     assert.match(page.body, /id="analytics-settings"/u);
     assert.match(page.body, /href="\/privacy\/analytics"/u);

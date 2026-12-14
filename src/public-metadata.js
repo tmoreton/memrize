@@ -132,6 +132,7 @@ export function publicMetadata(path, indexable) {
   if (path === '/') {
     head.push(
       '<meta name="google-site-verification" content="6xIEy_XPEZGwpprLGh8GAMH6G8Uzrl90sPQnw6h9KV8">',
+      '<meta name="msvalidate.01" content="0C8F31956545F1ADDBDA51E79928229D">',
       structuredData({ '@type': 'WebSite', name: 'memrize.ai', url }),
     );
   } else {

@@ -113,6 +113,7 @@ if (origin === 'https://memrize.ai') {
     assert.ok(html.includes('property="og:url" content="' + origin + path + '"'), path);
     assert.ok(html.includes('property="og:image" content="' + origin + '/social-preview.png"'), path);
     assert.equal(html.includes('name="google-site-verification"'), path === '/', path);
+    assert.equal(html.includes('name="msvalidate.01"'), path === '/', path);
     assert.equal(html.includes('src="/analytics.js"'), Boolean(id), path);
     assert.equal(html.match(/data-measurement-id="([^"]+)"/u)?.[1], id, path);
     assert.doesNotMatch(html, /src="https:\/\/www\.googletagmanager\.com/u);
@@ -133,7 +134,7 @@ if (origin === 'https://memrize.ai') {
   const locations = [...(await sitemap.text()).matchAll(/<loc>([^<]+)<\/loc>/gu)].map(match => match[1]).sort();
   assert.deepEqual(locations, ['/', '/guides', ...guides, '/integrations', ...integrations].map(path => origin + path).sort());
 } else {
-  for (const html of publicPages.values()) assert.doesNotMatch(html, /application\/ld\+json|analytics\.js|google-site-verification/u);
+  for (const html of publicPages.values()) assert.doesNotMatch(html, /application\/ld\+json|analytics\.js|google-site-verification|msvalidate\.01/u);
   assert.match(await robots.text(), /^Disallow:\s*\/\s*$/imu);
   await check('/sitemap.xml', 404);
 }

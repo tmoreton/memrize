@@ -188,7 +188,7 @@ Follow the [agent guide](agents.md#connect-codex-or-claude-code-from-the-dashboa
 
 ## Public pages and analytics
 
-The page catalog in `src/public-metadata.js` supplies public routes, titles, descriptions, breadcrumbs and sitemap entries. The public homepage includes Google Search Console verification for `https://memrize.ai/`. The sitemap is at [memrize.ai/sitemap.xml](https://memrize.ai/sitemap.xml).
+The page catalog in `src/public-metadata.js` supplies public routes, titles, descriptions, breadcrumbs and sitemap entries. The public homepage includes Google Search Console and Bing Webmaster Tools verification for `https://memrize.ai/`. The sitemap is at [memrize.ai/sitemap.xml](https://memrize.ai/sitemap.xml).
 
 Analytics is off by default. On the official memrize.ai deployment, set `MEMRIZE_GA4_ID` to the GA4 web stream’s public measurement ID when running `scripts/deploy.sh`. This sets the CloudFormation parameter `AnalyticsMeasurementId`. Omit the variable to keep the existing setting or pass an empty value to disable tracking. A local workspace, a self-hosted domain or a private installation never receives the tag.
 
