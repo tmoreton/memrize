@@ -1,4 +1,5 @@
 import { recordActivity } from './teams.js';
+import { recordGraphResults } from './read-history.js';
 import { registerFileTools } from './file-tools.js';
 import { fileAccess } from './files.js';
 import { memoryHandoff } from '../public/handoff.js';
@@ -49,7 +50,7 @@ function registerReaders(server, store, connection, { getProfile, canRead, resul
     if (!await canRead()) return unavailable;
     const page = await store.listMemories(profileId, { query, limit, offset: 0 });
     const profile = await getProfile();
-    if (!profile || !await store.recordRead(connection.id, profileId, null, sampleResult(page.items))) return unavailable;
+    if (!profile || !await store.recordRead(connection.id, profileId, null, sampleResult(page.items), page.items.map(row => row.id))) return unavailable;
     return toolResult(resultSchema, { profile, results: page.items });
   });
   server.registerTool('get_memory', {
@@ -77,7 +78,7 @@ function registerReaders(server, store, connection, { getProfile, canRead, resul
     const data = await lookup();
     const profile = await getProfile();
     if (!profile || !await canRead()) return unavailable;
-    if (data?.results && !await store.recordRead(connection.id, profileId, null, sampleResult(data.results))) return unavailable;
+    if (data && !await recordGraphResults(store, connection.id, profileId, data)) return unavailable;
     return data ? toolResult(schema, { profile, ...data }) : missing;
   };
   server.registerTool('get_related_memories', {

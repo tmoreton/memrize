@@ -117,16 +117,17 @@ export function library(store, profileId, source = 'Workspace', connection) {
     return saveBytes(request, bytes, null, sync);
   }
   // A provider may change its validator without changing the file. Refresh
-  // only the owner binding, preserving concurrent links and revision history.
+  // the existing binding, preserving concurrent links and revision history.
   async function refreshSource(prior, validator) {
-    check(!connection, 'Only the owner can refresh a sync source.', 403);
+    requireWrite(true);
+    if (connection) check(await fileAccess(store, connection), 'File access is disabled.', 403);
     const previous = prior.sync.validator;
     const refresh = ['etag', 'blob', 'version'].some(k => previous?.[k] !== validator[k]);
     const usage = refresh && await state();
     const latest = await current(prior.id);
     check(latest.version === prior.version && latest.sync?.key === prior.sync.key,
       'The file changed during sync. Try again.', 409);
-    if (refresh) await db.commit(usage, [['file#' + prior.id, { ...latest, sync: { ...latest.sync, validator } }]]);
+    if (refresh) await db.commit(usage, [['file#' + prior.id, { ...latest, sync: { ...latest.sync, validator } }]], connection);
     return { id: prior.id, version: prior.version, name: prior.name, changed: false };
   }
   async function importFile(input, marker, at) {
@@ -145,6 +146,8 @@ export function library(store, profileId, source = 'Workspace', connection) {
     check(bytes.length && bytes.length <= maxFileBytes, 'Files can be up to 16 MiB.', 413);
     const previous = request.id && await current(request.id);
     if (previous) checkVersion(previous, request.version);
+    if (sync && connection) check(previous?.sync?.key === sync.key && previous.version === previous.sync.version,
+      'The file changed during sync. Try again.', 409);
     const version = (previous?.version ?? 0) + 1;
     check(version <= 30, 'This file has 30 revisions. Save a new file.', 409);
     const memoryIds = request.memoryIds ?? previous?.memoryIds ?? [];
@@ -452,7 +455,7 @@ export function library(store, profileId, source = 'Workspace', connection) {
       ({ id, label, permission, enabled: access.some(a => a.id === id && a.createdAt === createdAt && a.permission === permission) })) };
   }
   const { uploadChunk, assembleUpload, finishUpload, cancelUpload } = uploads;
-  return { files, saveFile, importFile, importMessages, refreshSource, beginUpload, uploadChunk, assembleUpload, releaseUpload, finishUpload, cancelUpload,
+  return { files, saveFile, importFile, importMessages, refreshSource, current, beginUpload, uploadChunk, assembleUpload, releaseUpload, finishUpload, cancelUpload,
     history, download, downloadPart, filePage, reindex, link, removeFile, conversations, saveConversation,
     conversation: async threadId => ({ conversation: await thread(parse(id, threadId)) }), removeConversation, settings, graph };
 }

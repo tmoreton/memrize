@@ -1,7 +1,6 @@
 // Run from the Memrize source tree. No dependencies or chat directory discovery.
-import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { lstat, mkdir, open, opendir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, opendir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -9,6 +8,7 @@ import { parseArgs } from 'node:util';
 import { parseHistory, sensitive } from '../public/history-read.js';
 import { planHistory, applyHistory, reviewFile } from '../public/history-plan.js';
 import { suggestLocal } from './history-model.mjs';
+import { check, hash, readText, SyncError, syncClient } from './sync-client.mjs';
 
 const help = `Usage: node scripts/history-sync.mjs --connection FILE --project DIR --source PATH
   [--mode memories|conversations|files] [--files SUBFOLDER] [--include-existing]
@@ -23,7 +23,6 @@ preview. --apply saves a checkpoint. The first run leaves existing messages
 alone unless you specify --include-existing. Stop watching with Ctrl+C.
 --review uses all eligible history without a connection or checkpoint changes.
 --reprocess checks previous notes again, in memories mode only.`;
-const hash = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const mime = new Map([['.txt', 'text/plain'], ['.md', 'text/markdown'], ['.csv', 'text/csv']]);
 const privateName = /secret|credential|passwd|password|token|private|auth|keychain|id_rsa|(?:agents|claude|memory)\.md$/iu;
 const inside = (root, file) => {
@@ -31,10 +30,6 @@ const inside = (root, file) => {
   return !isAbsolute(part) && part !== '..' && !part.startsWith('..' + sep);
 };
 const safeFolder = part => !isAbsolute(part) && part.split(/[\\/]/u).every(p => p && !p.startsWith('.') && !/[\p{C}:]/u.test(p));
-class SyncError extends Error {}
-function check(condition, message) {
-  if (!condition) throw new SyncError(message);
-}
 
 async function options() {
   const field = { type: 'string' }, list = { ...field, multiple: true }, flag = { type: 'boolean' };
@@ -84,65 +79,18 @@ async function options() {
   return args;
 }
 
-// Never accept a transcript-supplied path outside the chosen directory. Check
-// the opened file against its path again before reading from its descriptor.
-async function readText(path, limit) {
-  const info = await lstat(path);
-  if (!info.isFile() || info.nlink !== 1 || info.size > limit || await realpath(path) !== path) return;
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const actual = await handle.stat();
-    if (!actual.isFile() || actual.nlink !== 1 || actual.size > limit || info.ino !== actual.ino ||
-        info.dev !== actual.dev || await realpath(path) !== path) return;
-    const bytes = Buffer.alloc(actual.size);
-    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
-    if (bytesRead !== bytes.length) return;
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } finally {
-    await handle.close();
-  }
-}
-
 async function connection(args) {
-  const path = resolve(args.connection);
-  check((await lstat(path)).isFile(), 'Select a private connection file.');
-  const config = JSON.parse(await readText(await realpath(path), 32768));
-  const { origin, protocol, hostname } = new URL(config.url);
-  check(config.url === origin + '/mcp' && (protocol === 'https:' ||
-    protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(hostname)), 'Invalid workspace address.');
-  const service = config.credential;
-  check(service ? !config.token && /^mzc_[\da-f-]{36}\.[\da-f-]{36}\.[\w-]{43}$/u.test(service)
-    && config.tokenEndpoint === origin + '/oauth/token' : /^(?:mem_[\w-]{43}|mz_[\da-f-]{36}\.[\da-f-]{36}\.[\w-]{43})$/u.test(config.token),
-  'Select a downloaded Memrize bearer or background service connection file.');
-  let bearer = config.token, expires = 0, grant;
-  async function request(route, authorization, body, type) {
-    const response = await fetch(origin + route, { method: 'POST', redirect: 'error', body,
-      headers: { Authorization: authorization, 'Content-Type': type }, signal: AbortSignal.timeout(35000) });
-    if ([401, 403].includes(response.status)) throw new SyncError('Access denied. Check your connection, write permission and file access.');
-    if (!response.ok) throw new Error();
-    return response.json();
-  }
-  async function post(payload) {
-    if (service && expires < Date.now() + 60000) {
-      const split = service.lastIndexOf('.');
-      const basic = Buffer.from(service.slice(0, split) + ':' + service.slice(split + 1)).toString('base64');
-      const data = await request('/oauth/token', 'Basic ' + basic, 'grant_type=client_credentials', 'application/x-www-form-urlencoded');
-      grant = data.connection;
-      check(data.token_type === 'Bearer' && data.access_token?.startsWith('mza_') && grant?.id === service.split('.')[1]
-        && grant?.profileId && grant.permission === data.scope && Number.isInteger(data.expires_in), 'Invalid service grant.');
-      expires = Date.now() + data.expires_in * 1000;
-      bearer = data.access_token;
-    }
-    return request('/api/history-sync', 'Bearer ' + bearer, JSON.stringify(payload), 'application/json');
-  }
+  const client = await syncClient(args.connection);
+  const post = payload => client.post('/api/history-sync', payload);
   async function verify() {
     const status = await post({ action: 'status', mode: args.mode });
     check(status.profileId && ['edit', 'write'].includes(status.permission) && (args.mode === 'memories' || status.files === true),
       'Enable write access and grant file access for conversations or files.');
+    const { grant } = client;
     check(!grant || (status.profileId === grant.profileId && status.connectionId === grant.id && status.permission === grant.permission),
       'The workspace connection has changed. Review this installation.');
   }
-  return { verify, post, target: hash(origin, service || bearer) };
+  return { verify, post, target: client.target };
 }
 
 async function* discover(path, directory) {

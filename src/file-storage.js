@@ -35,7 +35,7 @@ async function transact(store, operations) {
 async function hostedStorage(store) {
   const current = await store.read(accountKey);
   if (current) return current;
-  const profiles = await store.profiles(store.userId);
+  const profiles = await store.profiles(store.userId, true);
   const total = { allocatedBytes: 0, reservedBytes: 0 };
   for (let i = 0; i < profiles.length; i += 8) {
     await Promise.all(profiles.slice(i, i + 8).map(async ({ id }) => {
@@ -107,14 +107,18 @@ export function records(store, profileId) {
     return local.prepare('SELECT record FROM library WHERE profile_id = ? AND key >= ? AND key < ? ORDER BY key')
       .all(profileId, prefix, prefix + '\uffff').map(row => JSON.parse(row.record));
   };
-  async function commit(state, changes, connection, charge) {
+  // A restore page can include note or graph writes. Advance its cursor in
+  // the same transaction so an interrupted request cannot strand the page.
+  async function commit(state, changes, connection, charge, extra) {
     const generation = randomUUID();
     const rows = [...changes, ['state', { ...state, generation }]];
     if (local) return store.transaction(() => {
+      if (!local.prepare('SELECT 1 FROM profiles WHERE id = ? AND archived_at IS NULL').get(profileId)) throw disabled();
       if (read('state')?.generation !== state.generation) throw conflict();
       if (connection && (!read('access#' + connection.id) ||
           !local.prepare('SELECT id FROM grants WHERE profile_id = ? AND id = ? AND revoked_at IS NULL AND expires_at > ?')
             .get(profileId, connection.id, Date.now()))) throw disabled();
+      extra?.local();
       const put = local.prepare('INSERT OR REPLACE INTO library(profile_id,key,record,bytes) VALUES (?,?,?,?)');
       const remove = local.prepare('DELETE FROM library WHERE profile_id = ? AND key = ?');
       for (const [name, record, bytes] of rows) {
@@ -139,6 +143,7 @@ export function records(store, profileId) {
         ExpressionAttributeValues: { ':p': profileId, ':now': Date.now(), ':permission': connection.permission } } });
     }
     if (charge) operations.push(charge);
+    if (extra) operations.push(...extra.hosted);
     if (!await transact(store, operations)) throw conflict();
   }
 

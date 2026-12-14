@@ -71,8 +71,10 @@ for (const group of [
 const properties = new Map([
   ['theme', ['theme', 'dark mode', 'light mode', 'color scheme', 'colour scheme']],
   ['audience', ['audience', 'read', 'reader', 'readership', 'write for', 'written for', 'intended for', 'aimed at', 'meant for']],
+  ['edit', ['edit', 'editor', 'editing', 'edited']],
   ['onboarding', ['onboarding', 'onboard', 'orientation', 'getting started', 'get started']],
   ['retention', ['retention', 'retain', 'retained', 'keep', 'kept', 'store', 'stored']],
+  ['location', ['location', 'store', 'stored', 'save', 'saved', 'keep', 'kept', 'storage']],
 ]);
 const memoryAliases = new Map([
   ...aliases, ...properties,
@@ -123,6 +125,8 @@ export function recallEligible(row, historical) {
 function memoryQuestion(topic) {
   let text = topic
     .replace(/\bwho (?:reads|will read|should read)\b/iu, 'audience')
+    .replace(/\bwho (?:is|are) (?:the )?(?:(?:intended|target) )?readers? (?:of|for)\b/iu, 'audience')
+    .replace(/\b(?:gets?|getting) (?:the )?new ([^?!.]+?) started\b/iu, 'onboarding $1')
     .replace(/\b(?:written for|intended for|aimed at|meant for)\b/iu, 'audience');
   if (/\b(?:get|getting) started\b/iu.test(text) && /\b(?:new|helps?|helping)\b/iu.test(text)) {
     text = text.replace(/\b(?:get|getting) started\b/iu, 'onboarding')
@@ -132,6 +136,8 @@ function memoryQuestion(topic) {
   const storage = /\b(?:keep|kept|retain|retained|store|stored)\b/iu;
   if (duration.test(text) && storage.test(text)) {
     text = text.replace(duration, 'retention').replace(storage, ' ');
+  } else if (/\bwhere (?:do|does|did|can|could|will|would|should)\b|\bwhere\b.*\b(?:kept|stored|saved)\b/iu.test(text)) {
+    text = text.replace(/\b(?:keep|kept|store|stored|save|saved)\b/iu, 'location');
   }
   if (/\bretention\b/iu.test(text)) {
     text = text.replace(/\b(?:policy|period)\b/iu, ' ');
@@ -165,10 +171,17 @@ export function searchTerms(query) {
   return queryTerms(query, true);
 }
 
-// Document chunks use substring matches, so the separate words of a phrase
-// such as "get started" cannot serve as evidence for a memory concept here.
+// Equivalent questions such as "who approves" and "who signs off" should
+// require the same evidence even when only one contains a phrase.
+const phraseConcept = term => aliases.get(term)?.some(variant => variant.includes(' '));
+
+// Retrieve candidate notes by individual tokens, but check complete aliases
+// in document excerpts. "Mode" by itself is not evidence for "light mode".
 export function documentTerms(query) {
-  return queryTerms(query, false).map(term => candidateTerms([term], aliases));
+  return queryTerms(query, false).map(term => ({
+    variants: aliases.get(term) ?? candidateTerms([term], aliases),
+    phrase: phraseConcept(term),
+  }));
 }
 
 // Titan v2 produces normalized vectors. Strong matches can stand alone. We
@@ -190,7 +203,10 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
   const subjects = terms.filter(term => !properties.has(term));
   const minimumSubject = lexicalMinimum(subjects);
   const vocabulary = subjects.length ? memoryAliases : aliases;
-  const needsRetention = terms.includes('retention');
+  // Prefix completion is useful while typing a keyword. In a question it
+  // lets "edition" stand in for the action "edit".
+  const prefixes = !/^(?:who|what|which|when|where|why|how)\b|\?\s*$/iu.test(query.trim());
+  const required = terms.filter(term => properties.has(term) || phraseConcept(term));
   const now = Date.now();
   function relevance(row) {
     if (!recallEligible(row, historical)) return 0;
@@ -200,7 +216,7 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
     const body = phraseTerms(bodyWords, true).map(singular);
     let matched = 0;
     let subjectHits = 0;
-    let hasRetention = false;
+    let requiredHits = 0;
     let quality = 0;
     for (const term of terms) {
       const concept = term === 'package-manager' && (packageQuestion.test(row.title + ' ' + row.body)
@@ -216,17 +232,17 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
         if (term === 'retention' && !timePeriod.test(row.title + ' ' + row.body)) continue;
         if (variants.some(word => title.includes(word))) score = 4;
         else if (variants.some(word => body.includes(word))) score = 3;
-      } else if (title.some(word => word.startsWith(term))) score = 2;
-      else if (body.some(word => word.startsWith(term))) score = 1;
+      } else if (prefixes && title.some(word => word.startsWith(term))) score = 2;
+      else if (prefixes && body.some(word => word.startsWith(term))) score = 1;
       if (score) {
         matched++;
-        if (term === 'retention') hasRetention = true;
+        if (required.includes(term)) requiredHits++;
         if (!properties.has(term)) subjectHits++;
       }
       quality += score;
     }
     const lexical = matched > 0 && matched >= lexicalMinimum(terms) && subjectHits >= minimumSubject
-      && (!needsRetention || hasRetention);
+      && requiredHits === required.length;
     const cosine = Math.min(1, Math.max(0, similarity(row) || 0));
     const exactTitle = queryWords.length > 0 && queryWords.join(' ') === titleWords.join(' ');
     if (!exactTitle && !lexical && cosine < (quality >= 3 ? corroboratedThreshold : semanticThreshold)) return 0;

@@ -43,6 +43,8 @@
         <div class="section-label"><span>Profiles</span><button type="button" id="new-profile" class="icon-button" aria-label="New profile" title="New profile">+</button></div>
         <nav id="profiles" class="navigation" aria-label="Profiles"></nav>
         <nav class="navigation management" aria-label="Workspace settings">
+          <button type="button" id="manage-profiles" class="nav-item" aria-haspopup="dialog"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6h4m4 0h8M2 14h9m4 0h3"/><circle cx="8" cy="6" r="2"/><circle cx="13" cy="14" r="2"/></svg>Manage profiles</button>
+          <button type="button" id="trash-nav" class="nav-item" aria-haspopup="dialog"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M7 5V2h6v3M5 5l1 12h8l1-12M8 8v6m4-6v6"/></svg>Trash</button>
           <button type="button" id="teams-nav" class="nav-item"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7" cy="6" r="3"/><path d="M1.5 17v-1a5.5 5.5 0 0 1 11 0v1M13 3a3 3 0 0 1 0 6m1 2a5 5 0 0 1 4.5 5v1"/></svg>Teams</button>
           <button type="button" id="connections-nav" class="nav-item"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 8 12 5m-4.5 7 4.5 3"/><circle cx="5" cy="10" r="3"/><circle cx="14.5" cy="4" r="2.5"/><circle cx="14.5" cy="16" r="2.5"/></svg>Agent connections</button>
           <button type="button" id="invite-nav" class="nav-item" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7" cy="6" r="3"/><path d="M1.5 17v-1a5.5 5.5 0 0 1 11 0v1M16 6v6m-3-3h6"/></svg>Invite a user</button>
@@ -93,6 +95,7 @@
             </div>
             <div class="list-tools">
               <button type="button" class="text-button" id="review-links" aria-haspopup="dialog">Review links</button>
+              <button type="button" class="text-button" id="memory-health" aria-haspopup="dialog">Memory health</button>
               <input type="file" id="import-file" accept=".json,application/json" hidden>
               <details class="export-menu" id="file-menu">
                 <summary class="text-button">Import / export</summary>

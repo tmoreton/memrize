@@ -183,7 +183,13 @@ function excerpt(text, index) {
 export async function searchDocuments(documents, query, embed) {
   const term = query.trim().replace(/\s+/gu, ' ').toLowerCase();
   if (!term) return [];
-  const groups = documentTerms(term);
+  // Terms are normalized words and fixed aliases. Keep phrase alternatives
+  // together, and match whole words so "off" cannot match "office".
+  const groups = documentTerms(term).map(({ variants, phrase }) => {
+    const alternatives = variants.map(word => word.replaceAll(' ', '[ -]+') + (/[a-z]{3,}$/u.test(word) ? 's?' : ''));
+    const pattern = new RegExp('(?<![\\p{L}\\p{N}])(?:' + alternatives.join('|') + ')(?![\\p{L}\\p{N}])', 'u');
+    return { phrase, pattern };
+  });
   const vector = embed && documents.some(doc => doc.chunks?.some(chunk => chunk.vector))
     ? await vectorFor(embed, query) : null;
   const results = [];
@@ -208,16 +214,19 @@ export async function searchDocuments(documents, query, embed) {
       const text = chunk.text.replace(/\s+/gu, ' ');
       const lower = text.toLowerCase();
       const exact = lower.indexOf(term);
-      let focus = exact, matches = 0;
-      for (const variants of groups) {
-        const found = variants.map(word => lower.indexOf(word)).find(offset => offset >= 0);
-        if (found === undefined) continue;
+      let focus = exact, matches = 0, missingPhrase = false;
+      for (const { pattern, phrase } of groups) {
+        const found = lower.search(pattern);
+        if (found < 0) {
+          if (phrase) missingPhrase = true;
+          continue;
+        }
         if (focus < 0) focus = found;
         matches++;
       }
       const similarity = cosine(vector, chunk.vector);
       const coverage = groups.length ? matches / groups.length : 0;
-      if (exact < 0 && coverage < 2 / 3 && similarity < 0.43) continue;
+      if ((missingPhrase || (exact < 0 && coverage < 2 / 3)) && similarity < 0.43) continue;
       const score = (exact >= 0 ? 2 : 0) + coverage + Math.max(0, similarity);
       if (!best || score > best.score) {
         best = { id, version, excerpt: excerpt(text, focus), location: chunk.location, score };

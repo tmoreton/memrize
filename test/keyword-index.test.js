@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DynamoStore } from '../src/dynamo-store.js';
+import { keywordBytes } from '../src/keyword-index.js';
 import { listVectorMemories, timelineItem } from '../src/vector-memory.js';
 import { Store } from '../src/store.js';
 import { rankMemories, searchTerms } from '../src/workspace-records.js';
@@ -60,6 +61,11 @@ function fixture(count = 1000) {
   return { rows, stats, search, note, store };
 }
 
+test('existing hosted kw1 signatures remain readable without rewriting the index', () => {
+  assert.equal(keywordBytes({ title: 'Café', body: 'Install dependencies with pnpm.' }).toString('hex'),
+    'dd155eca60cc89bdc8d9a63bfe1b7fc5be92cf473acdcaaa0ccce3b65d07ecf0');
+});
+
 test('saturated search reads compact pages once and reloads only candidates, including current status', async () => {
   const { search, stats, note } = fixture();
   const row = note(1000, 'Orchard window');
@@ -115,6 +121,12 @@ test('paraphrases preserve the subject in SQLite and beyond the hosted vector wi
     ['Review workflow', 'Mary reads invoices.'],
     ['Scans', 'Keep scans for 90 days.'],
     ['Camp brochure', 'The brochure is for new campers.'],
+    ['Atlas terminal shortcuts', 'Press F1 to open help.'],
+    ['Garden catalog', 'Send each edition on Mondays.'],
+    ['Travel guide editor', 'Rae is responsible for revisions.'],
+    ['School photos', 'Save school photos in the class album.'],
+    ['School announcements', 'The principal approves announcements.'],
+    ['Production deployments', 'The deployment office is upstairs.'],
   ];
   for (const [i, [title, body]] of samples.entries()) {
     local.createMemory(work.id, { title, body, kind: 'Fact' }, 'user', 'QA', now + i);
@@ -132,6 +144,17 @@ test('paraphrases preserve the subject in SQLite and beyond the hosted vector wi
     ['Who reads invoices?', 111],
     ['How long should we keep scans?', 112],
     ['Who is the brochure for?', 113],
+    ['Who are the target readers of the release notes?', 110],
+    ['Who gets new volunteers started?', 105],
+    ['Who edits the travel guide?', 116],
+    ['Where do we store school photos?', 117],
+    ['Which theme does the Atlas terminal use?'],
+    ['Atlas terminal light mode'],
+    ['Who edits the garden catalog?'],
+    ['Where do we store vacation photos?'],
+    ['Where do we store school announcements?'],
+    ['Who signs off on production deployments?'],
+    ['Who approves production deployments?'],
     ['Which theme does the calendar use?'],
     ['Which terminal plugin do we use?'],
     ['Who helps new drivers get started?'],

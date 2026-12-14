@@ -43,7 +43,7 @@
               <meter min="0" max="32" value="32" aria-label="Correct first results after"></meter></div>
           </figure>
           <p>We asked 16 questions in each of two profiles. Each profile held 16 decisions with different answers and four extra notes on related topics. One MCP client saved the notes. A separate read-only client asked <code>search_memory</code> for up to five results. We counted a hit only when the first result matched the saved note’s ID and text.</p>
-          <p>We used the original misses to improve the search rules, then repeated the same test. The perfect score applies to those 16 questions. The <a href="#validation">separate question set</a> shows where the rules still fall short.</p>
+          <p>We used the original misses to improve the search rules, then repeated the same test. The perfect score applies to those 16 questions. The <a href="#validation">separate question set</a> exposed four more errors.</p>
           <p>Inspect the <a href="/memory-benchmark-baseline.json" download>original results (JSON)</a> and <a href="/memory-benchmark.json" download>updated results (JSON)</a>. Each file includes the expected answers, ranked titles, individual checks and all 320 timings.</p>
         </section>
         <section class="guide-section">
@@ -71,6 +71,7 @@
           </table>
           <p>Six additional questions found the right note first. Search still put writing style ahead of the annual report’s intended readers and missed a question about getting new suppliers started.</p>
           <p>Both versions also returned a newsletter deadline when asked who edits the newsletter, and a camera note when asked where satellite snapshots are stored. You can inspect <a href="https://github.com/tmoreton/memrize/blob/e71a343dc0b3d27b932dc7099423eeeb40d9321d/scripts/benchmark-queries.mjs">all 36 questions and their expected answers</a>.</p>
+          <p>We then used those errors to refine the search rules. A rerun on the same SQLite questions found all 24 expected notes first and returned no result on all 12 unanswered questions. These cases now check for regressions. To reproduce this follow-up, run <code>node scripts/benchmark-queries.mjs</code> from the current source checkout. The table above preserves the original comparison.</p>
         </section>
         <section class="guide-section">
           <h2 id="profiles" tabindex="-1">Did handoffs and corrections still work?</h2>

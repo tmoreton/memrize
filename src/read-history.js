@@ -1,0 +1,71 @@
+import { UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { records } from './file-storage.js';
+import { sampleResult } from './workspace-records.js';
+
+export function recordGraphResults(store, connection, profile, data) {
+  const rows = data.results ?? [...data.links, ...data.suggestions].map(item => item.memory);
+  return store.recordRead(connection, profile, null, data.results && sampleResult(rows), rows.map(row => row.id));
+}
+
+// Separate from file metadata and its generation. A read never contends with
+// an upload. Use a fixed number of small records, not one growing list that
+// would be rewritten on every lookup. Only the signed-in owner can read them.
+export const historyLimit = 100;
+
+const slot = sequence => 'read#' + (sequence % historyLimit);
+
+export function recordReceipt(store, profile, connection, memoryId, sampleId, matches, at) {
+  const event = { at, connectionId: connection ?? 'desktop',
+    ...(memoryId ? { memoryId } : { matches: [...new Set(matches ?? [])].slice(0, 50), ...(sampleId && { sampleId }) }) };
+  if (!store.db) return hostedReceipt(store, profile, event);
+  const db = store.db;
+  try {
+    store.transaction(() => {
+      const { sequence } = db.prepare(`INSERT INTO library(profile_id, key, record) VALUES (?, 'read#next', '1')
+        ON CONFLICT (profile_id, key) DO UPDATE SET record = CAST(record AS INTEGER) + 1
+        RETURNING CAST(record AS INTEGER) AS sequence`).get(profile);
+      db.prepare('INSERT OR REPLACE INTO library(profile_id, key, record) VALUES (?, ?, ?)')
+        .run(profile, slot(sequence), JSON.stringify({ sequence, ...event }));
+    });
+  } catch { /* Keep the successful read available if activity recording fails. */ }
+  return true;
+}
+
+async function hostedReceipt(store, profile, event) {
+  try {
+    const { Attributes } = await store.client.send(new UpdateCommand({
+      TableName: store.table, Key: store.key('PROFILE#' + profile), UpdateExpression: 'ADD readSerial :one',
+      ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(archivedAt)',
+      ExpressionAttributeValues: { ':one': 1 }, ReturnValues: 'UPDATED_NEW',
+    }));
+    const sequence = Attributes.readSerial;
+    // transact checks the profile deletion guard. A delayed write cannot
+    // overwrite a newer event that already occupies the same slot.
+    return await store.transact([{ Put: {
+      TableName: store.table, Item: { ...store.key('LIBRARY#' + profile + '#' + slot(sequence)), sequence, ...event },
+      ConditionExpression: 'attribute_not_exists(#seq) OR #seq < :next',
+      ExpressionAttributeNames: { '#seq': 'sequence' }, ExpressionAttributeValues: { ':next': sequence },
+    } }]);
+  } catch (error) {
+    if (error.name === 'ConditionalCheckFailedException') return false;
+    // The connection's own permission check and latest successful lookup
+    // remain authoritative if activity recording is unavailable.
+    return true;
+  }
+}
+
+export async function readHistory(store, profile) {
+  const rows = await records(store, profile).list('read#');
+  const events = rows.filter(row => row?.sequence && row.connectionId)
+    .sort((a, b) => b.sequence - a.sequence).slice(0, historyLimit);
+  return { limit: historyLimit, events };
+}
+
+export async function attachReceipts(store, profile, connections, memoryId) {
+  const { events } = await readHistory(store, profile);
+  for (const connection of connections) {
+    const reads = events.filter(row => row.connectionId === connection.id);
+    connection.openReceipt = reads.find(row => row.memoryId === memoryId)?.sequence ?? 0;
+    connection.sampleReceipt = reads.find(row => row.sampleId === memoryId)?.sequence ?? 0;
+  }
+}

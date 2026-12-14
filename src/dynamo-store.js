@@ -1,4 +1,7 @@
+import { profileGuards } from './profiles.js';
+import { sameRevision, trashEntry } from './trash.js';
 import { keywordMatches, keywordRevision } from './keyword-index.js';
+import { recordReceipt } from './read-history.js';
 import { embeddings, listVectorMemories, loadRows, suggestVectorMemories, timelineItem, timelineKey } from './vector-memory.js';
 import { availableCaptureId, candidate, captureId, newConnectionAutoSave, priorCapture, retiredCapture } from './auto-save.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -124,6 +127,7 @@ export class DynamoStore {
     }
     // A single invalidation per affected profile, even for a 25-note batch.
     for (const profile of changed) TransactItems.push(keywordRevision(this.table, this.pk, profile));
+    TransactItems.push(...profileGuards(this, operations));
     for (let attempt = 0; ; attempt++) {
       try {
         await this.client.send(new TransactWriteCommand({ TransactItems }));
@@ -142,7 +146,8 @@ export class DynamoStore {
   }
 
   async ensureProfiles() {
-    const profiles = await this.profiles(this.userId);
+    const profiles = await this.profiles(this.userId, true);
+    if (profiles.length && (profiles.length >= DEFAULT_PROFILES.length || await this.read('SETTINGS#PROFILES'))) return;
     if (!profiles.length) {
       await this.client.send(new UpdateCommand({
         TableName: this.table, Key: this.key('SETTINGS#ONBOARDING'),
@@ -176,17 +181,17 @@ export class DynamoStore {
     }
   }
 
-  async profiles(userId) {
+  async profiles(userId, all = false) {
     if (userId !== this.userId) return [];
     const profiles = await this.readPrefix('PROFILE#');
-    return profiles.sort((a, b) => a.createdAt - b.createdAt || a.name.localeCompare(b.name))
-      .map(({ id, name, chatgptSharedAt }) => ({ id, name, ...(chatgptSharedAt && { chatgptSharedAt }) }));
+    return profiles.filter(row => all || !row.archivedAt).sort((a, b) => a.createdAt - b.createdAt || a.name.localeCompare(b.name))
+      .map(({ id, name, archivedAt, deleting, chatgptSharedAt }) => ({ id, name, ...(archivedAt && { archivedAt }), ...(deleting && { deleting }), ...(chatgptSharedAt && { chatgptSharedAt }) }));
   }
 
   async profile(userId, profileId, includeShare = false) {
     if (userId !== this.userId) return null;
     const profile = await this.read(profileKey(profileId));
-    if (!profile) return null;
+    if (!profile || profile.archivedAt) return null;
     const { id, name, chatgptSharedAt: sharedAt, lastLookupAt, lastLookupId, sampleSearchAt, sampleSearchId } = profile;
     return { id, name, ...(includeShare && sharedAt && { chatgptShare: { sharedAt, lastLookupAt, lastLookupId, sampleSearchAt, sampleSearchId } }) };
   }
@@ -233,7 +238,11 @@ export class DynamoStore {
     return connections.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
   }
 
-  remoteConnection(id) { return this.read(remoteKey(id)); }
+  async remoteConnection(id) {
+    const row = await this.read(remoteKey(id));
+    if (row?.profileId && !await this.profile(this.userId, row.profileId)) return null;
+    return row;
+  }
 
   async updateConnection(id, update) {
     try {
@@ -408,12 +417,13 @@ export class DynamoStore {
     }
   }
 
-  async createProfile(userId, name, now) {
+  async createProfile(userId, name, now, libraryRows = []) {
     if (userId !== this.userId) return null;
     const id = randomUUID();
     const written = await this.transact([
       this.put(`NAME#${name.toLowerCase()}`, { id }),
       this.put(profileKey(id), { id, name, createdAt: now, captureIndexVersion }),
+      ...libraryRows.map(([key, row]) => this.put('LIBRARY#' + id + '#' + key, row)),
     ]);
     return written ? { id, name } : null;
   }
@@ -487,16 +497,17 @@ export class DynamoStore {
     return row && [snapshot(row, row.editor), ...(row.history ?? [])];
   }
 
-  async recordRead(connectionId, profileId, memoryId, sampleId) {
+  async recordRead(connectionId, profileId, memoryId, sampleId, matches) {
     const now = Date.now();
+    const receipt = () => recordReceipt(this, profileId, connectionId, memoryId, sampleId, matches, now);
     if (connectionId === 'chatgpt') {
-      if (!memoryId && !sampleId) return false;
+      if (!memoryId && !sampleId) return Boolean(matches && (await this.profile(this.userId, profileId, true))?.chatgptShare) && receipt();
       try {
         await this.client.send(new UpdateCommand({ TableName: this.table, Key: this.key(profileKey(profileId)),
           ConditionExpression: 'attribute_exists(chatgptSharedAt)',
           UpdateExpression: memoryId ? 'SET lastLookupAt = :now, lastLookupId = :id' : 'SET sampleSearchAt = :now, sampleSearchId = :id',
           ExpressionAttributeValues: { ':now': now, ':id': memoryId || sampleId } }));
-        return true;
+        return receipt();
       } catch (error) { if (canceled(error)) return false; throw error; }
     }
     try {
@@ -506,7 +517,7 @@ export class DynamoStore {
         UpdateExpression: memoryId ? 'SET lastLookupAt = :now, lastLookupId = :id' : sampleId ? 'SET lastSearchAt = :now, sampleSearchId = :sample, sampleSearchAt = :now' : 'SET lastSearchAt = :now',
         ExpressionAttributeValues: { ':now': now, ':profile': profileId, ...(memoryId ? { ':id': memoryId } : sampleId ? { ':sample': sampleId } : {}) },
       }));
-      return true;
+      return receipt();
     } catch (error) { if (canceled(error)) return false; throw error; }
   }
 
@@ -610,19 +621,23 @@ export class DynamoStore {
     return await this.transact([...checks, put], row) ? memory : null;
   }
 
-  async deleteMemory(profileId, id, receipt) {
+  async deleteMemory(profileId, id, receipt, removal) {
     const key = this.key(memoryKey(profileId, id));
     const row = await this.read(key.sk);
-    if (!row || (receipt && row.version !== 1)) return false;
+    if (!row || (receipt && row.version !== 1) || (removal && !sameRevision(row, removal.expected))) return false;
     const check = revisionCheck(row);
     if (receipt) {
       check.ConditionExpression += ' AND autoReceipt = :receipt';
       check.ExpressionAttributeValues[':receipt'] = receipt;
     }
     const neighbors = await this.graphRows(profileId, neighborIds(row));
-    return this.transact([{ Delete: { TableName: this.table, Key: key, ...check } },
+    const { embedding, memoryScope, autoReceipt, ...snapshot } = row;
+    const entry = removal?.days && trashEntry(snapshot, neighbors, removal.days);
+    const deleted = await this.transact([{ Delete: { TableName: this.table, Key: key, ...check } },
+      ...(entry ? [this.put('TRASH#' + profileId + '#' + entry.id, entry)] : []),
       ...neighbors.map(peer => this.graphWrite(profileId, detachNeighbor(peer, id))),
       { Delete: { TableName: this.table, Key: this.key(timelineKey(profileId, row)) } },
       ...this.captureIndexWrites(profileId, row, null)]);
+    return deleted && entry ? entry : deleted;
   }
 }

@@ -655,6 +655,15 @@ dialog::backdrop { background: var(--overlay); }
 .discovery-hit small { font-size: 12px; }
 .review-pair { padding: 14px 0; border-top: 1px solid var(--edge); }
 .review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.health-heading, .health-count { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.health-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.health-count { min-height: 48px; padding: 10px 12px; background: var(--surface); color: var(--ink); border: 1px solid var(--edge); border-radius: 10px; text-align: left; font-size: 13px; }
+.health-count strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+.health-count:disabled { cursor: default; color: var(--muted); opacity: 1; }
+.health-count:enabled:is(:hover, :focus-visible) { background: var(--hover); }
+@media (max-width: 420px) {
+  .health-count { flex-direction: column-reverse; align-items: flex-start; gap: 4px; }
+}
 @media (max-width: 460px) {
   .list-tools { gap: 4px 9px; }
   .list-tools > button, .list-tools > details summary { font-size: 12px; }

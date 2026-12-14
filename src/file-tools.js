@@ -66,7 +66,8 @@ export function registerFileTools(server, store, connection, getProfile, canRead
       const profile = await getProfile();
       if (!profile) return null;
       const result = await searchWorkspace(store, profile, input);
-      return await store.recordRead(connection.id, profileId) ? result : null;
+      const matches = result.results.filter(row => row.kind === 'Memory').map(row => row.id);
+      return await store.recordRead(connection.id, profileId, null, null, matches) ? result : null;
     }, read, workspaceOutput);
   tool('search_files', 'Find files by name or extracted text. Omit query to list files.',
     listInput, async ({ query, offset, limit }) => {

@@ -2,6 +2,8 @@
 
 ## Local workspace
 
+Local search uses a profile-specific SQLite index of title and word-prefix hashes. The first startup after an upgrade reads existing Stash notes once to populate the index. Adds, edits, restores and deletions update it in the same transaction as the current revision. A search opens candidate notes and verifies the actual text before ranking them. Broad queries can still read many notes. The index contains no copies of the note bodies. Hashes can reveal common word prefixes, so protect the database and its backups as carefully as the notes.
+
 Each profile has a private Strands Stash mount. Saving or editing a memory invokes the upstream `stash note save` command. Each revision has a distinct topic. Memrize reads the resulting Markdown back before committing its reference. SQLite handles the account, connection permissions, titles and version checks. It also links the latest revision and up to ten earlier revisions. Previously saved history can contain inline snapshots from older releases.
 
 The server starts Stash on demand. It requires a Unix socket on the local machine. Set `MEMRIZE_STASH_BIN` to an absolute Stash binary path to override the bundled version. Stop the server before backing up the SQLite file, its adjacent `.stash` directory and the `.skills` directory if present. To restore, place them together and start the server with `MEMORY_DB` pointing to the restored SQLite file. Each profile’s note files are under `.stash/profiles`. When a copied workspace contains mount registrations for a previous location, the server rebuilds its Stash runtime in a private local temporary directory. Verify the restore by opening an existing note and saving a new one. Interrupted upgrades resume on the next start. Use the dashboard’s JSON export to transfer memories between installations.
@@ -22,9 +24,11 @@ A warm runtime can reuse the index for five minutes after checking the current r
 
 **Search all** combines notes, current file revisions and conversation messages within one profile. Agent access to `search_workspace` requires explicit file permission and a current connection. Search results include a version or message ID where applicable. Hosted search shares one query embedding across notes and files within a request. Repeated passages sampled while indexing a document share one embedding per distinct model input.
 
+For deletion, recovery and agent access while archived, see [Profiles and Trash](profiles.md).
+
 ## Links, status and upgrades
 
-**Review links** checks the most recent 128 memories using titles, the first 150 characters, common terms and recognizable preferences. A past ISO date after a phrase such as “valid until” can prompt a review. A matching title or differing preference prompts you to inspect the text before deciding whether a memory is stale. The dashboard shows up to 80 proposals per page. An approval is checked against the current revisions. A dismissal stays in this browser and the suggestion can return after the underlying details change.
+**Review links** and [Memory health](health.md) scan the profile in pages and compare memories across pages. They suggest duplicate text, possible conflicts, past dates and related notes. Approvals check the current revisions. Dismissals stay in this browser and suggestions can return after the underlying details change. Memory health also shows recent agent opens and search results.
 
 The dashboard graph reads up to 150 memory records per page from the selected profile, using only IDs, titles, types, statuses, update times and links. SQLite reads metadata without opening Stash notes. DynamoDB projects these fields from the current rows. The initial graph requests up to four pages. If more remain, it also includes the latest 16 summaries so recent writes stay visible. **Load more** expands that range. Text search uses the normal recall results. The graph draws an edge only when both displayed endpoints have matching links.
 

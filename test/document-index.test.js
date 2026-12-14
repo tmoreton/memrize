@@ -139,6 +139,20 @@ test('memory question aliases do not turn single words into file matches', async
   assert.equal((await searchDocuments(documents, 'volunteer roster')).length, 1);
 });
 
+test('file search keeps phrase aliases together and requires the requested action', async () => {
+  const search = (query, text) => searchDocuments([{ id: 'd', version: 1, name: 'd.txt',
+    chunks: [{ text, location: 'Line 1' }] }], query);
+  assert.deepEqual(await search('terminal light mode', 'Set the terminal to dark mode.'), []);
+  assert.deepEqual(await search('Atlas terminal light mode', 'The Atlas terminal uses dark mode.'), []);
+  assert.deepEqual(await search('Who signs off on production deployments?', 'The production deployment office is upstairs.'), []);
+  assert.deepEqual(await search('Who approves production deployments?', 'The production deployment office is upstairs.'), []);
+  assert.deepEqual(await search('light mode', 'Enable flight mode.'), []);
+  assert.deepEqual(await search('approval', 'Visit the office for a new sign.'), []);
+  assert.equal((await search('terminal light mode', 'The terminal uses a light theme.')).length, 1);
+  assert.equal((await search('Who signs off on invoices?', 'Finance approves invoices.')).length, 1);
+  assert.equal((await search('Who approves production deployments?', 'Sign-off on a production deployment is by QA.')).length, 1);
+});
+
 test('semantic recall embeds a query once, picks one citation per revision, and falls back to text', async () => {
   const input = file('policy.md', 'Reimbursements need written authorization.\n'.repeat(1200));
   const document = await indexDocument(input, async () => Array(256).fill(1 / 16));

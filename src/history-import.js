@@ -82,7 +82,7 @@ async function saveNotes(store, profile, inputs, grant) {
   if (receipts.size && store.db) {
     store.transaction(() => {
       // The SQLite schema stores edit grants as write plus can_edit.
-      if (grant) requireAccess(store.db.prepare("SELECT 1 FROM grants WHERE id=? AND profile_id=? AND permission='write' AND revoked_at IS NULL AND expires_at>?")
+      if (grant) requireAccess(store.db.prepare("SELECT 1 FROM grants WHERE id=? AND profile_id=? AND permission='write' AND revoked_at IS NULL AND expires_at>? AND profile_id IN (SELECT id FROM profiles WHERE archived_at IS NULL)")
         .get(grant.id, profile, Date.now()));
       const insert = store.db.prepare('INSERT OR IGNORE INTO library(profile_id,key,record) VALUES(?,?,?)');
       for (const [key, id] of receipts) if (!insert.run(profile, key, JSON.stringify({ id })).changes) throw changed();

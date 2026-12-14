@@ -1,7 +1,10 @@
+import { reviewIndex, usageSummary } from './review-index.js';
+
 // A search result opens the cited revision or message in the existing viewer.
 export function discovery({ api, element: el, button, dialog, field, input, currentProfile, loadMemory, openFile, refreshList, dateLong }) {
   const reviewButton = document.querySelector('#review-links');
   const hint = text => el('p', { class: 'muted' }, text);
+  const count = (n, noun, plural = noun + 's') => n + ' ' + (n === 1 ? noun : plural);
   const endpoint = () => '/profiles/' + currentProfile().id;
   let generation = 0;
   let timer;
@@ -51,64 +54,178 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
   function dismissed() {
     try { return new Set(JSON.parse(localStorage.getItem(hiddenKey()) || '[]')); } catch { return new Set(); }
   }
-  async function check(panel, offset = 0) {
-    const request = ++generation;
-    const root = endpoint();
-    const hide = dismissed();
-    try {
-      const { proposals, examined, more, next } = await api(root + '/review?offset=' + offset);
-      if (request !== generation) return;
-      const items = proposals.filter(row => !hide.has(row.key));
-      reviewButton.textContent = next || offset ? 'Review links (more)' : items.length ? 'Review links (' + items.length + ')' : 'Review links';
-      if (!panel?.isConnected) return;
-      panel.replaceChildren(hint('Checked ' + examined + (more ? ' most recently updated memories.' : ' memories.')));
-      if (!items.length) panel.append(hint(next || offset ? 'No suggestions left on this page.' : 'No suggestions to review.'));
-      if (offset) panel.append(button('Previous suggestions', () => check(panel, Math.max(0, offset - 80))));
-      const open = row => el('button', { type: 'button', class: 'discovery-hit', click: () => loadMemory(row.id) },
-        el('small', {}, dateLong(row.updatedAt)), el('strong', {}, row.title), el('span', {}, row.preview));
-      for (const item of items) {
-        const actions = el('div', { class: 'review-actions' });
-        const error = el('div', { role: 'alert' });
-        async function apply(action) {
-          for (const control of actions.children) control.disabled = true;
-          try {
-            if (action === 'dismiss') {
-              hide.add(item.key);
-              localStorage.setItem(hiddenKey(), JSON.stringify([...hide].slice(-500)));
-            } else {
-              await api(root + '/review', 'POST', { key: item.key, action, from: item.from.id, to: item.to?.id });
-              if (request === generation) void refreshList();
-            }
-            if (request === generation) await check(panel, offset);
-          } catch (reason) {
-            error.textContent = reason.message;
-            for (const control of actions.children) control.disabled = false;
-          }
-        }
-        if (item.to) {
-          actions.append(button('Link as related', () => apply('related_to')));
-          if (item.conflict) {
-            actions.append(button('Flag conflict', () => apply('contradicts')),
-              button('Replace older fact', () => apply('supersedes')));
-          }
-        } else actions.append(button('Archive expired fact', () => apply('archive')));
-        actions.append(button('Dismiss', () => apply('dismiss'), 'text-button'));
-        panel.append(el('section', { class: 'review-pair' }, el('strong', {}, item.reason),
-          open(item.from), ...(item.to ? [open(item.to)] : []), actions, error));
-      }
-      if (next) panel.append(button('More suggestions', () => check(panel, next)));
-      if (hide.size) panel.append(button('Show dismissed suggestions', () => {
-        localStorage.removeItem(hiddenKey());
-        void check(panel);
-      }, 'text-button'));
-    } catch (error) {
-      if (request === generation && panel) panel.replaceChildren(hint(error.message));
-    }
+  function badge(count, more) {
+    reviewButton.textContent = more ? 'Review links (more)' : count ? 'Review links (' + count + ')' : 'Review links';
   }
-  function review() {
-    const panel = el('div', { class: 'discovery-list', 'aria-live': 'polite' }, hint('Finding suggestions…'));
-    dialog({ title: 'Review links and stale facts', description: 'Open a memory to check the full text. Replacing a fact keeps the older one for historical searches. Dismissals stay on this device.', controls: [panel] });
-    void check(panel);
+  async function check() {
+    const request = ++generation;
+    try {
+      const { proposals, more, next } = await api(endpoint() + '/review?quick=1');
+      if (request !== generation) return;
+      const hidden = dismissed();
+      badge(proposals.filter(item => !hidden.has(item.key)).length, more || next);
+    } catch { /* Opening the dialog will retry and report errors. */ }
+  }
+
+  function review(health = false) {
+    const panel = el('div', { class: 'discovery-list', 'aria-live': 'polite' });
+    const root = endpoint();
+    const heading = health ? 'Memory health' : 'Review links and stale facts';
+    dialog({ title: heading, description: currentProfile().name, controls: [panel] });
+    const active = () => panel.isConnected && endpoint() === root;
+    async function scan(view = health ? 'summary' : 'all', offset = 0) {
+      const request = ++generation;
+      const hide = dismissed();
+      const index = reviewIndex(hide);
+      const current = () => request === generation && active();
+      const progress = hint('Checking this profile…');
+      panel.replaceChildren(progress);
+      let cursor, examined = 0;
+      try {
+        do {
+          const page = await api(root + '/review?scan=1' + (cursor ? '&after=' + cursor : ''));
+          if (!current()) return;
+          page.items.forEach(index.add);
+          examined += page.items.length;
+          progress.textContent = 'Checked ' + count(examined, 'memory', 'memories') + '…';
+          cursor = page.next;
+        } while (cursor);
+        const { notes, proposals, limited } = index.results();
+        badge(proposals.length, limited);
+        const [history, access] = health ? await Promise.all([
+          api(root + '/read-history').catch(() => null), api(root + '/agent-access').catch(() => null),
+        ]) : [];
+        if (!current()) return;
+        const labels = new Map(access?.connections.map(row => [row.id, row.label]));
+        const usage = usageSummary(notes, history?.events ?? []);
+        const flagged = usage.current.filter(row => row.status === 'conflicting');
+        const sections = [
+          ['all', 'All suggestions', proposals],
+          ['duplicate', 'Duplicate text', proposals.filter(item => item.category === 'duplicate')],
+          ['conflict', 'Possible conflicts', proposals.filter(item => item.conflict)],
+          ['flagged', 'Flagged conflicts', flagged],
+          ['expired', 'Past dates', proposals.filter(item => item.category === 'expired')],
+          ['related', 'Related memories', proposals.filter(item => item.category === 'related')],
+          ['activity', 'Agent activity', history?.events ?? []],
+          ['used', 'Opened or returned', usage.used],
+          ['unopened', 'No recorded opens', usage.unopened],
+          ['unseen', 'No opens or results', usage.unseen],
+        ];
+        const open = (row, caption = dateLong(row.updatedAt)) => el('button',
+          { type: 'button', class: 'discovery-hit', click: () => loadMemory(row.id) },
+          el('small', {}, caption), el('strong', {}, row.title), el('span', {}, row.preview));
+        function summary() {
+          panel.replaceChildren(el('div', { class: 'health-heading' },
+            el('strong', {}, count(notes.size, 'memory', 'memories') + ' · ' + usage.current.length + ' current'),
+            button('Refresh', () => scan(), 'text-button')));
+          const tile = ([key, label, rows]) => {
+            const control = el('button', { type: 'button', class: 'health-count', click: () => show(key) },
+              el('span', {}, label), el('strong', {}, String(rows.length)));
+            control.disabled = !rows.length;
+            return control;
+          };
+          panel.append(el('div', { class: 'health-grid' }, ...sections.slice(0, 6).map(tile)));
+          if (limited) panel.append(hint('Showing up to 500 suggestions per category. Resolve or dismiss some to see more.'));
+          if (hide.size) panel.append(button('Show dismissed suggestions', () => {
+            localStorage.removeItem(hiddenKey());
+            void scan();
+          }, 'text-button'));
+          panel.append(el('strong', { class: 'health-heading' }, 'Recent agent use'));
+          if (history) {
+            const searches = history.events.filter(row => !row.memoryId).length;
+            const oldest = history.events.at(-1);
+            panel.append(hint(oldest ? count(history.events.length - searches, 'open') + ' · ' + count(searches, 'result list') + ' since ' + dateLong(oldest.at)
+              : 'No agent activity recorded for this profile yet.'),
+            el('div', { class: 'health-grid' }, ...sections.slice(6).map(tile)),
+            hint('Memory counts cover the last ' + history.limit + ' recorded requests. Earlier reads may be missing. A result shows a preview. An open fetches the full memory.'));
+          } else panel.append(hint('Could not load recent agent activity.'));
+          panel.closest('dialog').scrollTop = 0;
+        }
+        function activity(event) {
+          const label = labels.get(event.connectionId) ?? 'Connection ' + event.connectionId.slice(0, 8);
+          const stamp = label + ' · ' + dateLong(event.at);
+          if (event.memoryId) {
+            const row = notes.get(event.memoryId);
+            return row ? open(row, stamp + ' · Opened') : hint(stamp + ' · Opened a removed memory');
+          }
+          const list = el('details', { class: 'review-pair' },
+            el('summary', {}, stamp + ' · ' + count(event.matches.length, 'memory result')));
+          for (const id of event.matches) {
+            const row = notes.get(id);
+            list.append(row ? open(row) : hint('Removed memory'));
+          }
+          return list;
+        }
+        function pair(item, key, start) {
+          const actions = el('div', { class: 'review-actions' });
+          const error = el('div', { role: 'alert' });
+          async function apply(action) {
+            for (const control of actions.children) control.disabled = true;
+            try {
+              if (action === 'dismiss') {
+                hide.add(item.key);
+                localStorage.setItem(hiddenKey(), JSON.stringify([...hide].slice(-500)));
+                if (!limited) {
+                  for (const [, , rows] of sections) {
+                    const position = rows.indexOf(item);
+                    if (position >= 0) rows.splice(position, 1);
+                  }
+                  return show(key, start);
+                }
+              } else {
+                await api(root + '/review', 'POST', { key: item.key, action, from: item.from.id, to: item.to?.id });
+                if (request === generation) void refreshList();
+              }
+              if (current()) await scan(key, start);
+            } catch (reason) {
+              error.textContent = reason.message;
+              for (const control of actions.children) control.disabled = false;
+            }
+          }
+          if (item.to) {
+            actions.append(button('Link as related', () => apply('related_to')));
+            if (item.conflict) actions.append(button('Flag conflict', () => apply('contradicts')));
+            if (item.conflict || item.category === 'duplicate') actions.append(button('Replace older memory', () => apply('supersedes')));
+          } else actions.append(button('Archive expired fact', () => apply('archive')));
+          actions.append(button('Dismiss', () => apply('dismiss'), 'text-button'));
+          return el('section', { class: 'review-pair' }, el('strong', {}, item.reason),
+            open(item.from), ...(item.to ? [open(item.to)] : []), actions, error);
+        }
+        function show(key, start = 0) {
+          if (key === 'summary') return summary();
+          const [, label, rows] = sections.find(([name]) => name === key);
+          const end = Math.min(rows.length, start + 16);
+          if (start && start >= rows.length) return show(key, Math.max(0, start - 16));
+          panel.replaceChildren();
+          if (health) panel.append(button('Back to memory health', summary, 'text-button'));
+          panel.append(el('strong', {}, label + ' · ' + rows.length), hint('Checked ' + count(examined, 'memory', 'memories') + ' in this profile.'));
+          if (key === 'activity') panel.append(hint('Open a result list to see the matching memories. Previews show their current text.'));
+          const suggestions = ['all', 'duplicate', 'conflict', 'expired', 'related'].includes(key);
+          if (suggestions) {
+            panel.append(hint('Check the full text before acting. Replacing keeps the older memory for historical searches. Dismissals stay on this device.'));
+            if (limited) panel.append(hint('Up to 500 suggestions per category. Resolve or dismiss some to see more.'));
+            if (hide.size) panel.append(button('Show dismissed suggestions', () => {
+              localStorage.removeItem(hiddenKey());
+              void scan(key);
+            }, 'text-button'));
+          }
+          if (!rows.length) panel.append(hint('Nothing left to review.'));
+          if (start) panel.append(button('Previous', () => show(key, start - 16)));
+          for (const row of rows.slice(start, end)) {
+            if (suggestions) panel.append(pair(row, key, start));
+            else if (key === 'activity') panel.append(activity(row));
+            else panel.append(open(row, key === 'flagged' ? 'Flagged conflict' :
+              count(usage.opened.get(row.id) ?? 0, 'open') + ' · ' + count(usage.returned.get(row.id) ?? 0, 'result')));
+          }
+          if (end < rows.length) panel.append(button('Next', () => show(key, end)));
+          panel.closest('dialog').scrollTop = 0;
+        }
+        show(view, offset);
+      } catch (error) {
+        if (current()) panel.replaceChildren(hint(error.message), button('Try again', () => scan(view, offset)));
+      }
+    }
+    void scan();
   }
   return { search, review, check, clear };
 }

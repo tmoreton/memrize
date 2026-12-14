@@ -2,6 +2,7 @@ import { historyDialog } from './history-ui.js';
 import { teamWorkspace } from './teams.js';
 import { backupDialog } from './backup.js';
 import { discovery } from './discovery.js';
+import { profileTools } from './profiles.js';
 import { sourceDialog } from './sources.js';
 import { skillRows, skillFromText, skillFromFolder, encodeSkillText, decodeSkillFile } from './skill-bundle.js';
 import { sameCaption, splitSources, titleFromBody } from './memory-text.js';
@@ -16,6 +17,7 @@ import { $, activeDialog, button, copyField, dateLong, dateShort, dialog, downlo
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
 const app = { profiles: [], profileId: null, page: 'memories', view: 'graph', items: [], skillPins: [], visibleCount: 16, nextOffset: null, hosted: false, desktop: false, remote: false };
 const tools = { api, element, button, dialog, field, input, select, copyField, notice, currentProfile, downloadFile };
+const profiles = profileTools({ ...tools, app, changeProfile, refreshList, setMenu });
 const files = fileWorkspace({ ...tools, panel: $('#files-panel'), loadMemory, open: openFile });
 const agents = agentConnections({ app, api, files, notice, openConnections, startMemoryTest, changeProfile });
 const teams = teamWorkspace({ ...tools, panel: $('#teams-page'), filesEnabled: () => app.files });
@@ -371,7 +373,7 @@ function showMemory(memory, trail = [], reviewSuggestions = false) {
       element('details', { class: 'memory-metadata' }, element('summary', {}, 'Details and actions'),
         memoryProvenance(memory),
         element('div', { class: 'memory-admin' }, button('History', () => showHistory(memory.id)),
-          button('Delete', () => deleteMemory(memory), 'secondary delete-button')))],
+          button('Delete', () => profiles.remove(memory), 'secondary delete-button')))],
     extra: [...(trail.length ? [graph.back(trail)] : []), button('Copy for chat', async event => {
       const note = sameCaption(memory.title, memory.body) ? memory.body : memory.title + '\n\n' + memory.body;
       const trigger = event.currentTarget;
@@ -447,7 +449,7 @@ async function showHistory(id) {
 
 async function testRecall(memory, connection = null, sample = false) {
   const profile = app.profiles.find(p => p.id === (connection?.profileId ?? app.profileId));
-  const path = `/profiles/${profile.id}/agent-access`;
+  const path = `/profiles/${profile.id}/agent-access?receipt=${memory.id}`;
   const previous = activeDialog;
   try {
     const { connections } = await api(path);
@@ -481,7 +483,8 @@ async function testRecall(memory, connection = null, sample = false) {
         if (activeDialog !== current || !$('#dialog').open) return;
         const verified = result.connections.find(c => {
           const prior = baseline.get(c.id);
-          return prior && ((c.lastLookupId === memory.id && c.lastLookupAt > (prior.lastLookupAt ?? 0))
+          return prior && (c.openReceipt > prior.openReceipt || (sample && c.sampleReceipt > prior.sampleReceipt)
+            || (c.lastLookupId === memory.id && c.lastLookupAt > (prior.lastLookupAt ?? 0))
             || (sample && c.sampleSearchId === memory.id && c.sampleSearchAt > (prior.sampleSearchAt ?? 0)));
         });
         if (verified) {
@@ -747,19 +750,6 @@ function memoryEditor(memory) {
           : `Review ${suggestions.length} suggested link${suggestions.length > 1 ? 's' : ''}`;
         output.append(' ', button(label, () => { notice(''); void loadMemory(saved.id, true); }, 'secondary'));
       }).catch(() => { /* Suggestions are also available when the memory is opened. */ });
-    },
-  });
-}
-
-function deleteMemory(memory) {
-  const path = `${memoriesPath()}/${memory.id}`;
-  dialog({ title: 'Delete memory?', description: `“${memory.title}” will be removed from this profile and future searches.`,
-    action: 'Delete memory', danger: true,
-    submit: async () => {
-      await api(path, 'DELETE');
-      detailRequest += 1;
-      await refreshList();
-      notice('Memory deleted.');
     },
   });
 }
@@ -1088,6 +1078,8 @@ $('#file-menu').addEventListener('keydown', event => {
   }
 });
 $('#new-profile').addEventListener('click', newProfile);
+$('#manage-profiles').addEventListener('click', profiles.manage);
+$('#trash-nav').addEventListener('click', profiles.trash);
 $('#invite-nav').addEventListener('click', inviteUser);
 $('#page-action').addEventListener('click', () => {
   if (app.page === 'memories' && app.view === 'files') return files.upload();
@@ -1116,7 +1108,7 @@ $('#teams-nav').addEventListener('click', () => {
 $('#backup').addEventListener('click', () => {
   $('#file-menu').open = false;
   backupDialog({ ...tools, profile: currentProfile(), restored(profile) {
-    app.profiles.push(profile);
+    if (!app.profiles.some(row => row.id === profile.id)) app.profiles.push(profile);
     $('#dialog').close();
     changeProfile(profile.id);
   } });
@@ -1133,6 +1125,7 @@ $('#workspace-search').addEventListener('click', () => {
   discover.search(['graph', 'list'].includes(app.view) ? $('#search').value : '');
 });
 $('#review-links').addEventListener('click', () => discover.review());
+$('#memory-health').addEventListener('click', () => discover.review(true));
 document.addEventListener('keydown', event => {
   if (!$('#workspace-search').hidden && !$('#workspace').hidden && !$('#dialog').open
       && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {

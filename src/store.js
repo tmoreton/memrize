@@ -1,9 +1,12 @@
 import { availableCaptureId, candidate, captureId, newConnectionAutoSave, priorCapture } from './auto-save.js';
+import { sameRevision, trashEntry } from './trash.js';
 import { DatabaseSync } from 'node:sqlite';
+import { recordReceipt } from './read-history.js';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, candidateTerms, searchTerms, rankMemories } from './workspace-records.js';
+import { decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, candidateTerms, lexicalMinimum, searchTerms, rankMemories } from './workspace-records.js';
+import { keywordSignatures, signatureGroups, titleSignature } from './keyword-signatures.js';
 import { detachNeighbor, graphFields, graphNode, graphPageSize, neighborIds, validGraphChanges } from './graph-storage.js';
 
 const memoryColumns = `m.id, m.title, memory_body(m.profile_id, m.stash_ref, m.body) AS body, m.kind, m.source, m.source_label AS sourceLabel,
@@ -49,6 +52,11 @@ export class Store {
         profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
         shared_at INTEGER NOT NULL, last_lookup INTEGER, last_memory TEXT, sample_search INTEGER, sample_id TEXT
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS memory_trash (
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, id TEXT NOT NULL, expires INTEGER NOT NULL,
+        entry TEXT NOT NULL, PRIMARY KEY (profile_id, id)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS trash_expiration ON memory_trash(profile_id, expires);
       CREATE TABLE IF NOT EXISTS library (
         profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
         key TEXT NOT NULL, record TEXT NOT NULL, bytes BLOB,
@@ -80,6 +88,9 @@ export class Store {
         token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
         revoked_at INTEGER
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS consumed_grants (
+        id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS revoked_grants (
         id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
         token_hash TEXT NOT NULL UNIQUE
@@ -91,6 +102,10 @@ export class Store {
       CREATE INDEX IF NOT EXISTS grants_by_profile ON grants(profile_id, created_at DESC);
     `);
     this.transaction(() => {
+      const profileFields = this.db.prepare('PRAGMA table_info(profiles)').all().map(c => c.name);
+      if (!profileFields.includes('archived_at')) this.db.exec('ALTER TABLE profiles ADD COLUMN archived_at INTEGER');
+      if (!profileFields.includes('trash_days')) this.db.exec('ALTER TABLE profiles ADD COLUMN trash_days INTEGER NOT NULL DEFAULT 30');
+      this.db.prepare('DELETE FROM memory_trash WHERE expires <= ?').run(Date.now());
       // Preserve consumed approval IDs and token fingerprints when upgrading older workspaces.
       this.db.exec(`INSERT INTO revoked_grants (id, profile_id, token_hash)
         SELECT id, profile_id, token_hash FROM grants WHERE revoked_at IS NOT NULL;
@@ -128,7 +143,37 @@ export class Store {
       if (!this.notes) throw new Error('Open this workspace with its Stash backend.');
       return this.notes.read(profile, ref);
     });
-    if (notes) this.upgradeNotes();
+    this.db.function('stash_signatures', (title, body) => JSON.stringify([...keywordSignatures({ title, body })]));
+    if (notes) {
+      this.upgradeNotes();
+      this.indexNotes();
+    }
+  }
+
+  indexNotes() {
+    // Only the current revision contributes hashes. Cascade deletes and
+    // trigger updates in the same transaction as the Stash reference.
+    this.transaction(() => this.db.exec(`
+      CREATE TABLE IF NOT EXISTS stash_keywords (
+        profile_id TEXT NOT NULL, signature INTEGER NOT NULL,
+        memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+        PRIMARY KEY (profile_id, signature, memory_id)
+      ) STRICT, WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS stash_keywords_by_memory ON stash_keywords(memory_id);
+      CREATE TRIGGER IF NOT EXISTS stash_keywords_insert AFTER INSERT ON memories WHEN new.stash_ref IS NOT NULL BEGIN
+        INSERT INTO stash_keywords SELECT new.profile_id, value, new.id
+          FROM json_each(stash_signatures(new.title, memory_body(new.profile_id, new.stash_ref, new.body)));
+      END;
+      CREATE TRIGGER IF NOT EXISTS stash_keywords_update AFTER UPDATE OF profile_id, title, stash_ref ON memories BEGIN
+        DELETE FROM stash_keywords WHERE memory_id = old.id;
+        INSERT INTO stash_keywords SELECT new.profile_id, value, new.id
+          FROM json_each(stash_signatures(new.title, memory_body(new.profile_id, new.stash_ref, new.body)))
+          WHERE new.stash_ref IS NOT NULL;
+      END;
+      INSERT INTO stash_keywords SELECT m.profile_id, k.value, m.id FROM memories m
+        CROSS JOIN json_each(stash_signatures(m.title, memory_body(m.profile_id, m.stash_ref, m.body))) k
+        WHERE m.stash_ref IS NOT NULL AND NOT EXISTS (SELECT 1 FROM stash_keywords WHERE memory_id = m.id);
+    `));
   }
 
   upgradeNotes() {
@@ -148,6 +193,11 @@ export class Store {
       for (const row of this.db.prepare('SELECT stash_ref, history FROM memories WHERE profile_id = ?').iterate(profile)) {
         live.add(row.stash_ref);
         for (const version of JSON.parse(row.history)) if (version.stashRef) live.add(version.stashRef);
+      }
+      for (const { entry } of this.db.prepare('SELECT entry FROM memory_trash WHERE profile_id = ?').iterate(profile)) {
+        const { memory } = JSON.parse(entry);
+        live.add(memory.stash_ref);
+        for (const version of JSON.parse(memory.history)) if (version.stashRef) live.add(version.stashRef);
       }
       this.notes.sweep(profile, live);
     });
@@ -228,10 +278,11 @@ export class Store {
     this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hash);
   }
 
-  profiles(userId) {
-    return this.db.prepare(`SELECT p.id, p.name, s.shared_at AS chatgptSharedAt FROM profiles p
-      LEFT JOIN chatgpt_shares s ON s.profile_id = p.id WHERE p.user_id = ? ORDER BY p.created_at, p.rowid`).all(userId)
-      .map(({ id, name, chatgptSharedAt }) => ({ id, name, ...(chatgptSharedAt && { chatgptSharedAt }) }));
+  profiles(userId, all = false) {
+    return this.db.prepare(`SELECT p.id, p.name, p.archived_at AS archivedAt, s.shared_at AS chatgptSharedAt FROM profiles p
+      LEFT JOIN chatgpt_shares s ON s.profile_id = p.id WHERE p.user_id = ? AND (? OR p.archived_at IS NULL)
+      ORDER BY p.created_at, p.rowid`).all(userId, Number(all))
+      .map(({ id, name, archivedAt, chatgptSharedAt }) => ({ id, name, ...(archivedAt && { archivedAt }), ...(chatgptSharedAt && { chatgptSharedAt }) }));
   }
 
   agentSetupPending(userId) {
@@ -258,16 +309,23 @@ export class Store {
   }
 
   profile(userId, profileId, includeShare = false) {
-    const profile = this.db.prepare('SELECT id, name FROM profiles WHERE user_id = ? AND id = ?').get(userId, profileId);
+    const profile = this.db.prepare('SELECT id, name FROM profiles WHERE user_id = ? AND id = ? AND archived_at IS NULL').get(userId, profileId);
     if (includeShare && profile) profile.chatgptShare = this.chatgptShare(profileId);
     return profile;
   }
 
-  createProfile(userId, name, now) {
+  createProfile(userId, name, now, libraryRows = []) {
     const id = randomUUID();
-    const result = this.db.prepare(`INSERT INTO profiles (id, user_id, name, created_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT (user_id, name) DO NOTHING`).run(id, userId, name, now);
-    return result.changes ? { id, name } : null;
+    const create = () => {
+      const result = this.db.prepare(`INSERT INTO profiles (id, user_id, name, created_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT (user_id, name) DO NOTHING`).run(id, userId, name, now);
+      if (!result.changes) return null;
+      for (const [key, row] of libraryRows) {
+        this.db.prepare('INSERT INTO library(profile_id,key,record) VALUES (?,?,?)').run(id, key, JSON.stringify(row));
+      }
+      return { id, name };
+    };
+    return this.inTransaction ? create() : this.transaction(create);
   }
 
   listMemories(profileId, { query, kind, limit, offset, includeEditor = false, includeLinks = false }) {
@@ -282,7 +340,17 @@ export class Store {
     if (query) {
       const terms = searchTerms(query);
       if (!terms.length) return { items: [], nextOffset: null };
-      const candidates = this.notes ? this.db.prepare(`SELECT ${columns} FROM memories m ${where}`).all(...parameters) : this.db.prepare(`SELECT ${columns} FROM memories m ${where}
+      // Read only the revisions that can meet lexical coverage, plus exact
+      // titles. Keep aliases in one group, even if several of them match.
+      const candidates = this.notes ? this.db.prepare(`SELECT ${columns} FROM memories m ${where}
+        AND m.id IN (
+          SELECT memory_id FROM stash_keywords WHERE profile_id = ? AND signature = ?
+          UNION
+          SELECT k.memory_id FROM json_each(?) g CROSS JOIN json_each(g.value) v CROSS JOIN stash_keywords k
+            WHERE k.profile_id = ? AND k.signature = v.value
+            GROUP BY k.memory_id HAVING count(DISTINCT g.key) >= ?
+        )`).all(...parameters, profileId, titleSignature(query), JSON.stringify(signatureGroups(terms)), profileId, lexicalMinimum(terms))
+        : this.db.prepare(`SELECT ${columns} FROM memories m ${where}
         AND m.rowid IN (SELECT rowid FROM memory_fts WHERE memory_fts MATCH ?)`)
         .all(...parameters, candidateTerms(terms).map(term => `"${term}"*`).join(' OR '));
       rows = rankMemories(candidates.map(row => readMemory(row, true)), terms, query).slice(offset, offset + limit + 1);
@@ -435,17 +503,19 @@ export class Store {
     });
   }
 
-  recordRead(connectionId, profileId, memoryId, sampleId) {
+  recordRead(connectionId, profileId, memoryId, sampleId, matches) {
     const now = Date.now();
+    if (!this.db.prepare('SELECT id FROM profiles WHERE id = ? AND archived_at IS NULL').get(profileId)) return false;
+    const receipt = () => recordReceipt(this, profileId, connectionId, memoryId, sampleId, matches, now);
     if (connectionId === 'chatgpt') {
-      if (!memoryId && !sampleId) return false;
+      if (!memoryId && !sampleId) return Boolean(matches && this.chatgptShare(profileId)) && receipt();
       const update = memoryId ? 'last_lookup = ?, last_memory = ?' : 'sample_search = ?, sample_id = ?';
-      return this.db.prepare(`UPDATE chatgpt_shares SET ${update} WHERE profile_id = ?`).run(now, memoryId || sampleId, profileId).changes > 0;
+      return this.db.prepare(`UPDATE chatgpt_shares SET ${update} WHERE profile_id = ?`).run(now, memoryId || sampleId, profileId).changes > 0 && receipt();
     }
     const update = memoryId ? 'last_lookup = ?, last_memory = ?' : sampleId ? 'last_search = ?, sample_search = ?, sample_id = ?' : 'last_search = ?';
     const args = memoryId ? [now, memoryId] : sampleId ? [now, now, sampleId] : [now];
     return this.db.prepare(`UPDATE grants SET ${update} WHERE id = ? AND profile_id = ? AND revoked_at IS NULL AND expires_at > ?`)
-      .run(...args, connectionId, profileId, now).changes > 0;
+      .run(...args, connectionId, profileId, now).changes > 0 && receipt();
   }
 
   setAutoSave(userId, id, enabled, now) {
@@ -457,7 +527,8 @@ export class Store {
     return this.transaction(() => {
       if (connection) {
         const active = this.db.prepare(`SELECT label FROM grants WHERE id = ? AND profile_id = ? AND permission = 'write'
-          AND auto_save = 1 AND revoked_at IS NULL AND expires_at > ?`).get(connection.id, profileId, Date.now());
+          AND auto_save = 1 AND revoked_at IS NULL AND expires_at > ?
+          AND profile_id IN (SELECT id FROM profiles WHERE archived_at IS NULL)`).get(connection.id, profileId, Date.now());
         if (!active) return null;
         label = active.label;
       }
@@ -481,10 +552,17 @@ export class Store {
     return !!receipt && this.deleteMemory(profileId, id, receipt);
   }
 
-  deleteMemory(profileId, id, receipt) {
+  deleteMemory(profileId, id, receipt, removal) {
     const deleted = this.transaction(() => {
       const row = this.metadataRows(profileId, [id]).get(id);
-      if (!row) return false;
+      if (!row || (removal && !sameRevision(row, removal.expected))) return false;
+      let entry;
+      if (removal?.days) {
+        const raw = this.db.prepare('SELECT * FROM memories WHERE profile_id = ? AND id = ?').get(profileId, id);
+        const peers = this.metadataRows(profileId, neighborIds(row));
+        entry = trashEntry({ ...raw, ...row }, [...peers.values()], removal.days);
+        this.db.prepare('INSERT INTO memory_trash VALUES (?, ?, ?, ?)').run(profileId, entry.id, entry.expiresAt, JSON.stringify(entry));
+      }
       const result = receipt
         ? this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ? AND version = 1 AND auto_receipt = ?').run(profileId, id, receipt)
         : this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ?').run(profileId, id);
@@ -493,7 +571,7 @@ export class Store {
         const neighbors = this.metadataRows(profileId, neighborIds(row));
         this.writeGraph(profileId, [...neighbors.values()].map(peer => detachNeighbor(peer, id)));
       }
-      return true;
+      return entry ?? true;
     });
     if (deleted) this.collectNotes(profileId);
     return deleted;
@@ -512,7 +590,8 @@ export class Store {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
       for (const { id, hash } of grants) {
         if (this.db.prepare(`SELECT 1 FROM grants WHERE id = ? OR token_hash = ?
-          UNION ALL SELECT 1 FROM revoked_grants WHERE id = ? OR token_hash = ?`).get(id, hash, id, hash)) return false;
+          UNION ALL SELECT 1 FROM revoked_grants WHERE id = ? OR token_hash = ?
+          UNION ALL SELECT 1 FROM consumed_grants WHERE id = ? OR token_hash = ?`).get(id, hash, id, hash, id, hash)) return false;
       }
       for (const { id, label, permission, hash, autoSave } of grants) {
         insert.run(id, profileId, label, permission === 'edit' ? 'write' : permission, hash, now, expiresAt, Number(permission === 'edit'), Number(newConnectionAutoSave(permission, autoSave)));
@@ -530,7 +609,7 @@ export class Store {
 
   grant(hash, now) {
     return this.db.prepare(`SELECT ${grantColumns}, p.user_id AS userId, p.name AS profileName FROM grants g JOIN profiles p ON p.id = g.profile_id
-      WHERE g.token_hash = ? AND g.revoked_at IS NULL AND g.expires_at > ?`).get(hash, now);
+      WHERE g.token_hash = ? AND p.archived_at IS NULL AND g.revoked_at IS NULL AND g.expires_at > ?`).get(hash, now);
   }
 
   revokeGrant(userId, id) {

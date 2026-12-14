@@ -56,12 +56,13 @@
         <section class="guide-section">
           <h2 id="files" tabindex="-1">Which files and conversations can an agent open?</h2>
           <p>Enabling access under <strong>Files → Access &amp; retention</strong> lets that connection read all files, revisions and saved conversations in the profile. Use <a href="/guides/separate-project-memories">separate profiles for different clients</a>.</p>
-          <p>By default, files stay until you delete them. You can set an expiry for new files. Existing files keep their original expiry dates. Deleting a file removes all its revisions. Delete saved conversations and notes separately.</p>
+          <p>By default, files stay until you delete them. You can set an expiry for new files. Existing files keep their original expiry dates. Deleting a file removes all its revisions. Delete saved conversations and notes separately. Memories moved to Trash are immediately hidden from agents. The default recovery period is 30 days.</p>
         </section>
         <section class="guide-section">
           <h2 id="revoke" tabindex="-1">How do I stop an agent’s access?</h2>
+          <p>Open <strong>Memory health → Agent activity</strong> to see up to 100 recent requests for this profile. The activity history records connection and memory IDs and times. It leaves out the search wording and note text. Opening a note is different from seeing its preview in a list.</p>
           <p>Go to <strong>Agent connections → Manage → Revoke</strong>. This blocks future requests through that connection. Copies already retrieved can remain in chats, downloads or backups.</p>
-          <p>Keep tokens and private connection files out of chats and repositories. If you expose one, revoke that connection. Store downloaded profile backups somewhere private and encrypted. The backup file itself is unencrypted.</p>
+          <p>Keep tokens and private connection files out of chats and repositories. If you expose one, revoke that connection. Store downloaded profile backups somewhere private and encrypted. Choose <strong>Encrypt with a passphrase</strong> or <strong>Encrypt and save progress</strong> to protect the downloaded archive.</p>
         </section>
         <a class="button primary article-action" href="/app">Open workspace</a>
         <nav class="related-reading" aria-label="Related guides">

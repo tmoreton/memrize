@@ -1,7 +1,10 @@
 import { historyImport } from './history-import.js';
 import { attributeUsage } from './usage.js';
-import { sources, syncSource } from './sources.js';
-import { reviewQueue, reviewInput, approveReview } from './review.js';
+import { manageProfile, profileAction } from './profiles.js';
+import { changeTrash, deletion, listTrash, pruneTrash, removeMemory, trashAction } from './trash.js';
+import { sources, syncSource, syncLinkedSource } from './sources.js';
+import { reviewQueue, reviewInput, approveReview, reviewPage } from './review.js';
+import { readHistory, attachReceipts, recordGraphResults } from './read-history.js';
 import { backupRoute } from './backup.js';
 import { teamRequest, TeamError, recordActivity } from './teams.js';
 import { serveOcrAsset } from './ocr-assets.js';
@@ -51,8 +54,8 @@ const assets = new Map([
     'account', 'account-client', 'analytics', 'app', 'backup', 'chatgpt', 'connections',
     'discovery', 'email-link', 'files', 'guide-handoff', 'handoff', 'history-archive', 'history-plan',
     'history-read', 'history-review', 'history-ui', 'landing', 'map-layout', 'memory-demo', 'memory-graph', 'memory-map',
-    'memory-network', 'memory-text', 'setup', 'site-tools', 'skill-bundle', 'sources', 'teams',
-    'ui',
+    'memory-network', 'memory-text', 'review-index', 'setup', 'site-tools', 'skill-bundle', 'sources', 'teams',
+    'profiles', 'ui',
   ]),
   ...staticFiles('css', 'text/css', [
     'account', 'guides', 'history', 'landing', 'public-site', 'styles', 'teams',
@@ -307,13 +310,13 @@ async function serveDesktopApi(request, response, url, hosted) {
     const data = related ? await relatedMemories(store, profile.id, parse(id, related[1]))
       : await projectContext(store, profile.id, parse(desktopQuery, Object.fromEntries(url.searchParams)));
     assert(data, 404, 'Memory not found in the shared profile.');
-    assert(await store.recordRead(null, profile.id), 403, 'The shared profile changed.');
+    assert(await recordGraphResults(store, null, profile.id, data), 403, 'The shared profile changed.');
     return send(response, 200, (related ? relatedOutput : projectOutput).parse({ profile, ...data }));
   }
   if (operation === 'search') {
     const options = parse(desktopQuery, Object.fromEntries(url.searchParams));
     const page = await store.listMemories(profile.id, { ...options, offset: 0 });
-    assert(await store.recordRead(null, profile.id, null, sampleResult(page.items)), 403, 'The shared profile changed.');
+    assert(await store.recordRead(null, profile.id, null, sampleResult(page.items), page.items.map(row => row.id)), 403, 'The shared profile changed.');
     return send(response, 200, desktopSearch.parse({ profile, results: page.items }));
   }
   const memoryPath = /^\/api\/agent\/memories\/([^/]+)$/u.exec(url.pathname);
@@ -477,19 +480,29 @@ export function createApp(defaultStore, { hosted } = {}) {
           return response.end(method === 'HEAD' ? undefined : await readFile(new URL(asset[0], root)));
         }
       }
-      if (method === 'POST' && path === '/api/history-sync') {
+      if (method === 'POST' && ['/api/history-sync', '/api/source-sync'].includes(path)) {
         assert(!request.headers.origin, 403, 'Use the local sync helper.');
-        let grant;
+        let grant, current;
         if (hosted) {
           const bearer = /^Bearer (mz|mza)_([a-f0-9-]{36})\.([a-f0-9-]{36}\.[\w-]{43})$/u.exec(request.headers.authorization ?? '');
           assert(hosted.remote && bearer, 401, 'Use a file or background connection.');
           store = hosted.store(bearer[2]);
-          grant = await authorizedRemoteConnection(store, bearer[3], bearer[1] === 'mz' ? 'token' : 'access');
+          current = () => authorizedRemoteConnection(store, bearer[3], bearer[1] === 'mz' ? 'token' : 'access');
+          grant = await current();
           assert(grant, 403, 'Use an active connection.');
           attributeUsage(bearer[2]);
-        } else ({ grant } = await requireAgentAccess(request, response, store));
+        } else {
+          const access = await requireAgentAccess(request, response, store);
+          grant = access.grant;
+          current = () => store.grant(access.hash, Date.now());
+        }
         const profile = await store.profile(store.userId ?? grant.userId, grant.profileId);
         assert(profile, 403, 'Check the profile.');
+        if (path === '/api/source-sync') {
+          const result = await syncLinkedSource(store, grant, await readJson(request, 8192), current);
+          if (result.changed) await recordActivity(store, profile.id, { action: 'file.synced', resourceId: result.id, connectionId: grant.id });
+          return send(response, 200, result);
+        }
         return send(response, 200, await historyImport(store, profile, await readJson(request, uploadLimit), grant));
       }
       if ((!hosted || hosted.remote) && method === 'POST' && path === '/api/agent-setup/status') {
@@ -626,7 +639,8 @@ export function createApp(defaultStore, { hosted } = {}) {
         if (method === 'GET' && parts.length === 3) {
           const options = queryOptions(url);
           const page = await store.listMemories(grant.profileId, options);
-          assertAgentAccess(response, await store.recordRead(grant.id, grant.profileId, null, options.query && sampleResult(page.items)));
+          assertAgentAccess(response, await store.recordRead(grant.id, grant.profileId, null,
+            options.query && sampleResult(page.items), page.items.map(row => row.id)));
           return send(response, 200, { ...page, profile: { id: grant.profileId, name: grant.profileName } });
         }
         if (method === 'GET' && parts.length === 4) {
@@ -754,6 +768,14 @@ export function createApp(defaultStore, { hosted } = {}) {
         const [profiles, agentSetupPending] = await Promise.all([store.profiles(user.id), store.agentSetupPending(user.id)]);
         return send(response, 200, { profiles, agentSetupPending });
       }
+      if (method === 'GET' && path === '/api/profile-settings') {
+        return send(response, 200, { profiles: await store.profiles(user.id, true) });
+      }
+      if (method === 'POST' && parts[1] === 'profile-settings' && parts.length === 3) {
+        assert(request.headers.origin === origin, 403, 'Manage profiles from your workspace.');
+        const input = parse(profileAction, await readJson(request));
+        return send(response, 200, await manageProfile(store, user.id, parse(id, parts[2]), input));
+      }
       if (method === 'POST' && path === '/api/profiles') {
         const { name } = parse(profileInput, await readJson(request));
         const profile = await store.createProfile(user.id, name, now);
@@ -781,6 +803,13 @@ export function createApp(defaultStore, { hosted } = {}) {
           assert(request.headers.origin === origin, 403, 'Import from your workspace.');
           return send(response, 200, await historyImport(store, profile, await readJson(request, uploadLimit)));
         }
+        if (parts.length === 4 && parts[3] === 'trash') {
+          if (method === 'GET') return send(response, 200, await listTrash(store, profileId));
+          if (method === 'POST') {
+            assert(request.headers.origin === origin, 403, 'Manage trash from your workspace.');
+            return send(response, 200, await changeTrash(store, profileId, parse(trashAction, await readJson(request))));
+          }
+        }
         if (parts.length === 4 && parts[3] === 'sources') {
           if (method === 'GET') return send(response, 200, await sources(store, profileId));
           if (method === 'POST') {
@@ -790,10 +819,19 @@ export function createApp(defaultStore, { hosted } = {}) {
             return send(response, 200, result);
           }
         }
+        if (parts.length === 4 && method === 'GET' && parts[3] === 'read-history') {
+          return send(response, 200, await readHistory(store, profileId));
+        }
         if (parts.length === 4 && parts[3] === 'review') {
           if (method === 'GET') {
+            if (url.searchParams.has('scan')) {
+              const after = url.searchParams.get('after');
+              return send(response, 200, await reviewPage(store, profileId, after && parse(id, after)));
+            }
             const { offset } = parse(listOptions, Object.fromEntries(url.searchParams));
-            return send(response, 200, await reviewQueue(store, profileId, offset));
+            const quick = url.searchParams.has('quick');
+            if (quick) await pruneTrash(store, profileId);
+            return send(response, 200, await reviewQueue(store, profileId, offset, quick));
           }
           if (method === 'POST') {
             assert(request.headers.origin === origin, 403, 'Review from your workspace.');
@@ -856,6 +894,9 @@ export function createApp(defaultStore, { hosted } = {}) {
           const desktop = hosted?.desktopEnabled && await store.agentProfile();
           if (desktop?.id === profileId) connections.push({ label: 'Desktop helper', permission: 'read', id: 'desktop',
             lastSearchAt: desktop.lastSearchAt, sampleSearchId: desktop.sampleSearchId, sampleSearchAt: desktop.sampleSearchAt, lastLookupAt: desktop.lastLookupAt, lastLookupId: desktop.lastLookupId });
+          if (url.searchParams.has('receipt')) {
+            await attachReceipts(store, profileId, connections, parse(id, url.searchParams.get('receipt')));
+          }
           return send(response, 200, { connections });
         }
         if (parts.length === 4 && parts[3] === 'recall-sample' && method === 'POST') {
@@ -895,6 +936,7 @@ export function createApp(defaultStore, { hosted } = {}) {
         }
         if (parts[3] === 'project-context' && parts.length === 4 && method === 'GET') {
           const result = await projectContext(store, profileId, parse(desktopQuery, Object.fromEntries(url.searchParams)));
+          if (request.headers['x-memrize-client'] === 'chatgpt') await recordGraphResults(store, 'chatgpt', profileId, result);
           return send(response, 200, projectOutput.parse({ profile, ...result }));
         }
         if (parts[3] === 'memories' && parts.length === 6 && parts[5] === 'related') {
@@ -902,6 +944,7 @@ export function createApp(defaultStore, { hosted } = {}) {
           if (method === 'GET') {
             const data = await relatedMemories(store, profileId, memoryId);
             assert(data, 404, 'Memory not found.');
+            if (request.headers['x-memrize-client'] === 'chatgpt') await recordGraphResults(store, 'chatgpt', profileId, data);
             return send(response, 200, neighborhood.parse(data));
           }
           if (method === 'POST') {
@@ -949,7 +992,7 @@ export function createApp(defaultStore, { hosted } = {}) {
             const includeLinks = !siteRead && url.searchParams.get('links') === '1';
             const page = await store.listMemories(profileId, { ...options, includeEditor: true, includeLinks });
             const found = siteRead && options.query && sampleResult(page.items);
-            if (found) await store.recordRead('chatgpt', profileId, null, found);
+            if (siteRead) await store.recordRead('chatgpt', profileId, null, found, page.items.map(row => row.id));
             return send(response, 200, page);
           }
           if (method === 'POST') {
@@ -974,9 +1017,10 @@ export function createApp(defaultStore, { hosted } = {}) {
             return send(response, 200, { memory: edited });
           }
           if (method === 'DELETE') {
-            assert(await store.deleteMemory(profileId, memoryId), 404, 'Memory not found.');
+            assert(request.headers.origin === origin, 403, 'Delete from your workspace.');
+            const result = await removeMemory(store, profileId, memoryId, parse(deletion, await readJson(request)));
             await recordActivity(store, profileId, { action: 'memory.deleted', resourceId: memoryId });
-            return send(response, 204);
+            return result ? send(response, 200, result) : send(response, 204);
           }
         }
       }

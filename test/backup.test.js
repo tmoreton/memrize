@@ -6,18 +6,21 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/store.js';
+import { StashNotes } from '../src/stash-notes.js';
+import { backupRoute } from '../src/backup.js';
 import { createApp } from '../src/http.js';
 import { digest, token } from '../src/security.js';
 import { changeGraph } from '../src/memory-graph.js';
 import { LocalSkills } from '../src/skills.js';
 import { library, chunkBytes } from '../src/files.js';
 import { records } from '../src/file-storage.js';
-import { createBackup, inspectBackup } from '../public/backup.js';
+import { backupCheckpoint, createBackup, inspectBackup } from '../public/backup.js';
 import { checkBackup } from '../scripts/check-backup.mjs';
 
-async function fixture(t) {
-  const store = new Store(':memory:');
+async function fixture(t, native = false) {
   const folder = await mkdtemp(join(tmpdir(), 'memrize-test-'));
+  const notes = native ? new StashNotes(join(folder, 'notes')) : null;
+  const store = new Store(':memory:', notes);
   store.skills = new LocalSkills(folder);
   const session = token(), now = Date.now();
   store.initialInvite('backup@example.test', 'invite', now, now + 600000);
@@ -29,6 +32,10 @@ async function fixture(t) {
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
     store.close();
+    if (notes) {
+      notes.run(['daemon', 'stop']);
+      await rm(notes.env.STASH_CONTROL_ROOT, { recursive: true, force: true });
+    }
     await rm(folder, { recursive: true, force: true });
   });
   async function api(path, method, data, overrides) {
@@ -180,6 +187,137 @@ test('corruption, absent ownership, wrong origin, existing targets, altered page
   await assert.rejects(apply(restore), { status: 403 });
 });
 
+test('encrypted downloads resume from encrypted browser storage and authenticate every frame before validation', async t => {
+  const { api, profile, other, store } = await fixture(t);
+  const passphrase = 'synthetic battery test passphrase';
+  store.createMemory(profile.id, input('Sample for encryption'), 'user', 'Owner', Date.now());
+  await library(store, profile.id).saveFile({ name: 'private.bin', data: Buffer.alloc(1200000, 41).toString('base64') });
+  // A fresh Cache handle simulates reopening the page. No storage permission
+  // or credential is needed to inspect the bytes that remain on disk.
+  const saved = new Map();
+  const storage = {
+    async open(name) {
+      if (!saved.has(name)) saved.set(name, new Map());
+      const map = saved.get(name);
+      return { match: id => map.get(id)?.clone(), put: (id, response) => map.set(id, response) };
+    },
+    delete: name => saved.delete(name),
+  };
+  let files = 0, memories = 0;
+  async function interrupt(path, method, body) {
+    assert.ok(!JSON.stringify(body).includes(passphrase));
+    if (body.action === 'file') files++;
+    if (body.action === 'memories' && ++memories === 2) throw new Error('Interrupted');
+    return api(path, method, body);
+  }
+  const download = async (phrase, source = profile) => createBackup(interrupt, source, undefined,
+    { passphrase: phrase, checkpoint: await backupCheckpoint(source, phrase, storage) });
+  await assert.rejects(download(passphrase), /Interrupted/);
+  assert.equal(files, 1);
+  assert.equal(saved.size, 1);
+  for (const row of [...saved.values()][0].values()) {
+    assert.doesNotMatch(await row.clone().text(), /Sample for encryption|private.bin|synthetic battery/);
+  }
+  assert.equal(await (await backupCheckpoint(other, passphrase, storage)).get('inventory'), undefined);
+  await assert.rejects(download('different phrase'), /passphrase/);
+  const archive = await download(passphrase);
+  assert.equal(files, 1);
+  assert.equal(memories, 3);
+  assert.equal(saved.size, 1); // Only the unrelated profile's empty cache remains.
+  assert.doesNotMatch(await archive.text(), /Sample for encryption|private.bin|synthetic battery/);
+  let checks = 0;
+  const validate = async (...args) => { checks++; return api(...args); };
+  await assert.rejects(inspectBackup(validate, profile, archive), /passphrase/);
+  await assert.rejects(inspectBackup(validate, profile, archive, undefined, { passphrase: 'different phrase' }), /passphrase/);
+  for (const tampered of [archive.slice(0, -1), archive.slice(0, 32 + 1024 * 1024 + 16)]) {
+    await assert.rejects(inspectBackup(validate, profile, tampered, undefined, { passphrase }), /passphrase/);
+  }
+  assert.equal(checks, 0);
+  const preview = await inspectBackup(validate, profile, archive, undefined, { passphrase });
+  assert.equal(preview.counts.bytes, 1200000);
+  assert.equal(preview.counts.memories, 1);
+  assert.equal(checks, 2);
+  const restored = await preview.restore('Recovered');
+  assert.equal(store.exportPage(restored.id).items[0].title, 'Sample for encryption');
+});
+
+test('resume uses the exact profile, archive and committed cursor and rotates the old secret', async t => {
+  const { api, store, profile, other, user } = await fixture(t);
+  for (let i = 0; i < 12; i++) store.createMemory(profile.id, input('Recover ' + i), 'user', 'Owner', Date.now());
+  const archive = await createBackup(api, profile);
+  let saved;
+  const interrupt = async (path, method, body) => {
+    const result = await api(path, method, body);
+    if (body.action === 'restore') {
+      saved = { path, body };
+      throw new Error('Lost response');
+    }
+    return result;
+  };
+  const plan = await inspectBackup(interrupt, other, archive);
+  await assert.rejects(plan.restore('Partial'), /Lost response/);
+  const partial = store.profiles(user.id).find(row => row.name === 'Partial');
+  assert.equal(store.exportPage(partial.id).items.length, 10);
+  const db = records(store, partial.id);
+  const marker = db.read('restore');
+  await assert.rejects(api(saved.path, 'POST', { action: 'resume', root: marker.root, archive: digest('wrong') }), { status: 409 });
+  await assert.rejects(api(route(other), 'POST', { action: 'resume', root: marker.root, archive: marker.archive }), { status: 409 });
+  const verify = await inspectBackup(api, profile, archive);
+  await assert.rejects(verify.resume(profile.name), /No matching/);
+  await assert.rejects(verify.resume('Partial', step => {
+    if (step.startsWith('Restoring')) throw new Error('Paused');
+  }), /Paused/);
+  await assert.rejects(api(saved.path, 'POST', saved.body), { status: 403 });
+  const steps = [];
+  const copy = await verify.resume('Partial', step => steps.push(step));
+  assert.equal(copy.id, partial.id);
+  assert.equal(steps.at(-1), 'Restoring · 2 of 2');
+  assert.equal(store.exportPage(copy.id).items.length, 12);
+  assert.equal(db.read('restore'), undefined);
+  assert.equal((await verify.resume('Partial')).id, copy.id); // Lost final response.
+  assert.equal(store.profiles(user.id).length, 3);
+  const state = db.read('state');
+  state.completedRestore.expires = Date.now() - 1;
+  await db.commit(state, []);
+  await assert.rejects(verify.resume('Partial'), /No matching/);
+});
+
+test('a failed checkpoint rolls back the restored notes and search index before retry', async t => {
+  const { api, profile, store, user } = await fixture(t, Boolean(process.env.MEMRIZE_REQUIRE_NATIVE_TEST));
+  const first = store.createMemory(profile.id, input('Initial'), 'user', 'Owner', Date.now());
+  store.editMemory(profile.id, first.id, { ...input('Updated'), version: 1 }, Date.now(), 'Editor');
+  const archive = await createBackup(api, profile);
+  const [manifest, page] = (await archive.text()).trimEnd().split('\n').map(JSON.parse);
+  const next = digest('end');
+  const root = digest(manifest.pages[0] + next);
+  const { token, profile: target } = await backupRoute(store, user, profile, {
+    action: 'begin', name: 'Retry', archive: manifest.sha256, root, retentionDays: 0,
+  });
+  store.db.exec(`CREATE TEMP TRIGGER fail_restore BEFORE INSERT ON library WHEN new.key = 'restore'
+    BEGIN SELECT RAISE(ABORT, 'Interrupted write'); END`);
+  await assert.rejects(backupRoute(store, user, target, { action: 'restore', page, next, token }), /Interrupted write/);
+  store.db.exec('DROP TRIGGER fail_restore');
+  const search = () => store.listMemories(target.id, { query: 'Updated', offset: 0, limit: 5 }).items;
+  assert.deepEqual(search(), []);
+  assert.equal(records(store, target.id).read('restore').expected, root);
+  await (await inspectBackup(api, profile, archive)).resume('Retry');
+  const found = search();
+  assert.equal(found.length, 1);
+  assert.deepEqual(store.history(target.id, found[0].id), store.history(profile.id, first.id));
+});
+
+test('resuming a download rechecks the live source after cached pages', async t => {
+  const { api, profile, store } = await fixture(t);
+  const checkpoint = new Map();
+  const row = store.createMemory(profile.id, input('Before'), 'user', 'Owner', Date.now());
+  await assert.rejects(createBackup(api, profile, step => {
+    if (step.startsWith('Verifying')) throw new Error('Disconnected');
+  }, { checkpoint }), /Disconnected/);
+  assert.ok(checkpoint.size);
+  store.editMemory(profile.id, row.id, { ...input('After'), version: 1 }, Date.now(), 'Owner');
+  await assert.rejects(createBackup(api, profile, undefined, { checkpoint }), /profile changed/i);
+});
+
 test('multi-part files round trip over bounded HTTP requests and leave no staged bytes', async t => {
   const { api, profile, store } = await fixture(t);
   const files = library(store, profile.id);
@@ -191,8 +329,23 @@ test('multi-part files round trip over bounded HTTP requests and leave no staged
   }
   await files.finishUpload(upload.uploadId);
   const archive = await createBackup(api, profile);
-  const preview = await inspectBackup(api, profile, archive);
-  const target = await preview.restore('Multipart');
+  const chunks = [];
+  let interrupted = false;
+  const flaky = async (path, method, data) => {
+    const result = await api(path, method, data);
+    if (path.includes('/file-uploads/')) {
+      chunks.push(data.index);
+      if (!interrupted) {
+        interrupted = true;
+        throw new Error('Offline');
+      }
+    }
+    return result;
+  };
+  const preview = await inspectBackup(flaky, profile, archive);
+  await assert.rejects(preview.restore('Multipart'), /Offline/);
+  const target = await preview.resume('Multipart');
+  assert.deepEqual(chunks, Array.from({ length: upload.parts }, (_, index) => index));
   const copy = library(store, target.id);
   const { files: [file], usedBytes } = await copy.files();
   assert.equal(usedBytes, bytes.length);
@@ -278,6 +431,10 @@ test('portable archive travels SQLite → DynamoDB + S3 → SQLite', { skip: !en
   const host = '127.0.0.1:' + server.address().port;
   hosted.origin = 'https://' + host;
   const remote = async (path, method, data) => {
+    if (method === 'DELETE' && /\/memories\/[a-f0-9-]+$/u.test(path)) {
+      const { memory } = await remote(path);
+      data = { version: memory.version, createdAt: memory.createdAt, graphVersion: memory.graphVersion ?? 0, permanent: true };
+    }
     const response = await fetch('http://' + host + '/api' + path, { method, body: JSON.stringify(data),
       headers: { Origin: hosted.origin, 'X-Forwarded-Proto': 'https', 'Content-Type': 'application/json' } });
     const body = response.status === 204 ? null : await response.json();
@@ -298,8 +455,15 @@ test('portable archive travels SQLite → DynamoDB + S3 → SQLite', { skip: !en
   await store.skills.publish(user.id, profile.id, { name: 'demo', files: [
     { path: 'SKILL.md', data: base64('---\nname: demo\ndescription: Example\n---\n') },
   ] });
-  const upload = await inspectBackup(remote, destination, await createBackup(api, profile));
-  const imported = await upload.restore('Cloud copy');
+  const lost = async (path, method, data) => {
+    const result = await remote(path, method, data);
+    if (data?.action === 'restore' && data.page.type === 'links') throw new Error('Connection lost after links');
+    return result;
+  };
+  const source = await createBackup(api, profile);
+  const upload = await inspectBackup(lost, destination, source);
+  await assert.rejects(upload.restore('Cloud copy'), /Connection lost after links/);
+  const imported = await (await inspectBackup(remote, destination, source)).resume('Cloud copy');
   const cloudRows = await cloud.readPrefix('MEMORY#' + imported.id + '#');
   assert.equal(cloudRows.length, 2);
   assert.ok(cloudRows.every(m => m.status === 'conflicting' && m.links.length === 1 && m.embedding.length === 2));

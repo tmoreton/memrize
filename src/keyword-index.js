@@ -1,23 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { QueryCommand } from '@aws-sdk/lib-dynamodb';
-import { candidateTerms, lexicalMinimum, singular, words } from './workspace-records.js';
+import { lexicalMinimum } from './workspace-records.js';
+import { keywordSignatures, signatureGroups, titleSignature } from './keyword-signatures.js';
 
-// Each timeline row already changes atomically with the corresponding text.
-// Store compact signatures for prefix recall, including short queries. A hash
-// collision can only add a candidate. The ranker always checks current text.
-function signature(value) {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
-  return (hash ^ hash >>> 16) & 0xffff;
-}
-
-const titleSignature = title => signature('#' + words(title).join(' '));
+// DynamoDB's existing kw1 timeline format keeps the low 16 bits only.
+const kw1 = signature => signature & 0xffff;
 export function keywordBytes(row) {
-  const ids = new Set([titleSignature(row.title)]);
-  for (const word of words(row.title + ' ' + row.body)) {
-    const term = singular(word);
-    for (let n = 1; n <= Math.min(3, term.length); n++) ids.add(signature(term.slice(0, n)));
-  }
+  const ids = new Set([...keywordSignatures(row)].map(kw1));
   const bytes = Buffer.alloc(ids.size * 2);
   let offset = 0;
   for (const id of ids) offset = bytes.writeUInt16LE(id, offset);
@@ -56,16 +45,15 @@ function add(index, key, bytes) {
 }
 
 function matches(index, query, terms) {
-  const keys = new Set(index.get(titleSignature(query)));
+  const keys = new Set(index.get(kw1(titleSignature(query))));
   const counts = new Map();
   const minimum = lexicalMinimum(terms);
-  for (const term of terms) {
+  for (const group of signatureGroups(terms)) {
     // Keep synonyms in the same group. Several variants of the same concept
     // must not count as evidence for multiple independent terms.
     const hits = new Set();
-    for (const variant of candidateTerms([term])) {
-      const id = signature(singular(variant).slice(0, 3));
-      for (const key of index.get(id) ?? []) hits.add(key);
+    for (const id of group) {
+      for (const key of index.get(kw1(id)) ?? []) hits.add(key);
     }
     for (const key of hits) {
       const count = (counts.get(key) ?? 0) + 1;

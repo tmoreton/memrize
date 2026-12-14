@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
 import { id, memoryInput, memoryStatus, profileInput, relationship, secret } from './contracts.js';
+import { validGraphChanges } from './graph-storage.js';
 import { digest, token } from './security.js';
 import { stableId } from './workspace-records.js';
 import { canonical, publishableSkill, skillName, skillVersion } from './skills.js';
@@ -49,7 +51,9 @@ const request = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('conversation'), id }),
   z.strictObject({ action: z.literal('skill'), ...pin }),
   z.strictObject({ action: z.literal('validate'), page }),
-  profileInput.extend({ action: z.literal('begin'), retentionDays: retention, root: hash }),
+  profileInput.extend({ action: z.literal('begin'), retentionDays: retention, root: hash, archive: hash.optional() }),
+  z.strictObject({ action: z.literal('resume'), root: hash, archive: hash }),
+  z.strictObject({ action: z.literal('stage'), token: secret, page, next: hash }),
   z.strictObject({ action: z.literal('restore'), token: secret, page, next: hash, uploadId: id.optional() }),
   z.strictObject({ action: z.literal('finish'), token: secret }),
 ]);
@@ -103,18 +107,16 @@ async function exportFile(db, { id, version, part }) {
   };
 }
 
-async function restoreMemories(store, profile, items) {
+function restoreMemories(store, profile, items) {
   const rows = items.map(({ versions: [current, ...history], id, ...fields }) => {
     const { editor, ...record } = current;
     return { ...fields, ...record, id: remap(profile, 'memory', id), editor, history };
   });
   if (!store.db) {
     // The same transaction path rebuilds the timeline, capture index and vectors.
-    const writes = rows.map(row => store.put('MEMORY#' + profile + '#' + row.id, row));
-    check(await store.transact(writes), conflict, 409);
-    return;
+    return { hosted: rows.map(row => store.put('MEMORY#' + profile + '#' + row.id, row)) };
   }
-  store.transaction(() => {
+  return { local() {
     const update = store.db.prepare(`UPDATE memories SET version = ?, history = ?, edited_by = ?, updated_at = ?, graph = ?
       WHERE profile_id = ? AND id = ?`);
     for (const row of rows) {
@@ -124,7 +126,7 @@ async function restoreMemories(store, profile, items) {
         ({ ...v, stashRef: store.notes.save(profile, body, v.title) })) : row.history;
       update.run(row.version, JSON.stringify(versions), row.editor, row.updatedAt, JSON.stringify({ status: row.status }), profile, row.id);
     }
-  });
+  } };
 }
 
 // Both sides of each edge travel in one transaction. Restore saved statuses as
@@ -133,19 +135,27 @@ async function restoreLinks(store, profile, items) {
   const memoryId = value => remap(profile, 'memory', value);
   const edges = items.map(({ from, to, type }) => ({ from: memoryId(from), to: memoryId(to), type }));
   const ids = [...new Set(edges.flatMap(e => [e.from, e.to]))];
-  const rows = store.db ? store.metadataRows(profile, ids) : new Map((await store.graphRows(profile, ids)).map(m => [m.id, m]));
-  check(rows.size === ids.length, 'A relationship refers to a missing memory.');
+  const snapshots = store.db ? store.metadataRows(profile, ids) : new Map((await store.graphRows(profile, ids)).map(m => [m.id, m]));
+  check(snapshots.size === ids.length, 'A relationship refers to a missing memory.');
+  const rows = new Map([...snapshots].map(([id, row]) => [id, { ...row, links: [...(row.links ?? [])] }]));
   for (const edge of edges) {
     check(edge.from !== edge.to);
     for (const endpoint of [edge.from, edge.to]) {
       const row = rows.get(endpoint);
       row.status ??= 'active';
-      row.links ??= [];
       check(row.links.length < 24 && !row.links.some(e => e.from === edge.from && e.to === edge.to && e.type === edge.type));
       row.links.push(edge);
     }
   }
-  check(await store.updateGraph(profile, [...rows.values()]), conflict, 409);
+  const changes = [...rows.values()];
+  if (!store.db) {
+    check(validGraphChanges(changes, snapshots), conflict, 409);
+    return { hosted: changes.map(row => store.graphWrite(profile, row)) };
+  }
+  return { local() {
+    check(validGraphChanges(changes, store.metadataRows(profile, ids)), conflict, 409);
+    store.writeGraph(profile, changes);
+  } };
 }
 
 async function restoreConversation(db, profile, input, state, advance) {
@@ -214,12 +224,13 @@ export async function backupRoute(store, user, profile, input) {
       return { type: 'skill', version: op.version, bundle };
     }
     case 'begin': {
-      const target = await store.createProfile(user.id, op.name, Date.now());
-      check(target, 'A profile with that name already exists.', 409);
       const key = token();
-      const marker = { key: digest(key), expected: op.root, expires: Date.now() + 3600000 };
-      await records(store, target.id).commit({ usedBytes: 0, fileCount: 0, threadBytes: 0, threadCount: 0,
-        retentionDays: op.retentionDays }, [['restore', marker]]);
+      const now = Date.now();
+      const marker = { key: digest(key), expected: op.root, root: op.root, archive: op.archive ?? null, expires: now + 86400000 };
+      const state = { generation: randomUUID(), usedBytes: 0, fileCount: 0, threadBytes: 0, threadCount: 0,
+        retentionDays: op.retentionDays };
+      const target = await store.createProfile(user.id, op.name, now, [['state', state], ['restore', marker]]);
+      check(target, 'A profile with that name already exists.', 409);
       return { profile: target, token: key };
     }
   }
@@ -237,24 +248,53 @@ export async function backupRoute(store, user, profile, input) {
   // to this exact sequence of pages, across independent Lambda invocations.
   const state = await db.read('state');
   const marker = await db.read('restore');
+  // The authenticated owner must select the same destination and present
+  // the original manifest and page chain. Rotate the secret on every resume.
+  if (op.action === 'resume') {
+    const matches = row => row?.archive === op.archive && row.root === op.root && row.expires > Date.now();
+    if (matches(state?.completedRestore)) return { profile, complete: true };
+    check(matches(marker), 'No matching restore in this profile. Check the backup and destination or start a new restore.', 409);
+    const key = token();
+    await db.commit(state, [['restore', { ...marker, key: digest(key) }]]);
+    return { profile, token: key, expected: marker.expected };
+  }
   check(marker && marker.key === digest(op.token) && marker.expires > Date.now(), 'Invalid or expired restore session.', 403);
   if (op.action === 'finish') {
     check(marker.expected === digest('end'), 'Restore is incomplete.', 409);
+    if (marker.archive) state.completedRestore = { archive: marker.archive, root: marker.root, expires: marker.expires };
     await db.commit(state, [['restore']]);
     return { profile };
   }
   check(marker.expected === digest(digest(JSON.stringify(input.page)) + op.next), 'Unexpected backup page.', 409);
   const advance = ['restore', { ...marker, expected: op.next }];
   const part = op.page;
+  if (op.action === 'stage') {
+    check(part.type === 'file');
+    const { name, size, mime } = part.file;
+    const pending = (await db.list('upload#')).find(item => item.owner === 'workspace' && item.expiresAt > Date.now() &&
+      item.sha256 === part.sha256 && item.size === size && !item.request.id && item.request.name === name && item.request.mime === mime);
+    if (pending) return { uploadId: pending.id, parts: pending.parts.length, chunkBytes, received: pending.parts.map(Boolean) };
+    return library(store, profile.id).beginUpload({ name, size, mime, sha256: part.sha256 });
+  }
   if (part.type === 'conversation') await restoreConversation(db, profile.id, part.conversation, state, advance);
   else if (part.type === 'file') {
     check(op.uploadId, 'A file upload is required.');
     await restoreFile(store, db, profile.id, part, op.uploadId, state, advance);
   } else {
-    if (part.type === 'memories') await restoreMemories(store, profile.id, part.items);
-    if (part.type === 'links') await restoreLinks(store, profile.id, part.items);
-    if (part.type === 'skill') await store.skills.publish(user.id, profile.id, part.bundle);
-    await db.commit(state, [advance]);
+    let extra;
+    if (part.type === 'memories') extra = restoreMemories(store, profile.id, part.items);
+    if (part.type === 'links') extra = await restoreLinks(store, profile.id, part.items);
+    if (part.type === 'skill' && !await store.skills.get(user.id, profile.id, part.bundle.name, part.version)) {
+      await store.skills.publish(user.id, profile.id, part.bundle);
+    }
+    try {
+      await db.commit(state, [advance], undefined, undefined, extra);
+    } catch (error) {
+      // SQLite rolled back the page. Discard any unreferenced Stash files
+      // it wrote before the failure, just as startup recovery would.
+      if (part.type === 'memories' && store.notes) store.collectNotes(profile.id);
+      throw error;
+    }
   }
   return { restored: true };
 }

@@ -100,11 +100,11 @@ test('edits move subject entries or update them in place, and deletes remove the
     if (name === 'GetCommand') return { Item: { ...input.Key, ...memory } };
     assert.equal(name, 'TransactWriteCommand');
     writes = input.TransactItems;
-    const keys = writes.map(op => (op.Put?.Item ?? op.Delete?.Key).sk);
+    const keys = writes.map(op => (op.Put?.Item ?? op.Delete?.Key ?? op.ConditionCheck.Key).sk);
     assert.equal(new Set(keys).size, keys.length, 'DynamoDB rejects two actions on one item');
     return {};
   });
-  const captureWrites = () => writes.filter(op => (op.Put?.Item ?? op.Delete?.Key).sk.startsWith('CAPTURE#'));
+  const captureWrites = () => writes.filter(op => (op.Put?.Item ?? op.Delete?.Key)?.sk.startsWith('CAPTURE#'));
   for (const [nextBody, nextSubject] of [['I live in Toronto.', 'home-city'], ['I prefer dark mode.', 'color-scheme'], ['Unstructured note.', null]]) {
     await store.editMemory(profile, memory.id, { ...memory, body: nextBody }, 2, 'editor');
     const ops = captureWrites();
@@ -132,9 +132,10 @@ test('a full import batch indexes each eligible memory with its ordinary record 
   const items = Array.from({ length: 25 }, (_, i) => ({ kind: 'Fact', title: 'Source ' + i, body: city }));
   assert.equal(await store.importMemories(profile, items, false, 'import', 1), 25);
   assert.ok(writes.length <= 100);
-  const keys = new Set(writes.map(op => op.Put.Item.sk));
+  const keys = new Set(writes.map(op => (op.Put?.Item ?? op.ConditionCheck.Key).sk));
+  assert.ok(keys.has('BLOCKED#work'));
   assert.equal(keys.size, writes.length);
-  const imported = writes.map(op => op.Put.Item).filter(row => row.sk.startsWith('MEMORY#work#'));
+  const imported = writes.filter(op => op.Put).map(op => op.Put.Item).filter(row => row.sk.startsWith('MEMORY#work#'));
   assert.equal(imported.length, 25);
   for (const row of imported) assert.ok(keys.has(cityPrefix + row.id));
 });

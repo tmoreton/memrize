@@ -50,6 +50,9 @@ function scope(owner, profile) {
 
 export class LocalSkills {
   constructor(root) { this.root = root; }
+  async removeProfile(owner, profile) {
+    await rm(join(this.root, scope(owner, profile)), { recursive: true, force: true });
+  }
   async publish(owner, profile, input) {
     const { name, version } = canonical(publishableSkill.parse(input));
     const dir = join(this.root, scope(owner, profile), name);

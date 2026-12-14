@@ -188,7 +188,8 @@ test('DynamoDB graph updates use the current profile, check grants, guard both r
   reject = false;
   assert.equal(await store.updateGraph(profile, pair, { connection }), true);
   assert.equal(embeddings, 0);
-  assert.equal(writes.length, 3);
+  assert.equal(writes.length, 4);
+  assert.equal(writes[3].ConditionCheck.Key.sk, 'BLOCKED#' + profile);
   assert.match(writes[0].Update.ConditionExpression, /attribute_not_exists\(graphVersion\)/u);
   assert.equal(writes[0].Update.ExpressionAttributeValues[':created'], 1);
   assert.equal(writes[1].Update.ExpressionAttributeValues[':g'], 4);

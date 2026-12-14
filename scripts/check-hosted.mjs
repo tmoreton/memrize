@@ -58,6 +58,10 @@ try {
   assert.match(markup, /id="graph"[^>]*aria-pressed="true"/u);
   for (const id of ['map', 'list-view', 'json-view']) assert.ok(markup.includes(`id="${id}"`));
   async function api(path, method = 'GET', body, headers = {}) {
+    if (method === 'DELETE' && /\/memories\/[a-f0-9-]+$/u.test(path)) {
+      const { memory } = await api(path);
+      body = { version: memory.version, createdAt: memory.createdAt, graphVersion: memory.graphVersion ?? 0, permanent: true };
+    }
     const response = await fetch(origin + '/api' + path, { method, redirect: 'error',
       headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json', ...headers },
       body: body && JSON.stringify(body) });
@@ -121,6 +125,10 @@ try {
   await writer.callTool({ name: 'edit_memory', arguments: { ...input, id, version, body: 'Updated content.' } });
   const read = await reader.callTool({ name: 'get_memory', arguments: { id } });
   assert.equal(read.structuredContent.memory.body, 'Updated content.');
+  const history = await api(path + '/read-history');
+  assert.ok(history.events.some(event => event.connectionId === readerId && event.memoryId === id));
+  const access = await api(path + '/agent-access?receipt=' + id);
+  assert.ok(access.connections.find(row => row.id === readerId)?.openReceipt > 0);
   const search = (client, query) => client.callTool({ name: 'search_memory', arguments: { query } });
   const found = await search(reader, 'What’s my dog’s name?');
   assert.equal(found.structuredContent.results[0].id, id);

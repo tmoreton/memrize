@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { library, FileError, maxFileBytes } from './files.js';
+import { id } from './contracts.js';
+import { fileAccess, library, FileError, maxFileBytes } from './files.js';
 import { digest } from './file-storage.js';
 
 const input = z.strictObject({
@@ -133,7 +134,7 @@ export async function sources(store, profileId) {
     ({ id, name, version, source: sync.source, ref: sync.ref, provider: sync.provider })) };
 }
 
-export async function syncSource(store, profileId, body, fetcher = fetch) {
+function checkedSource(body) {
   const parsed = input.safeParse(body);
   if (!parsed.success) throw new FileError('Check the source, branch and access token.');
   const { provider, source, token, ref } = parsed.data;
@@ -142,19 +143,57 @@ export async function syncSource(store, profileId, body, fetcher = fetch) {
   }
   const path = provider === 'github' ? githubPath(source).join('/') : source;
   const key = digest(JSON.stringify([provider, path, ref]));
-  const api = library(store, profileId, provider === 'github' ? 'GitHub' : 'Google Drive');
+  return { ...parsed.data, source: path, key };
+}
+
+const label = provider => provider === 'github' ? 'GitHub' : 'Google Drive';
+
+export async function syncSource(store, profileId, body, fetcher = fetch) {
+  const source = checkedSource(body);
+  const api = library(store, profileId, label(source.provider));
   const { files } = await api.files();
-  const prior = files.find(file => file.sync?.key === key);
+  const prior = files.find(file => file.sync?.key === source.key);
+  return updateSource(api, source, prior, fetcher);
+}
+
+// A background connection may refresh a file the owner already linked. Both
+// the destination and provider come from that binding, never from the caller.
+const linked = z.strictObject({ id, token: input.shape.token });
+export async function syncLinkedSource(store, grant, body, current, fetcher = fetch) {
+  const parsed = linked.safeParse(body);
+  if (!parsed.success) throw new FileError('Check the file ID and provider token.');
+  async function checkAccess() {
+    const active = await current();
+    if (active?.id !== grant.id || active.profileId !== grant.profileId || active.createdAt !== grant.createdAt ||
+        active.permission !== 'edit' || grant.permission !== 'edit' || !await fileAccess(store, active)) {
+      throw new FileError('Use an active edit connection with file access.', 403);
+    }
+  }
+  await checkAccess();
+  const prior = await library(store, grant.profileId).current(parsed.data.id);
+  if (!prior.sync) throw new FileError('Choose a linked source.', 404);
+  const { provider, source, ref } = prior.sync;
+  const binding = checkedSource({ provider, source, ref, token: parsed.data.token });
+  if (binding.key !== prior.sync.key) throw changed();
+  const api = library(store, grant.profileId, label(provider), grant);
+  const result = await updateSource(api, binding, prior, fetcher, checkAccess);
+  await checkAccess();
+  return { id: result.id, version: result.version, changed: result.changed };
+}
+
+async function updateSource(api, binding, prior, fetcher, checkAccess) {
+  const { provider, source, ref, key } = binding;
   if (prior && prior.version !== prior.sync.version) {
     throw new FileError('A local revision exists. Save it separately before syncing this source to a new file.', 409);
   }
-  const { validator, ...remote } = await (provider === 'github' ? github : drive)(fetcher, parsed.data, prior);
+  const { validator, ...remote } = await (provider === 'github' ? github : drive)(fetcher, binding, prior);
+  await checkAccess?.();
   if (!remote.data) return api.refreshSource(prior, validator);
   const sha = digest(remote.data);
   if (prior && prior.sync.digest === sha && prior.name === remote.name && (!remote.mime || remote.mime === prior.mime)) {
     return api.refreshSource(prior, validator);
   }
   const { file } = await api.saveFile({ ...remote, ...(prior && { id: prior.id, version: prior.version }) },
-    { key, source: path, provider, ref, digest: sha, validator, version: (prior?.version ?? 0) + 1 });
+    { key, source, provider, ref, digest: sha, validator, version: (prior?.version ?? 0) + 1 });
   return { id: file.id, version: file.version, name: file.name, changed: true };
 }

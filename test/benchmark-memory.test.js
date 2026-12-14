@@ -62,16 +62,12 @@ test('benchmark CLI rejects custom endpoints', async () => {
     error => error.code === 1 && !error.stdout && error.stderr.includes('Usage:'));
 });
 
-test('separate SQLite search questions retain previous hits without increasing false positives', async () => {
+test('separate SQLite questions find each expected note and abstain on unanswered questions', async () => {
   const queries = fileURLToPath(new URL('../scripts/benchmark-queries.mjs', import.meta.url));
   const { stdout } = await run(process.execPath, [queries]);
   const { digest, top1, falsePositives, outcomes } = JSON.parse(stdout);
   assert.equal(digest, 'a4968c68a9bfa22e5f7d11f27dabe8dff64069512dfca0c127db510f03dc651e');
-  assert.equal(top1.total, 24);
-  assert.ok(top1.count >= 22);
-  assert.equal(falsePositives.total, 12);
-  assert.ok(falsePositives.count <= 2);
-  for (const item of outcomes.filter(item => ['neighbor', 'control'].includes(item.category))) {
-    assert.equal(item.returned[0], item.expected, item.query);
-  }
+  for (const item of outcomes) assert.equal(item.returned[0] ?? null, item.expected, item.query);
+  assert.deepEqual(top1, { count: 24, total: 24 });
+  assert.deepEqual(falsePositives, { count: 0, total: 12 });
 });

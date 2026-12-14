@@ -169,7 +169,7 @@ for (const path of ['/login', '/signup', '/verify-email', '/forgot-password', '/
   assert.match(page.headers.get('x-robots-tag'), /\bnoindex\b/iu);
 }
 assert.equal((await check('/app', 303)).headers.get('location'), '/login');
-for (const path of ['/api/profiles', '/api/agent/profile', '/mcp']) await check(path, 401);
+for (const path of ['/api/profiles', '/api/profile-settings', '/api/agent/profile', '/mcp']) await check(path, 401);
 await check('/oauth/token', 405);
 const privateGrant = await fetch(origin + '/oauth/token', { method: 'POST', redirect: 'error',
   body: new URLSearchParams({ grant_type: 'client_credentials' }), signal: AbortSignal.timeout(15000) });
@@ -188,7 +188,8 @@ for (const path of ['/email-wordmark.png', '/recall-receipt.png', '/social-previ
   assert.equal(image.headers.get('content-type'), 'image/png', path);
   assert.equal(Buffer.from(await image.arrayBuffer()).subarray(0, 8).toString('hex'), '89504e470d0a1a0a', path);
 }
-for (const path of ['/memory-network.js', '/memory-map.js', '/map-layout.js', '/files.js']) {
+for (const path of ['/memory-network.js', '/memory-map.js', '/map-layout.js', '/files.js',
+  '/profiles.js', '/review-index.js', '/discovery.js', '/backup.js', '/sources.js']) {
   assert.match((await check(path, 200)).headers.get('content-type'), /^text\/javascript\b/u, path);
 }
 assert.match((await check('/analytics.js', 200)).headers.get('content-type'), /^text\/javascript\b/u);

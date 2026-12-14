@@ -12,7 +12,7 @@ In a [local handoff test](https://memrize.ai/guides/share-memory-claude-code-cod
 
 ![Verified · Codex · Juniper opened this memory in Juniper studio.](public/recall-receipt.png)
 
-In the [local MCP benchmark](https://memrize.ai/guides/memory-benchmark), search improved from **24/32 to 32/32** correct first results on 16 synthetic questions repeated across two profiles. Exact handoffs stayed at 32/32. On [separate questions](https://memrize.ai/guides/memory-benchmark#validation), search improved from **16/24 to 22/24**. Both versions returned a result for two of the 12 questions with no matching note.
+In the [local MCP benchmark](https://memrize.ai/guides/memory-benchmark), search improved from **24/32 to 32/32** correct first results on 16 synthetic questions repeated across two profiles. Exact handoffs stayed at 32/32. On [separate questions](https://memrize.ai/guides/memory-benchmark#validation), search improved from **16/24 to 22/24**. Both versions returned a result for two of the 12 questions with no matching note. After reviewing those misses, we refined matching and reran the same SQLite cases. All 24 expected notes ranked first and all 12 unanswered questions returned no results. These are now regression tests.
 
 To try a changed decision, [review two sample sessions](https://memrize.ai/guides/review-ai-history) without importing your own history.
 
@@ -128,14 +128,16 @@ Choose **Import / export → AI history** to [review conversations and notes](do
 
 ### Files and conversations
 
-Open **Files** to [upload, search and read scans](docs/files.md), save conversations and [link messages to exact file versions](docs/capture.md). You can also [sync sources](docs/sources.md) from GitHub or Google Drive. [Storage limits](docs/storage.md#file-library)
+Open **Files** to [upload, search and read scans](docs/files.md), save conversations and [link messages to exact file versions](docs/capture.md). You can also [sync sources](docs/sources.md) from GitHub or Google Drive, including [background checks](docs/sources.md#keep-checking-after-the-browser-closes) while the browser is closed. [Storage limits](docs/storage.md#file-library)
 
 ### Search, review and share
 
 - Choose **Filters** to narrow the graph or list by type and status.
 - Choose **Search all** or press **Ctrl/⌘ + K** to search notes, current file revisions and messages in this profile. Agents with file access can use `search_workspace`.
+- Open [Memory health](docs/health.md) to check for duplicates, conflicts, expired facts and memories with no recent recorded use. **Agent activity** shows up to 100 recent requests, including which notes were opened or returned.
 - Choose **Review links** to check suggestions. Use **Contradicts** for a conflict or **Supersedes** to replace an older decision. [Links and recall](docs/storage.md#links-status-and-upgrades)
-- Use **Import / export** to transfer notes, [import Stash notes](docs/storage.md#import-native-stash-notes) or [back up and restore a profile](docs/backup.md). Keep unencrypted backups private.
+- Use [Manage profiles](docs/profiles.md) to rename, archive, restore or permanently delete a profile. **Trash** lets you recover deleted notes for 30 days by default.
+- Use **Import / export** to transfer notes, [import Stash notes](docs/storage.md#import-native-stash-notes) or [back up and restore a profile](docs/backup.md). Choose **Encrypt and save progress** to resume a download after a reload. Restores can resume for 24 hours.
 - [Publish a skill](docs/storage.md#skills) or [share selected notes and files with a team](docs/team.md).
 
 ## Development

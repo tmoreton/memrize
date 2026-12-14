@@ -32,17 +32,18 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
   function grantRow(connection) {
     const { id, label, profileId, expiresAt, permission = 'read' } = connection;
     const profileName = app.profiles.find(profile => profile.id === profileId)?.name ?? connection.profileName ?? 'Profile';
-    const active = expiresAt > Date.now();
+    const paused = !app.profiles.some(profile => profile.id === profileId) && expiresAt > Date.now();
+    const active = !paused && expiresAt > Date.now();
     const renewable = connection.authentication === 'client_credentials';
     const info = [profileName, permissions[permission]];
     if (active && permission !== 'read') info.push(connection.autoSave ? 'Auto-save on' : 'Auto-save off');
     const { row, details, actions } = accessRow(label, info.join(' · '), active && connection);
     row.id = 'connection-' + id;
-    details.firstChild.append(element('span', { class: 'connection-status', 'data-active': active }, active ? 'Active' : 'Expired'));
+    details.firstChild.append(element('span', { class: 'connection-status', 'data-active': active }, active ? 'Active' : paused ? 'Profile archived' : 'Expired'));
 
     const dates = [
       connection.lastSearchAt ? 'Last search ' + dateLong.format(connection.lastSearchAt) : 'No recorded search',
-      (active ? renewable ? 'Renews on use · idle limit ' : 'Expires ' : 'Expired ') + dateShort.format(expiresAt),
+      (expiresAt > Date.now() ? renewable ? 'Renews on use · idle limit ' : 'Expires ' : 'Expired ') + dateShort.format(expiresAt),
     ];
     if (active && connection.renewedAt) dates.push('Last renewal ' + dateLong.format(connection.renewedAt));
     if (connection.legacyExpiresAt > Date.now()) dates.push('Original token expires ' + dateShort.format(connection.legacyExpiresAt));

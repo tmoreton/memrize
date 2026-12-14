@@ -63,7 +63,7 @@ npm start</code></pre>
         </section>
         <section class="guide-section">
           <h2 id="backup" tabindex="-1">Back up the workspace</h2>
-          <p>For a portable profile backup, open <strong>Import / export → Backup / restore</strong>. Save the unencrypted archive in a private location. For a complete Docker installation backup, stop the service and back up the <code>workspace-data</code> volume.</p>
+          <p>For a portable profile backup, open <strong>Import / export → Backup / restore</strong>. Choose whether to encrypt the archive with a passphrase. Store the backup in a private location. For a complete Docker installation backup, stop the service and back up the <code>workspace-data</code> volume.</p>
           <p>For a native installation, stop the local server. Back up the SQLite file together with its note directory and the skill directory if present. The npx launcher puts all three in <code>~/.memrize</code>. These are the default paths for a source installation.</p>
           <ul>
             <li><code>.data/memory.sqlite</code> stores accounts, permissions and the index of memories.</li>

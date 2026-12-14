@@ -261,7 +261,12 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   assert.equal((await api(`/profiles/${personal.id}/memories/${savedByRest.data.memory.id}`, owner)).status, 200);
   assert.equal((await api(`${workPath}/${savedByRest.data.memory.id}`, owner)).status, 404);
 
-  assert.equal((await api(memoryPath, { ...owner, method: 'DELETE' })).status, 204);
+  const remove = memory => api(memoryPath, { ...owner, origin: base, method: 'DELETE', body: {
+    version: memory.version, createdAt: memory.createdAt, graphVersion: memory.graphVersion ?? 0,
+  } });
+  assert.equal((await remove(record)).status, 409);
+  assert.equal((await api(memoryPath + '/history', owner)).data.versions.length, 2);
+  assert.equal((await remove(edited.data.memory)).status, 200);
   for (const agent of [laptop, desktop]) {
     assert.equal((await search(agent, 'Thursday')).structuredContent.results.length, 0);
     assert.equal((await get(agent, record.id)).isError, true);
