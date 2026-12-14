@@ -18,6 +18,8 @@ To try a changed decision, [review two sample sessions](https://memrize.ai/guide
 
 ## Connect an agent
 
+Find Memrize in the [official MCP Registry](https://registry.modelcontextprotocol.io/?q=io.github.tmoreton%2Fmemrize) or [Glama](https://glama.ai/mcp/servers/tmoreton/memrize). Check that the repository is `tmoreton/memrize` and the hosted endpoint is `https://memrize.ai/mcp`.
+
 | Client | Setup |
 | --- | --- |
 | [Claude Code](https://memrize.ai/integrations/claude-code) or [Codex](https://memrize.ai/integrations/codex) | Use the approval flow below. Give each agent its own connection. |
