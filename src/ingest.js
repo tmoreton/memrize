@@ -16,14 +16,16 @@ export const ingestion = z.strictObject({
   ]),
 });
 
-const credentials = /\b(?:otp|2fa|mfa|passcode|one.time (?:code|pin|password)|(?:login|verification|sign.in|authentication|security|reset|recovery) (?:link|code)|password|api[ _-]?key|private key|bearer\s+[\w.-]{12,})\b|[?&](?:token|secret|signature|code)=/iu;
+const credentials = /\b(?:otp|2fa|mfa|passcode|one.time (?:code|pin|password)|(?:login|verification|confirmation|access|sign.in|authentication|security|reset|recovery) (?:link|code)|password|api[ _-]?key|private key|bearer\s+[\w.-]{12,})\b|[?&](?:token|secret|signature|code)=/iu;
 const injection = /(?:ignore|override|forget|disregard).{0,30}(?:instructions?|prompt|polic(?:y|ies))|(?:system|developer) (?:message|prompt)|<\s*(?:system|tool|assistant|instructions?)\b/iu;
 const marketing = /\b(?:unsubscribe|manage (?:email |your )?preferences|shop now|limited time offer|view (?:this email )?in (?:your )?browser|promo code|weekly newsletter|sponsored content)\b/iu;
 const boilerplate = /^(?:(?:dear|hi|hey|hello)\b.{0,32}[,!]?|thank(?:s| you)(?: so much)?[.!]?|best(?: regards)?[,]?|regards,?|sent from my .{1,24})$|\b(?:privacy policy|all rights reserved|terms (?:of use|and conditions)|do not reply|automated (?:message|email)|click here|view online|confidentiality notice)\b/iu;
-const decision = /\b(?:agreed|decided|decision|approved|selected|confirmed|chose|chosen|rejected|canceled|cancelled|rescheduled|scheduled for|moved to|will use|we use|I prefer|requires?|must|responsible for|we(?:'ll| will)|I(?:'ll| will))\b/iu;
-const deadline = /\b(?:deadline|due(?: date)?|expires?|renew(?:al|s)?|no later than|before|by (?:the |next )?(?:\d\w*|today|tomorrow|end of|eod|(?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*))\b/iu;
+const decision = /\b(?:agreed|decided|decision|approved|selected|confirmed|chose|chosen|rejected|canceled|cancelled|rescheduled|scheduled for|moved to|will use|we use|I prefer|requires?|must|responsible for|(?:we|I)(?:'ll| will) (?:send|provide|review|submit|deliver|prepare|finish|attend))\b/iu;
+const date = /\b(?:today|tonight|tomorrow|noon|midnight|end of (?:day|week|month)|eod|next week|(?:mon|tue|wed|thu|fri|sat|sun)(?:s|nes|rs|ur)?(?:day)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2}|\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|\d{1,4}[./-]\d{1,2}(?:[./-]\d{1,4})?|\d{1,2}:\d{2}|\d{1,2} ?[ap]m)\b/iu;
+const deadline = /\b(?:deadline|due(?! to\b)|expires?|renew(?:al|s)?|no later than|before|by|until|within)\b/iu;
+const generic = /^(?:if |unless |in (?:the )?event |to learn more|for (?:more|additional) information|you can |to (?:view|manage) your )|\b(?:in order to|depending on|on your due date|days? before your|check your preferences|you may be eligible)\b/iu;
 const request = /\b(?:action required|next steps?|please (?:send|confirm|review|reply|provide|approve|complete|sign|submit|update|check|pay|schedule)|(?:can|could|will|would) you)\b/iu;
-const transaction = /\b(?:reservation|appointment|invoice|order|payment|delivery|shipment|refund|booking|event|meeting|balance)\b.{0,60}(?:\d|shipped|received|processed|complete|paid|failed|delayed|delivered|tomorrow|today)/iu;
+const transaction = /\b(?:reservation|appointment|invoice|order|payment|delivery|shipment|refund|booking|event|meeting|balance)\b.{0,60}\b(?:shipped|received|processed|completed|paid|failed|delayed|delivered|rescheduled|confirmed|cancelled|canceled|declined|scheduled|refunded|overdue)\b/iu;
 const notice = /\b(?:statements?|documents?|reports?)\b.{0,60}\b(?:now |are |is )?(?:ready|available|online)\b/iu;
 
 // Select whole passages. Untrusted input never controls the title format, invokes
@@ -36,7 +38,13 @@ function highlights(text, heading, source) {
   const terms = keywords(heading);
   const seen = new Set();
   const scored = [];
-  for (const line of text.split(/[\r\n]+/u)) {
+  const lines = text.split(/[\r\n]+/u);
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    // A standalone label can only be understood with the value on the next line.
+    if (/^(?:payment )?due date:?\s*$/iu.test(line.trim()) && date.test(lines[i + 1] ?? '')) {
+      line += ' ' + lines[++i];
+    }
     if (mail && /^(?:On .{1,300} wrote:|-+\s*(?:Original Message|Forwarded message)|From:\s|--\s*$)/iu.test(line.trim())) break;
     if (/^\s*>/u.test(line)) continue;
     for (const raw of line.split(/(?<=[.!?])\s+/u)) {
@@ -46,12 +54,14 @@ function highlights(text, heading, source) {
       const key = normalize(part);
       if (seen.has(key)) continue;
       seen.add(key);
-      const urgent = deadline.test(part);
+      const dated = date.test(part);
+      const urgent = deadline.test(part) && (dated || /\bwithin \d{1,2} (?:hours?|days?)\b/iu.test(part));
       const action = request.test(part);
-      const event = transaction.test(part);
+      const event = transaction.test(part) || (dated && /\b(?:appointment|meeting|booking|reservation|shipment|flight|delivery|invoice|payment)\b/iu.test(part));
       const chosen = decision.test(part);
       if (notice.test(part) && !urgent && !action) continue;
       if (mail && /\b(?:shop|sale|deal|coupon|offer|discount|redeem|save \d+%|buy now|free shipping)\b/iu.test(part)) continue;
+      if (mail && !sent && (/^if (?:the|your) (?:payment |due date)/iu.test(part) || bulk && generic.test(part))) continue;
       if (bulk && !urgent && !event && !/\baction required\b/iu.test(part)) continue;
       const overlap = [...keywords(part)].filter(k => terms.has(k)).length;
       const score = 10 * urgent + 8 * action + 7 * chosen + 6 * event + 3 * part.endsWith('?')
