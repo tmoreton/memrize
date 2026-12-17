@@ -51,7 +51,6 @@ async function localProfile(store, user, id, input) {
     }
   });
   if (input.action === 'delete') {
-    store.collectNotes(id);
     await store.skills?.removeProfile?.(user, id);
   }
   return { done: true };
@@ -89,7 +88,7 @@ async function erase(store, id, input) {
   const commit = async operations => store.client.send(new TransactWriteCommand({
     TransactItems: [{ ConditionCheck: locked }, ...operations],
   }));
-  for (const type of ['LIBRARY', 'MEMORY', 'TIMELINE', 'TRASH', 'CAPTURE', 'STASH_IMPORT']) {
+  for (const type of ['LIBRARY', 'MEMORY', 'TIMELINE', 'TRASH', 'CAPTURE', 'MARKDOWN_IMPORT', 'STASH_IMPORT']) {
     const library = type === 'LIBRARY';
     const page = await store.client.send(new QueryCommand({
       TableName: table, ConsistentRead: true, Limit: 75,

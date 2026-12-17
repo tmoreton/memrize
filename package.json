@@ -10,7 +10,6 @@
     "start": "node src/start.js",
     "invite": "node src/invite.js",
     "test": "node --test",
-    "stash:connect": "node scripts/connect-stash.mjs",
     "skill:install": "node scripts/install-skill.mjs",
     "benchmark": "node scripts/benchmark-memory.mjs"
   },
@@ -39,9 +38,6 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/tmoreton/memrize.git"
-  },
-  "optionalDependencies": {
-    "@strands-agents/stash": "0.1.0"
   },
   "devDependencies": {
     "js-tiktoken": "1.0.21"

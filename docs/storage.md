@@ -2,17 +2,28 @@
 
 ## Local workspace
 
-Local search uses a profile-specific SQLite index of title and word-prefix hashes. The first startup after an upgrade reads existing Stash notes once to populate the index. Adds, edits, restores and deletions update it in the same transaction as the current revision. A search opens candidate notes and verifies the actual text before ranking them. Broad queries can still read many notes. The index contains no copies of the note bodies. Hashes can reveal common word prefixes, so protect the database and its backups as carefully as the notes.
+Memrize stores each note as Markdown text in SQLite alongside its title, links, version and up to ten earlier revisions. The database also holds accounts, permissions, Trash and import tracking. Local storage and recall work without an external service, model or daemon. [The storage audit](storage-audit.md) covers the change and the decision on Neptune Memory.
 
-Each profile has a private Strands Stash mount. Saving or editing a memory invokes the upstream `stash note save` command. Each revision has a distinct topic. Memrize reads the resulting Markdown back before committing its reference. SQLite handles the account, connection permissions, titles and version checks. It also links the latest revision and up to ten earlier revisions. Previously saved history can contain inline snapshots from older releases.
+Local search uses a per-profile SQLite index of title and word-prefix hashes. Adds, edits, restores and deletions update the index in the same transaction as the current revision. Search checks the actual text of candidates before ranking them. Revisions and Trash stay out of search. Broad queries can still read many notes. Protect the database and its backups as private data.
 
-The server starts Stash on demand. It requires a Unix socket on the local machine. Set `MEMRIZE_STASH_BIN` to an absolute Stash binary path to override the bundled version. Stop the server before backing up the SQLite file, its adjacent `.stash` directory and the `.skills` directory if present. To restore, place them together and start the server with `MEMORY_DB` pointing to the restored SQLite file. Each profile’s note files are under `.stash/profiles`. When a copied workspace contains mount registrations for a previous location, the server rebuilds its Stash runtime in a private local temporary directory. Verify the restore by opening an existing note and saving a new one. Interrupted upgrades resume on the next start. Use the dashboard’s JSON export to transfer memories between installations.
+### Upgrade an existing workspace
+
+1. Stop all processes using the workspace. Make a private backup of the entire data directory or Docker volume. For an older database, include its matching `memory.sqlite.stash/` and `memory.sqlite.skills/` directories if present. Keep SQLite journal files with the database. If you set `MEMORY_DB`, use that filename in place of `memory.sqlite`.
+2. Start the updated server with the same database location. The first open can take longer. [The migration](../src/local-migration.js) reads referenced Markdown directly from the adjacent `.stash` directory, including previous versions and unexpired Trash. It converts those records, preserves IDs, connections and links, and rebuilds the keyword index in one transaction. You do not need the old software or a manual folder import.
+3. A missing, malformed or symlinked revision stops conversion and rolls it back. Restore the matching files from the same backup and retry. Never start an older launcher against a converted database. To roll back, use the original backup in a separate location.
+4. Verify a current note, its history, search and Trash. Restart to verify persistence. Refresh [project hooks](agents.md#share-a-git-project-between-codex-and-claude-code) on each linked device.
+
+The original files are left untouched. Once conversion succeeds, Memrize no longer reads or updates them. Keep them private like any other backup. Later edits, deletions and retention policies do not change those copies.
+
+### Back up and restore
+
+For a full backup, stop the server and copy the SQLite database, any SQLite journal files and the adjacent `.skills` directory if present. For Docker, copy the stopped workspace volume. Restore the files together and set `MEMORY_DB` to the copy. Open an existing note and save a test note to verify the restore. For portable transfers, use [profile backups](backup.md), JSON or Markdown export.
 
 ## Hosted workspace
 
 DynamoDB stores the text, the last ten revisions, permissions and an embedding for each memory. The API generates a normalized 256-dimensional Titan embedding and commits the memory and chronological listing entry in one transaction. The vector index partitions by owner and profile. Searches read current records before returning them and include recent writes while the index catches up. Browsing reads chronological references in pages. Back up the DynamoDB table and private, versioned S3 skills bucket.
 
-Stash, Codex and Claude Code use the same scoped Memrize MCP endpoint. Use the [agent setup guide](agents.md) to connect a local machine or a trusted AWS agent. The local Stash installation requires no cloud model.
+Codex, Claude Code and other MCP clients use the same scoped endpoint. Follow the [agent setup guide](agents.md) to connect a local machine or a trusted AWS agent.
 
 Both versions rank matching words, phrases and common variants such as “sign off” and “approve”. Hosted search requests up to 100 vector matches, loads candidates in groups of 25 and includes up to 32 writes from the last minute. It ranks the complete candidate set before pagination. Exact normalized titles take priority among eligible results. Recency, pinning and confirmed connections can boost relevant matches. Project context adds a single step of confirmed links from up to five leading matches.
 
@@ -30,7 +41,7 @@ For deletion, recovery and agent access while archived, see [Profiles and Trash]
 
 **Review links** and [Memory health](health.md) scan the profile in pages and compare memories across pages. They suggest duplicate text, possible conflicts, past dates and related notes. Approvals check the current revisions. Dismissals stay in this browser and suggestions can return after the underlying details change. Memory health also shows recent agent opens and search results.
 
-The dashboard graph reads up to 150 memory records per page from the selected profile, using only IDs, titles, types, statuses, update times and links. SQLite reads metadata without opening Stash notes. DynamoDB projects these fields from the current rows. The initial graph requests up to four pages. If more remain, it also includes the latest 16 summaries so recent writes stay visible. **Load more** expands that range. Text search uses the normal recall results. The graph draws an edge only when both displayed endpoints have matching links.
+The dashboard graph reads up to 150 memory records per page from the selected profile, using only IDs, titles, types, statuses, update times and links. SQLite omits the note text and revision history from this query. DynamoDB projects these fields from the current rows. The initial graph requests up to four pages. If more remain, it also includes the latest 16 summaries so recent writes stay visible. **Load more** expands that range. Text search uses the normal recall results. The graph draws an edge only when both displayed endpoints have matching links.
 
 Existing notes start active with no links. SQLite adds a metadata column on startup. DynamoDB stores the new fields on existing memory items when needed. No separate graph database or backfill is required. Each link is stored at both ends in the same profile. A conditional transaction checks the content and graph revisions before updating both notes. Graph edits leave the text, edit history, timestamps and embedding intact. Deleting a note removes its links from neighbors.
 
@@ -57,9 +68,11 @@ For an existing installation, deploy the updated runtime and wait for invocation
 5. Deploy the main template and new release, preserving the existing domain, account, bucket and sign-in parameters. Wait for the table and its vector index to be active. Run `finish` and `verify` through all pages. Require zero incomplete rows, stale references and conflicts, and verify the public API with a disposable login. Delete the temporary migration stack. The old AgentCore resource is retained for recovery. After the rollback window, the operator can retire it separately.
 6. To recover, restore the hydrated table into a separate installation, wait for the vector index to finish rebuilding, and verify profile reads before routing traffic.
 
-## Import native Stash notes
+## Import a Markdown folder
 
-In a local or hosted profile, choose **Import → Stash notes**, select the mount folder containing `local/memories`, and give that source a distinct name such as `work-laptop`. Reuse the name on subsequent imports. Memrize reads only Markdown notes directly in that directory or its session subdirectories. Its own revision files are skipped. Imports keep each session and profile separate. Re-importing updates a previously imported note and keeps its history. Workspace edits and deletions take precedence. Empty notes and notes over the workspace limit of 4,000 characters are reported and can be split before import.
+In a local or hosted profile, choose **Import / export → Markdown folder**. Select a folder of `.md` files and review the count and destination before importing. Memrize includes subfolders, skips hidden paths and private revision files, and reports empty notes or notes over 4,000 characters. If the folder contains the older `local/memories/` layout, only that subtree is selected.
+
+Give each source a distinct name, such as `work-laptop`. Reuse the same name and relative file paths for future imports. Changed files update their existing notes and retain revision history. Dashboard edits and deletions take precedence. Moving a file to a new path creates a separate note. **Download Markdown** exports the selected profile as one readable document.
 
 ## Skills
 
@@ -71,7 +84,7 @@ For offline use, download the bundle and run `npm run skill:install -- BUNDLE.js
 
 ## Monthly costs
 
-Local mode makes no AWS requests. Hosted costs depend on Cognito active users, Titan input tokens, DynamoDB table operations and storage, vector writes, search bytes and index storage. Lambda, API Gateway, S3, logging and backups are billed separately. Use the [per-account usage report](usage.md) to monitor consumed capacity, embedding calls and estimated request costs as traffic grows.
+Default local storage and recall require no AWS account. [Optional Bedrock analysis](history-sync.md#optional-model-settings) incurs model charges when used. Hosted costs depend on Cognito active users, Titan input tokens, DynamoDB table operations and storage, vector writes, search bytes and index storage. Lambda, API Gateway, S3, logging and backups are billed separately. Use the [per-account usage report](usage.md) to monitor consumed capacity, embedding calls and estimated request costs as traffic grows.
 
 [DynamoDB pricing](https://aws.amazon.com/dynamodb/pricing/) · [Bedrock pricing](https://aws.amazon.com/bedrock/pricing/) · [S3 pricing](https://aws.amazon.com/s3/pricing/)
 

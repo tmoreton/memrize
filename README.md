@@ -28,7 +28,7 @@ Find Memrize in the [official MCP Registry](https://registry.modelcontextprotoco
 | [Cursor or VS Code](https://memrize.ai/integrations/cursor-vscode) | Set the URL and a private Authorization header in the editor’s user configuration. |
 | [Other MCP clients](https://memrize.ai/integrations/mcp) | Use Streamable HTTP at `https://memrize.ai/mcp` or `http://127.0.0.1:4317/mcp` for a local workspace. |
 
-For a client using the [registry manifest](server.json), choose **Agent connections → New connection → Other MCP client / Stash**. Start with **Read only**, select a profile and create the connection. Supply the full **Authorization** value from **Manual setup** as a private client secret. Keep it out of Git, chat and project files. Ask the client to call `search_memory` and confirm the profile name.
+For a client using the [registry manifest](server.json), choose **Agent connections → New connection → Other MCP client**. Start with **Read only**, select a profile and create the connection. Supply the full **Authorization** value from **Manual setup** as a private client secret. Keep it out of Git, chat and project files. Ask the client to call `search_memory` and confirm the profile name.
 
 ### Set up Claude Code or Codex
 
@@ -48,29 +48,19 @@ Paste the resulting prompt into the receiving chat. See the [verified handoff](h
 
 ## Run with npx
 
-Use Node.js 22.13+ on Apple silicon macOS or x64/ARM64 Linux with glibc. The [release](https://github.com/tmoreton/memrize/releases/tag/v0.1.0) includes an npm package you can run directly from GitHub. Replace the sample email and keep the one-time link private.
+From this checkout, use Node.js 22.13+ and npm to build the current package. Replace the sample email and keep the one-time link private. Previously published packages such as v0.1.0 use the older storage format. Read the [upgrade steps](docs/storage.md#upgrade-an-existing-workspace) before opening an existing database.
 
 ```sh
-package_url=https://github.com/tmoreton/memrize/releases/download/v0.1.0/memrize-0.1.0.tgz
-npx "$package_url" init you@example.com
-npx "$package_url" start
+sh scripts/package-npm.sh "$HOME/memrize.tgz"
+npx "file:$HOME/memrize.tgz" init you@example.com
+npx "file:$HOME/memrize.tgz" start
 ```
 
-Open the invitation after the server starts. For later visits, run the same `start` command and open [127.0.0.1:4317](http://127.0.0.1:4317). This launcher uses `~/.memrize/memory.sqlite` and its sibling directories. To reuse an existing local database, set `MEMORY_DB` to its full path before starting. Only run one instance per database.
+Open the invitation after the server starts. Keep the package for later starts. The launcher uses `~/.memrize/memory.sqlite`. To reuse an existing database, set `MEMORY_DB` to its full path before starting. Only run one instance per database.
 
 ## Run with Docker
 
-Use Docker Desktop in Linux container mode on Windows or macOS, or Docker Engine with Compose on Linux. Both x86-64 and ARM64 are supported. Replace the sample email and choose one setup.
-
-With [Compose support for Git repositories](https://docs.docker.com/reference/cli/docker/compose/), run the tagged release from a shell with Git installed.
-
-```sh
-config=https://github.com/tmoreton/memrize.git#v0.1.0:compose.yaml
-docker compose -p memrize -f "$config" up -d --build
-docker compose -p memrize -f "$config" exec workspace node src/invite.js you@example.com
-```
-
-Keep the same project name and `-f "$config"` for later Compose commands. If you already have the repository or [extracted source ZIP](https://memrize.ai/download/memeriz.zip), open that folder in a terminal and use the local configuration.
+Use Docker Desktop in Linux container mode on Windows or macOS, or Docker Engine with Compose on Linux. Both x86-64 and ARM64 are supported. Open this checkout or the extracted [source ZIP](https://memrize.ai/download/memeriz.zip) in a terminal and replace the sample email.
 
 ```sh
 docker compose up -d --build
@@ -81,7 +71,7 @@ Open the one-time invitation in your terminal and choose a password. Return to [
 
 ## Run locally
 
-Use Node.js 22.13+ and npm on Apple silicon macOS or x64/ARM64 Linux with glibc. The install includes Strands Stash. Clone the repository or open the extracted `memeriz` folder from the [source ZIP](https://memrize.ai/download/memeriz.zip).
+Use Node.js 22.13+ and npm. Markdown, revision history and search stay in local SQLite. No separate daemon or cloud model is required. Clone the repository or open the extracted `memeriz` folder from the [source ZIP](https://memrize.ai/download/memeriz.zip).
 
 ```sh
 git clone https://github.com/tmoreton/memrize.git
@@ -107,10 +97,10 @@ Open the one-time URL printed in your terminal and choose your password. Keep th
 
 ### Update a local workspace
 
-Back up first, then update the source in place. With a clean Git checkout, use `git pull --ff-only`. Keep the same database location or Compose project name.
+Follow the [upgrade and backup steps](docs/storage.md#upgrade-an-existing-workspace) before updating the source in place. With a clean Git checkout, use `git pull --ff-only`. Keep the same database location or Compose project name.
 
 - **Docker** · Stop the service and back up the `workspace-data` volume. Rebuild with `docker compose up -d --build`. Removing the volume deletes the workspace.
-- **Node.js** · Stop the server and copy `.data/memory.sqlite` and its adjacent `memory.sqlite.stash/` and `memory.sqlite.skills/` directories when present. Run `npm ci`, then `npm start`. See [storage and recovery](docs/storage.md#local-workspace).
+- **Node.js** · Stop the server and copy `.data/memory.sqlite` with adjacent journals and the skills directory. For the first upgrade keep the matching `.stash` folder beside the database. Conversion preserves its files. Run `npm ci`, then `npm start`. See [storage and recovery](docs/storage.md#local-workspace).
 
 Reopen an existing note to verify the update. Both setups expose the workspace only on loopback by default. [Connect a local agent](docs/agents.md#local-workspace) on the same computer.
 
@@ -143,7 +133,7 @@ Open **Files** to [upload, search and read scans](docs/files.md), save conversat
 - Open [Memory health](docs/health.md) to check for duplicates, conflicts, expired facts and memories with no recent recorded use. **Agent activity** shows up to 100 recent requests, including which notes were opened or returned.
 - Choose **Review links** to check suggestions. Use **Contradicts** for a conflict or **Supersedes** to replace an older decision. [Links and recall](docs/storage.md#links-status-and-upgrades)
 - Use [Manage profiles](docs/profiles.md) to rename, archive, restore or permanently delete a profile. **Trash** lets you recover deleted notes for 30 days by default.
-- Use **Import / export** to transfer notes, [import Stash notes](docs/storage.md#import-native-stash-notes) or [back up and restore a profile](docs/backup.md). Choose **Encrypt and save progress** to resume a download after a reload. Restores can resume for 24 hours.
+- Use **Import / export** to transfer notes, [import a Markdown folder](docs/storage.md#import-a-markdown-folder) or [back up and restore a profile](docs/backup.md). Choose **Encrypt and save progress** to resume a download after a reload. Restores can resume for 24 hours.
 - [Publish a skill](docs/storage.md#skills) or [share selected notes and files with a team](docs/team.md).
 
 ## Development
@@ -152,9 +142,9 @@ Run `npm ci` and `npm test` from the repository root with Git and Python 3 avail
 
 ### Memory benchmark
 
-After `npm ci`, run `npm run --silent benchmark > results.json` for local SQLite and Stash. Use `npm run --silent benchmark -- --sqlite` for SQLite alone. The [script](scripts/benchmark-memory.mjs) starts a disposable loopback server with separate sending and receiving MCP clients for each profile. It uses synthetic notes and makes no model calls.
+After `npm ci`, run `npm run --silent benchmark > results.json` to measure local SQLite recall. Run `node scripts/benchmark-storage.mjs` for write timings and revision checks. The [script](scripts/benchmark-memory.mjs) starts a disposable loopback server with separate sending and receiving MCP clients for each profile. It uses synthetic notes and makes no model calls.
 
-The [original run](public/memory-benchmark-baseline.json) and [updated run](public/memory-benchmark.json) each cover 16 questions in both profiles, 8 corrections and 320 timed searches. Token counts cover the text returned by `search_memory` using `cl100k_base`. Local timings and token counts can vary.
+The historical [original run](public/memory-benchmark-baseline.json) and [updated run](public/memory-benchmark.json) used the former storage backend. Each covered 16 questions in both profiles, 8 corrections and 320 timed searches. Token counts cover the text returned by `search_memory` using `cl100k_base`. Local timings and token counts can vary.
 
 Run `node scripts/benchmark-queries.mjs` for a separate SQLite check with 24 answerable questions and 12 negative controls. The output includes the expected and returned titles for each question. See the [method and pinned revisions](https://memrize.ai/guides/memory-benchmark#reproduce) to repeat both comparisons.
 
@@ -171,7 +161,7 @@ Read the [deployment guide](docs/deployment.md) before provisioning or upgrading
 
 ### Connect Codex or Claude Code to your AWS workspace
 
-Follow the [agent setup guide](docs/agents.md#connect-codex-or-claude-code-from-the-dashboard) to approve a connection or configure Stash.
+Follow the [agent setup guide](docs/agents.md#connect-codex-or-claude-code-from-the-dashboard) to approve a connection or configure per-prompt project recall.
 
 ### Verify and remove a deployment
 

@@ -12,7 +12,6 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { createApp } from '../src/http.js';
 import { Store } from '../src/store.js';
 import { LocalSkills } from '../src/skills.js';
-import { StashNotes } from '../src/stash-notes.js';
 import { digest, token, INVITE_MS } from '../src/security.js';
 
 const password = 'fixture-user-password';
@@ -79,16 +78,11 @@ test('every local module imported by the dashboard is served as JavaScript', asy
 
 test('two users, profile CRUD, independent agents, deletion and revocation', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'memrize-e2e-'));
-  const notes = process.env.MEMRIZE_REQUIRE_NATIVE_TEST ? new StashNotes(join(directory, 'notes')) : undefined;
-  const store = new Store(join(directory, 'workspace.sqlite'), notes);
+  const store = new Store(join(directory, 'workspace.sqlite'));
   store.skills = new LocalSkills(join(directory, 'skills'));
   const { base, server } = await service(store);
   afterServer(t, server, store);
   t.after(async () => {
-    if (notes) {
-      notes.run(['daemon', 'stop']);
-      await rm(notes.env.STASH_CONTROL_ROOT, { recursive: true, force: true });
-    }
     await rm(directory, { recursive: true, force: true });
   });
   const api = (path, options) => request(base, `/api${path}`, options);

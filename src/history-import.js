@@ -55,7 +55,7 @@ async function saveNotes(store, profile, inputs, grant) {
     const rows = store.graphRows ? await store.graphRows(profile, ids) : ids.map(id => store.memory(profile, id));
     for (const row of rows) if (row) remember(row);
   } else if (store.db) {
-    for (const row of store.db.prepare('SELECT id, memory_body(profile_id, stash_ref, body) AS body FROM memories WHERE profile_id=?')
+    for (const row of store.db.prepare('SELECT id, body FROM memories WHERE profile_id=?')
       .iterate(profile)) remember(row);
   } else {
     for (const row of await store.importIndex(profile)) remember(row);

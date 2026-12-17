@@ -57,13 +57,12 @@ test('the profile graph requires its owner and reflects saved links, status, edi
   assert.equal((await get(session)).status, 401);
 });
 
-test('SQLite pages remain stable after deleting the cursor and never read Stash bodies', t => {
+test('SQLite pages remain stable after deleting the cursor and omit note bodies', t => {
   const { store, work, save } = workspace(t);
   const ids = store.transaction(() => Array.from({ length: 301 }, () => save()).sort());
-  // Loading a body here would fail because there is no mounted Stash.
-  store.db.prepare("UPDATE memories SET stash_ref = 'unmounted' WHERE profile_id = ?").run(work);
   const first = store.graphPage(work);
   assert.equal(first.items.length, 150);
+  assert.ok(first.items.every(row => !('body' in row) && !('history' in row)));
   assert.equal(first.next, first.items.at(-1).id);
   store.deleteMemory(work, first.next);
   const second = store.graphPage(work, first.next);

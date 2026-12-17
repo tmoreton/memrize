@@ -8,7 +8,6 @@ import { join } from 'node:path';
 import { createApp } from '../src/http.js';
 import { Store } from '../src/store.js';
 import { token, digest, INVITE_MS } from '../src/security.js';
-import { agentScript } from '../src/agent-scripts.js';
 import { projectRequest, projectSetup, recallTestPrompt } from '../public/setup.js';
 
 test('project approval installs both native hook configurations and scopes actual MCP reads and writes to the linked checkout', { timeout: 45000 }, async t => {
@@ -40,9 +39,6 @@ test('project approval installs both native hook configurations and scopes actua
   await writeFile(join(repo, '.claude', 'settings.local.json'), JSON.stringify({ env: { EXISTING: 'ok' } }));
   const env = { ...process.env, HOME: dir, BROWSER: join(bin, 'browser'), CODEX_HOME: join(dir, '.codex'),
     CLAUDE_CONFIG_DIR: join(dir, '.claude'), PATH: bin + ':' + process.env.PATH };
-  env.STASH_DATA_ROOT = join(dir, 'stash-data');
-  env.STASH_CONTROL_ROOT = join(dir, 'control');
-  t.after(() => { try { execFileSync('stash', ['daemon','stop'], { env, stdio: 'ignore' }); } catch {} });
   await mkdir(env.CLAUDE_CONFIG_DIR);
   await writeFile(join(env.CLAUDE_CONFIG_DIR, 'settings.json'), JSON.stringify({ language: 'English' }));
   const { command, prompt } = projectSetup(user.id, work.id, origin);
@@ -97,34 +93,38 @@ test('project approval installs both native hook configurations and scopes actua
   assert.equal(store.grants(user.id).length, 2);
   const settings = JSON.parse(await readFile(join(env.CODEX_HOME, 'hooks.json'), 'utf8'));
   assert.equal(settings.hooks.UserPromptSubmit.length, 1);
-  if (process.env.MEMRIZE_REQUIRE_NATIVE_TEST) {
-    assert.match(rerun, /Codex Stash mount: memrize-[a-f0-9]+/u);
-    assert.match(rerun, /Claude Code Stash mount: memrize-[a-f0-9]+/u);
-    assert.equal(settings.hooks.SessionStart.length, 1);
-    const otherProject = join(dir, 'single-agent');
-    await mkdir(otherProject);
-    const bindingRoot = join(dir, '.memrize', 'projects');
-    const binding = JSON.parse(await readFile(join(bindingRoot, (await readdir(bindingRoot)).find(n => n.endsWith('.json'))), 'utf8'));
-    const helper = (await agentScript('stash-client.py', origin)).split('if __name__ == "__main__":')[0];
-    const script = helper + '\nprint(stash_mount(json.load(sys.stdin),sys.argv[1],["codex"]))';
-    const native = spawn('python3', ['-I', '-c', script, otherProject], { env });
-    const done = once(native, 'close');
-    let error = '';
-    native.stderr.on('data', chunk => { error += chunk; });
-    native.stdin.end(JSON.stringify(binding.agents.codex));
-    assert.equal((await done)[0], 0, error);
-    assert.match(await readFile(join(otherProject, '.codex', 'config.toml'), 'utf8'), /stash/u);
-    assert.match(await readFile(join(otherProject, 'AGENTS.md'), 'utf8'), /BEGIN strands-stash/u);
+  assert.equal(settings.hooks.SessionStart.length, 1);
+  const bindingRoot = join(dir, '.memrize', 'projects');
+  const bindingPath = join(bindingRoot, (await readdir(bindingRoot)).find(n => n.endsWith('.json')));
+  const binding = JSON.parse(await readFile(bindingPath, 'utf8'));
+  assert.equal(binding.agents.codex.promptFilter, true);
+  assert.equal(binding.agents.codex.mount, undefined);
+  assert.deepEqual((await readdir(repo)).sort(), ['.claude', '.git']);
+  async function tool(args, input = {}, cwd = repo, expected = 0) {
+    const child = spawn('python3', ['-I', join(dir, '.memrize', 'project.py'), ...args], { env, cwd });
+    const done = once(child, 'close');
+    child.stdin.end(JSON.stringify(input));
+    let out = '';
+    for await (const data of child.stdout) out += data;
+    assert.equal((await done)[0], expected);
+    return out ? JSON.parse(out) : null;
   }
+  const readerTools = await tool(['tools', 'codex']);
+  assert.ok(readerTools.some(t => t.name === 'get_context'));
+  assert.ok(!readerTools.some(t => t.name === 'remember'));
+  assert.equal(await tool(['call', 'codex', 'remember'], {}, repo, 1), null);
+  assert.equal(await tool(['tools', 'codex'], {}, unrelated, 1), null);
+  const start = await tool(['hook', 'claude'], { cwd: repo, hook_event_name: 'SessionStart' });
+  assert.match(start.hookSpecificOutput.additionalContext, /project.py tools claude/u);
   const localSettings = JSON.parse(await readFile(join(repo, '.claude', 'settings.local.json'), 'utf8'));
   assert.deepEqual(localSettings.env, { EXISTING: 'ok', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' });
-  async function hook(agent, prompt, cwd = repo) {
+  async function hook(agent, prompt, cwd = repo, session_id) {
     const config = agent === 'codex' ? join(env.CODEX_HOME, 'hooks.json') : join(env.CLAUDE_CONFIG_DIR, 'settings.json');
     const settings = JSON.parse(await readFile(config, 'utf8'));
     if (agent === 'claude') assert.equal(settings.language, 'English');
     const child = spawn('/bin/sh', ['-c', settings.hooks.UserPromptSubmit[0].hooks[0].command], { env, cwd });
     const done = once(child, 'close');
-    child.stdin.end(JSON.stringify({ cwd, prompt, hook_event_name: 'UserPromptSubmit' }));
+    child.stdin.end(JSON.stringify({ cwd, prompt, session_id, hook_event_name: 'UserPromptSubmit' }));
     let out = '';
     for await (const data of child.stdout) out += data;
     assert.equal((await done)[0], 0);
@@ -146,6 +146,8 @@ test('project approval installs both native hook configurations and scopes actua
   assert.match(await hook('codex', 'Remember that we ship on Tuesday.'), /read only/u);
   const hits = store.listMemories(work.id, { query: 'pnpm', limit: 2, offset: 0 }).items;
   assert.equal(hits.length, 1);
+  const result = await tool(['call', 'codex', 'get_context'], { query: 'pnpm' });
+  assert.equal(result.results[0].id, hits[0].id);
   const readerId = req.agents.find(a => a.client === 'codex').id;
   assert.equal(await hook('codex', recallTestPrompt(hits[0].id, 'Other client')), '');
   assert.match(await hook('codex', recallTestPrompt(hits[0].id, work.name)), /We use pnpm for this project/u);
@@ -189,6 +191,9 @@ test('project approval installs both native hook configurations and scopes actua
   }
   const dependency = { from: decision.id, to: prerequisite.id, type: 'depends_on' };
   await changeGraph({ action: 'link', ...dependency });
+  const loose = store.createMemory(work.id, { title: 'Autumn holidays', body: 'This should stay out of automatic context.', kind: 'Note' },
+    'user', user.email, Date.now());
+  await changeGraph({ action: 'link', from: decision.id, to: loose.id, type: 'related_to' });
   const linked = await hook('codex', 'cedar badges');
   const project = JSON.parse(linked.slice(linked.indexOf('{')));
   assert.equal(project.profile, work.name);
@@ -196,6 +201,38 @@ test('project approval installs both native hook configurations and scopes actua
   assert.equal(project.notes[1].excerpt, prerequisite.body);
   assert.deepEqual(project.links, [dependency]);
   assert.equal(await hook('codex', 'cedar badges', unrelated), '');
+  const turn = (prompt, cwd = repo, agent = 'codex', session = 'turns') => hook(agent, prompt, cwd, session);
+  const reset = /Ignore earlier Memrize context.*No saved notes apply/u;
+  const match = await turn('cedar badges');
+  assert.match(match, /only for the current turn/u);
+  assert.match(match, /building six/u);
+  const markerDir = join(dir, '.memrize', 'context');
+  const [marker] = await readdir(markerDir);
+  assert.match(marker, /^[a-f0-9]{64}$/u);
+  assert.equal((await readFile(join(markerDir, marker))).length, 0);
+  const miss = 'Which planets have icy moons?';
+  assert.equal(await turn(miss, repo, 'claude'), '');
+  assert.equal(await turn(miss, repo, 'codex', 'other-session'), '');
+  const changed = await turn('How should I install dependencies here?');
+  assert.match(changed, /yarn/u);
+  assert.doesNotMatch(changed, /cedar|building six/u);
+  const cleared = await turn(miss);
+  assert.match(cleared, reset);
+  assert.doesNotMatch(cleared, /yarn|cedar|Work/u);
+  assert.equal(await turn(miss), '');
+  assert.deepEqual(await readdir(markerDir), []);
+  for (const [prompt, cwd] of [['API key is private'], ['cedar badges', unrelated], ['/clear'], ['cedar\nbadges']]) {
+    assert.match(await turn('cedar badges'), /building six/u);
+    assert.match(await turn(prompt, cwd), reset);
+  }
+  const long = store.createMemory(work.id, { title: 'Cooking', body: 'Apricot '.repeat(480) + 'Marmalade recipes use citrus.', kind: 'Note' },
+    'user', user.email, Date.now());
+  const limited = await turn('Marmalade recipes');
+  assert.match(limited, /Marmalade recipes use citrus/u);
+  assert.ok(limited.length < 2200);
+  assert.ok(store.deleteMemory(work.id, long.id));
+  assert.match(await turn('Marmalade recipes'), reset);
+  assert.match(await turn('cedar badges'), /building six/u);
   async function checkInactive(status) {
     assert.equal(await hook('codex', 'cedar badges'), '');
     const message = await hook('claude', instruction);
@@ -206,13 +243,27 @@ test('project approval installs both native hook configurations and scopes actua
     assert.equal(store.memory(work.id, decision.id).status, status);
   }
   await changeGraph({ action: 'status', status: 'archived' });
+  assert.match(await turn('cedar badges'), reset);
   await checkInactive('archived');
   await changeGraph({ action: 'status', status: 'active' });
   const replacement = store.createMemory(work.id, { title: 'Updated schedule', body: 'Use monthly rotations.', kind: 'Workflow' },
     'user', user.email, Date.now());
   await changeGraph({ action: 'link', from: replacement.id, to: decision.id, type: 'supersedes' });
   await checkInactive('superseded');
+  assert.match(await turn('How should I install dependencies here?'), /yarn/u);
+  // A prior client attachment with a live grant must be revoked before relinking.
+  binding.agents.codex.mount = 'prior-attachment';
+  await writeFile(bindingPath, JSON.stringify(binding));
+  const upgrade = spawn('sh', ['-c', command], { env, cwd: repo });
+  const exited = once(upgrade, 'close');
+  let warning = '';
+  for await (const chunk of upgrade.stderr) warning += chunk;
+  assert.equal((await exited)[0], 1);
+  assert.match(warning, /Revoke the previous mounted project connection/u);
+  assert.equal(store.grants(user.id).length, 2);
   store.revokeGrant(user.id, req.agents.find(a => a.client === 'codex').id, Date.now());
+  assert.match(await turn('How should I install dependencies here?'), reset);
   assert.equal(await hook('codex', 'How should I install dependencies here?'), '');
+  assert.equal(await tool(['tools', 'codex'], {}, repo, 1), null);
   assert.equal((await approve({ ...body, agents: body.agents.filter(a => a.client === 'codex') })).status, 409);
 });

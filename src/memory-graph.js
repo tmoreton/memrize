@@ -212,7 +212,7 @@ async function resumeProject(store, profile, { projectName, projectId, query, li
 
 // Rank inside an explicit project before applying the result limit. The
 // same membership boundary applies to every subsequent graph lookup.
-async function recall(store, profile, { query = '', limit, projectId, ids }, { graph, full }) {
+async function recall(store, profile, { query = '', limit, projectId, ids, forPrompt }, { graph, full }) {
   const historical = isHistoricalQuery(query);
   const visible = row => row && recallEligible(row, historical);
   const scope = projectId ? await projectMembers(store, profile, projectId, ids) : null;
@@ -225,14 +225,21 @@ async function recall(store, profile, { query = '', limit, projectId, ids }, { g
   const direct = scope ?? await rowsById(store, profile, items.slice(0, full ? limit : count).map(row => row.id));
   const roots = items.slice(0, count).map(item => direct.get(item.id)).filter(visible);
   if (!graph || limit === 1) return { results: roots, links: [] };
-  const neighbors = scope ?? await rowsById(store, profile, roots.flatMap(neighborIds).filter(id => !direct.has(id)));
+  // Automatic context follows explanations and prerequisites of a match,
+  // never every related note or every project that shares a prerequisite.
+  const matches = forPrompt && new Set(items.map(row => row.id));
+  const edges = roots.flatMap(row => (row.links ?? []).filter(edge =>
+    !forPrompt || edge.type === 'contradicts' ||
+    (edge.from === row.id && ['decided_because', 'depends_on'].includes(edge.type)) ||
+    (matches.has(edge.from) && matches.has(edge.to))));
+  const neighbors = scope ?? await rowsById(store, profile, edges.flatMap(e => [e.from, e.to]).filter(id => !direct.has(id)));
   const selected = new Map();
   const links = [];
   const add = row => {
     if (visible(row) && selected.size < limit && !selected.has(row.id)) selected.set(row.id, row);
   };
   for (const root of roots) add(root);
-  const edges = roots.flatMap(row => row.links ?? []).sort((a, b) => {
+  edges.sort((a, b) => {
     const priority = type => ['contradicts', 'supersedes', 'decided_because', 'depends_on', 'part_of', 'related_to'].indexOf(type);
     return priority(a.type) - priority(b.type);
   });

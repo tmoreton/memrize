@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { agentScript } from '../src/agent-scripts.js';
 const origin = new URL(process.argv[2]).origin;
 async function check(path, status, method = 'GET') {
   const response = await fetch(origin + path, { method, redirect: 'manual', signal: AbortSignal.timeout(15000) });
@@ -180,6 +181,9 @@ const metadata = await (await check('/.well-known/oauth-protected-resource/mcp',
 assert.equal(metadata.resource, origin + '/mcp');
 const source = Buffer.from(await (await check('/download/memeriz.zip', 200)).arrayBuffer());
 if (process.env.MEMRIZE_EXPECTED_SOURCE_SHA256 !== undefined) {
+  const helperDigest = text => createHash('sha256').update(text).digest('hex');
+  assert.equal(helperDigest(projectInstaller), helperDigest(await agentScript('project.py', origin)),
+    'Live project hook differs from the tested release');
   assert.equal(createHash('sha256').update(source).digest('hex'), process.env.MEMRIZE_EXPECTED_SOURCE_SHA256,
     'Live source download differs from the packaged release');
 }

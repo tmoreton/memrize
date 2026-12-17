@@ -17,7 +17,7 @@ import { agentScript } from './agent-scripts.js';
 import { agentClientNames, validSessionMode } from '../public/setup.js';
 import { servePublicPage } from './public-pages.js';
 import { siteOrigin } from './public-metadata.js';
-import { importStashNote, stashNoteInput } from './stash-import.js';
+import { importMarkdownNote, markdownNoteInput } from './markdown-import.js';
 import { changeGraph, importGraph, projectContext, relatedMemories } from './memory-graph.js';
 import { EmailLinkError } from './email-links.js';
 import { createServer } from 'node:http';
@@ -931,9 +931,9 @@ export function createApp(defaultStore, { hosted } = {}) {
           }
           throw new HttpError(409, 'The sample changed. Try again.');
         }
-        if (parts[3] === 'import-stash' && parts.length === 4 && method === 'POST') {
-          const note = parse(stashNoteInput, await readJson(request));
-          return send(response, 200, { status: await importStashNote(store, profileId, note, user.email, now) });
+        if (parts[3] === 'import-markdown' && parts.length === 4 && method === 'POST') {
+          const note = parse(markdownNoteInput, await readJson(request));
+          return send(response, 200, { status: await importMarkdownNote(store, profileId, note, user.email, now) });
         }
         if (parts[3] === 'import' && parts.length === 4 && method === 'POST') {
           const { memories, preview, mapping } = parse(z.strictObject({ preview: z.boolean(), mapping: z.boolean().optional(), memories: z.array(memoryInput).min(1).max(25) }),

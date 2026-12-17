@@ -44,7 +44,7 @@ export function privateFilePrompt(client, name, filename) {
     ? `Merge an entry named ${name} into the Codex user config. Set its url to the file’s url and its http_headers.Authorization to "Bearer " followed by the token. Preserve other settings.`
     : client === 'claude'
       ? `Configure Claude Code at user scope. In the local script, construct {type: "http", url, headers: {Authorization: "Bearer " + token}} from the file. Invoke claude with the arguments ["mcp", "add-json", "${name}", JSON.stringify(config), "--scope", "user"] using a child process with shell expansion disabled. Reuse an existing matching entry.`
-      : `Configure the current MCP client with the file’s url using Streamable HTTP and a bearer token in its private credential settings. For Strands Stash, if the Memrize source is installed, run npm run stash:connect -- with the private file path and the selected project directory as separate arguments. This attaches the profile using Stash and verifies search_memory.`;
+      : `Configure the current MCP client with the file’s url using Streamable HTTP and a bearer token in its private credential settings.`;
   return `Connect my agent to memrize.ai on this computer using the private file ${filename} that I just downloaded. Look in Downloads or ask me for its location. Read its JSON fields url and token within a local script, keeping the token out of chat, command output and project files. ${config} Verify that the server offers search_memory, and tell me if I need to restart the client.`;
 }
 

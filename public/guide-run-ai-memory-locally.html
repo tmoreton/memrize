@@ -17,7 +17,7 @@
       <header class="guide-intro">
         <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
         <h1>Can I run a memory workspace locally for my AI agents?</h1>
-        <p>Yes. Use Docker on Windows, macOS or Linux with an x64 or ARM64 processor. Native installs also work on Apple silicon macOS and x64/ARM64 Linux with glibc. The workspace listens on your computer’s loopback interface and stores your notes on disk. When a connected agent recalls a note, it receives that note’s contents for use in the conversation.</p>
+        <p>Yes. Use Docker on Windows, macOS or Linux with an x64 or ARM64 processor. You can also run the workspace directly with Node.js 22.13 or later. The workspace listens on your computer’s loopback interface and stores your notes on disk. When a connected agent recalls a note, it receives that note’s contents for use in the conversation.</p>
       </header>
       <nav class="guide-contents" aria-label="On this page">
         <details open>
@@ -33,12 +33,7 @@
         <section class="guide-section">
           <h2 id="install" tabindex="-1">Start the workspace</h2>
           <p>Choose one option below. Replace <code>you@example.com</code> with your email and keep the invitation private.</p>
-          <h3>With npx from GitHub</h3>
-          <p>On supported Macs and Linux computers with Node.js 22.13 or later, run the <a href="https://github.com/tmoreton/memrize/releases/tag/v0.1.0">versioned npm package</a> directly. This launcher saves your workspace in <code>~/.memrize</code>.</p>
-          <pre tabindex="0" aria-label="Run the npm package from GitHub"><code>package_url=https://github.com/tmoreton/memrize/releases/download/v0.1.0/memrize-0.1.0.tgz
-npx "$package_url" init you@example.com
-npx "$package_url" start</code></pre>
-          <p>For the Docker and source options below, <a href="{{downloadUrl}}" download>download the source ZIP</a>.</p>
+          <p><a href="{{downloadUrl}}" download>Download the source ZIP</a> for the current SQLite version. Before upgrading an existing workspace, stop it and back up the entire data directory or Docker volume. Keep the original note directory beside its database during the first start.</p>
           <h3>With Docker</h3>
           <p>Use Docker Desktop with Linux containers or Docker Engine with Compose. Extract the ZIP and open a terminal in the folder with <code>compose.yaml</code>.</p>
           <pre tabindex="0" aria-label="Docker setup commands"><code>docker compose up -d --build
@@ -50,6 +45,11 @@ cd memeriz
 npm ci
 npm run invite -- you@example.com
 npm start</code></pre>
+          <h3>With npx</h3>
+          <p>On macOS or Linux with Node.js 22.13 or later, build the launcher in the extracted source folder. Keep the package for later starts. The launcher stores your workspace in <code>~/.memrize</code>.</p>
+          <pre tabindex="0" aria-label="Build and run the local npm package"><code>sh scripts/package-npm.sh "$HOME/memrize.tgz"
+npx "file:$HOME/memrize.tgz" init you@example.com
+npx "file:$HOME/memrize.tgz" start</code></pre>
           <p>Open the one-time invitation URL printed in Terminal and choose a local password. Keep the server running while you use the workspace. For later visits, open <code>http://127.0.0.1:4317</code> on this computer.</p>
         </section>
         <section class="guide-section">
@@ -64,13 +64,13 @@ npm start</code></pre>
         <section class="guide-section">
           <h2 id="backup" tabindex="-1">Back up the workspace</h2>
           <p>For a portable profile backup, open <strong>Import / export → Backup / restore</strong>. Choose whether to encrypt the archive with a passphrase. Store the backup in a private location. For a complete Docker installation backup, stop the service and back up the <code>workspace-data</code> volume.</p>
-          <p>For a native installation, stop the local server. Back up the SQLite file together with its note directory and the skill directory if present. The npx launcher puts all three in <code>~/.memrize</code>. These are the default paths for a source installation.</p>
+          <p>For a native installation, stop the local server. Back up the SQLite file with any journal files and the skill directory if present. The npx launcher saves these in <code>~/.memrize</code>. These are the default paths for a source installation.</p>
           <ul>
-            <li><code>.data/memory.sqlite</code> stores accounts, permissions and the index of memories.</li>
-            <li><code>.data/memory.sqlite.stash/</code> stores the note text.</li>
+            <li><code>.data/memory.sqlite</code> stores Markdown, previous versions, the search index, accounts and permissions.</li>
+            <li><code>.data/memory.sqlite.stash/</code> is needed only for the first upgrade from older releases. The upgrade leaves the original files untouched. Keep them private as a backup.</li>
             <li><code>.data/memory.sqlite.skills/</code> appears when you save a skill and stores its files.</li>
           </ul>
-          <p>Restart the server with <code>npm start</code> when the copy finishes. To test a restore in a separate folder, keep the SQLite file and its sibling directories together. From the source directory, start a second workspace using the restored database and a different port.</p>
+          <p>Restart the server with <code>npm start</code> when the copy finishes. To test a restore in a separate folder, keep the SQLite file and its supporting files together. From the source directory, start a second workspace using the restored database and a different port.</p>
           <pre tabindex="0" aria-label="Test a restored workspace"><code>MEMORY_DB="/path/to/restored/memory.sqlite" PORT=4318 npm start</code></pre>
           <p>Replace the example path with the path to your copy. Open <code>http://127.0.0.1:4318</code>, sign in, and check an existing note. Save a new test note in the restored workspace and confirm that the original workspace still shows only its own notes.</p>
         </section>

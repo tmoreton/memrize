@@ -1,6 +1,6 @@
 # memrize.ai
 
-The local release uses native Strands Stash notes. The hosted release uses DynamoDB for current bodies, history and profile-scoped vector search. The dashboard retains profile-scoped access, versioned edits, import and export. Skills use the same bundle format locally and on S3. See [storage and costs](docs/storage.md) and [agent setup](docs/agents.md).
+Local workspaces store Markdown and revision history in SQLite. Project hooks select fresh context for each prompt. The hosted release uses DynamoDB for current bodies, history and profile-scoped vector search. The dashboard retains profile-scoped access, versioned edits, import and export. Skills use the same bundle format locally and on S3. See [storage and costs](docs/storage.md) and [agent setup](docs/agents.md).
 
 ## Rollout
 

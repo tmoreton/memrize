@@ -53,8 +53,7 @@ function summary({ id, deletedAt, expiresAt, memory }) {
 // live content. Restores independently check the deadline on every write.
 export async function pruneTrash(store, profile) {
   if (store.db) {
-    const removed = store.db.prepare('DELETE FROM memory_trash WHERE profile_id = ? AND expires <= ?').run(profile, Date.now());
-    if (removed.changes) store.collectNotes(profile);
+    store.db.prepare('DELETE FROM memory_trash WHERE profile_id = ? AND expires <= ?').run(profile, Date.now());
     return;
   }
   const start = prefix(profile);
@@ -108,7 +107,7 @@ function reconnect({ memory, neighbors }, rows) {
 }
 
 function localChange(store, profile, action, id) {
-  const result = store.transaction(() => {
+  return store.transaction(() => {
     const row = store.db.prepare('DELETE FROM memory_trash WHERE profile_id = ? AND id = ? AND expires > ? RETURNING entry')
       .get(profile, id, Date.now());
     if (!row) throw missing();
@@ -118,14 +117,12 @@ function localChange(store, profile, action, id) {
     if (store.memory(profile, m.id)) throw changed();
     const { graph, updates, skipped } = reconnect(entry, store.metadataRows(profile, neighborIds(m)));
     store.db.prepare(`INSERT INTO memories
-      (id, profile_id, title, body, kind, source, source_label, created_at, updated_at, version, stash_ref, history, edited_by, graph)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(m.id, profile, m.title, m.body, m.kind, m.source,
-      m.source_label, m.createdAt, m.updated_at, m.version, m.stash_ref, m.history, m.edited_by, JSON.stringify(graph));
+      (id, profile_id, title, body, kind, source, source_label, created_at, updated_at, version, history, edited_by, graph)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(m.id, profile, m.title, m.body, m.kind, m.source,
+      m.source_label, m.createdAt, m.updated_at, m.version, m.history, m.edited_by, JSON.stringify(graph));
     store.writeGraph(profile, updates);
     return { restored: m.id, skipped };
   });
-  if (action === 'purge') store.collectNotes(profile);
-  return result;
 }
 
 export async function changeTrash(store, profile, { action, days, id }) {

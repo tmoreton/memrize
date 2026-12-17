@@ -116,7 +116,7 @@ try {
   }
   const seededAt = Date.now();
   const config = await api('/config');
-  const readerTools = ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', ...(config.skills ? ['list_skills', 'get_skill'] : [])];
+  const readerTools = ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', 'get_context', ...(config.skills ? ['list_skills', 'get_skill'] : [])];
   assert.deepEqual((await reader.listTools()).tools.map(t => t.name).sort(), readerTools.sort());
   const input = { title: 'My dogs name is Jack', body: 'Initial content.', kind: 'Fact' };
   const added = await writer.callTool({ name: 'remember', arguments: input });
@@ -229,6 +229,10 @@ try {
   assert.equal((await other.callTool({ name: 'get_related_memories', arguments: { id } })).isError, true);
   const project = await reader.callTool({ name: 'get_project_context', arguments: { query: sample.question } });
   assert.deepEqual(project.structuredContent.links, [edge]);
+  const promptContext = async query => (await reader.callTool({ name: 'get_context',
+    arguments: { query, project: true, forPrompt: true } })).structuredContent;
+  assert.deepEqual((await promptContext(input.title)).links, [edge]);
+  assert.deepEqual((await promptContext(sample.question)).results.map(note => note.id), [sample.id]);
   assert.deepEqual((await api(path + '/export')).items.find(m => m.id === id).links, [edge]);
   await api(graphPath, 'POST', { action: 'unlink', ...edge });
   await api(graphPath, 'POST', { action: 'status', status: 'archived' });

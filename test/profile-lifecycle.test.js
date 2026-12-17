@@ -12,6 +12,8 @@ import { removeMemory, changeTrash, listTrash, pruneTrash } from '../src/trash.j
 import { changeGraph } from '../src/memory-graph.js';
 import { library } from '../src/files.js';
 import { accountStorage } from '../src/file-storage.js';
+import { importMarkdownNote } from '../src/markdown-import.js';
+import { stableId } from '../src/workspace-records.js';
 
 const note = { kind: 'Fact', title: 'Editor', body: 'Prefer dark mode.' };
 const stamp = ({ version, createdAt, graphVersion = 0 }) => ({ version, createdAt, graphVersion });
@@ -65,6 +67,22 @@ async function exercise(store, user) {
   assert.equal((await listTrash(store, id)).items.length, 0);
 
   const files = library(store, id);
+  const md = { source: 'mac', path: 'plans/weekly.md', body: '# Weekly plan\nBoard games' };
+  const read = (body, profile = id) => importMarkdownNote(store, profile, { ...md, body }, 'Owner', now);
+  assert.equal(await read(md.body), 'added');
+  assert.equal(await read(md.body), 'unchanged');
+  assert.equal(await read('Revised weekly plan'), 'updated');
+  const imported = stableId(['markdown-note', id, md.source, md.path]);
+  assert.equal((await store.history(id, imported))[1].body, md.body);
+  assert.ok(!await store.memory(other.id, imported));
+  assert.equal(await store.deleteMemory(id, imported), true);
+  assert.equal(await read('Restore weekly plan'), 'preserved');
+  const legacy = stableId(['stash-note', id, md.source, 'previous.md']);
+  if (!store.db) {
+    const cursor = store.put('STASH_IMPORT#' + id + '#' + legacy, { digest: 'older', version: 1 });
+    assert.ok(await store.transact([cursor]));
+    assert.equal(await importMarkdownNote(store, id, { ...md, path: 'previous.md' }, 'Owner', now), 'preserved');
+  }
   await files.saveFile({ name: 'example.txt', data: Buffer.from('hello').toString('base64') });
   await files.beginUpload({ name: 'pending.txt', size: 3 });
   const params = { label: 'Assistant', permission: 'read' };
@@ -92,6 +110,7 @@ async function exercise(store, user) {
   while (!(await manage(deletion)).done) assert.ok(++passes < 10);
   assert.ok(!await list());
   assert.ok(!await current(b));
+  assert.ok(!await store.markdownCursor(id, imported, legacy));
   assert.ok(!(await authorized())?.profileId);
   if (store.db) {
     const replay = [{ ...params, id: grant.id, hash: 'hash' }];

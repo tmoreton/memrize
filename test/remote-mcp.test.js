@@ -334,7 +334,7 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   const personalConnection = await add('Home Claude', personal);
   assert.notEqual(workConnection.key, personalConnection.key);
   const tokenGrant = await request(path, { method: 'POST', browser,
-    body: { profileId: work, label: 'Stash', permission: 'edit', authentication: 'token' } });
+    body: { profileId: work, label: 'External', permission: 'edit', authentication: 'token' } });
   assert.equal(tokenGrant.status, 201);
   const call = (token, connectionKey) => request('/mcp', { token, connectionKey, method: 'POST',
     body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} } });

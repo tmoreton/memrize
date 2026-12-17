@@ -137,7 +137,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     }
   }
 
-  const agents = [['codex', 'Codex'], ['claude', 'Claude Code'], ['token', 'Other MCP client / Stash']];
+  const agents = [['codex', 'Codex'], ['claude', 'Claude Code'], ['token', 'Other MCP client']];
   const connectionTypes = [['project', 'Coding project · Codex or Claude Code'], ['chatgpt', 'ChatGPT desktop'], ...agents.map(([id, label]) => [id, id === 'token' ? label : label + ' · device-wide'])];
 
   function setupMethods(prompt, ...manualControls) {

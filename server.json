@@ -16,7 +16,7 @@
       "headers": [
         {
           "name": "Authorization",
-          "description": "Paste the full Bearer value from Agent connections → Other MCP client / Stash → Manual setup.",
+          "description": "Paste the full Bearer value from Agent connections → Other MCP client → Manual setup.",
           "isRequired": true,
           "isSecret": true
         }

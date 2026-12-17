@@ -7,7 +7,7 @@ import { organizerDialog } from './organizer.js';
 import { profileTools } from './profiles.js';
 import { sourceDialog } from './sources.js';
 import { skillRows, skillFromText, skillFromFolder, encodeSkillText, decodeSkillFile } from './skill-bundle.js';
-import { sameCaption, splitSources, titleFromBody } from './memory-text.js';
+import { markdownPath, sameCaption, splitSources, titleFromBody } from './memory-text.js';
 import { statuses, memoryGraph, profileExport, planImport, importRelationships } from './memory-graph.js';
 import { memoryMap } from './memory-map.js';
 import { mapOverview, mapSources } from './map-overview.js';
@@ -961,34 +961,37 @@ $('#import-history').addEventListener('click', () => {
     refresh: () => { if (profile.id === app.profileId) return refreshList(); } });
   activeDialog.cleanup = cleanup;
 });
-$('#import-stash').addEventListener('click', () => {
+$('#import-markdown').addEventListener('click', () => {
   $('#file-menu').open = false;
   const profile = currentProfile();
   const folder = element('input', { type: 'file', webkitdirectory: '', multiple: '', required: '' });
-  const mount = input('mount', '', { maxlength: '120', placeholder: 'e.g. work-laptop' });
+  const source = input('source', '', { maxlength: '120', placeholder: 'e.g. work-laptop' });
   let notes = [];
   const status = element('p', { role: 'status' });
   folder.addEventListener('change', () => {
-    notes = Array.from(folder.files, file => {
-      const [root, local, memories, ...parts] = file.webkitRelativePath.split('/');
-      const path = parts.join('/');
-      return local === 'local' && memories === 'memories' && /^(?:[\w-][\w.-]*\/)?[\w-][\w.-]*\.md$/u.test(path) &&
-        !/^memrize-[\da-f-]{36}\.md$/u.test(path) ? { file, path, root } : null;
-    }).filter(Boolean);
-    if (!mount.value && notes.length) mount.value = notes[0].root;
-    status.textContent = notes.length ? notes.length + ' Stash notes found.' : 'Choose the mount folder containing local/memories.';
+    const files = Array.from(folder.files);
+    const root = files[0]?.webkitRelativePath.split('/')[0];
+    // Keep old directory imports scoped to their notes and preserve their relative paths.
+    const prefix = files.some(file => file.webkitRelativePath.startsWith(root + '/local/memories/'))
+      ? root + '/local/memories/' : root + '/';
+    notes = files.filter(file => file.webkitRelativePath.startsWith(prefix))
+      .map(file => ({ file, path: file.webkitRelativePath.slice(prefix.length) }))
+      .filter(note => markdownPath(note.path));
+    source.value = root ?? '';
+    status.textContent = notes.length ? notes.length + ' Markdown files in ' + prefix : 'Choose a folder containing .md files.';
   });
-  dialog({ title: 'Import Stash notes', description: 'Choose a Stash mount for ' + profile.name + '. Reuse its source name to pick up edits later.',
-    controls: [field('Mount folder', folder), field('Source name', mount), status], action: 'Import',
+  dialog({ title: 'Import Markdown folder', description: 'Import .md files and subfolders into ' + profile.name +
+      '. Reuse the source name to pick up later changes. Your edits and deletions here are preserved.',
+    controls: [field('Notes folder', folder), field('Source name', source), status], action: 'Import',
     submit: async () => {
-      if (!notes.length || !mount.value.trim()) throw new Error('Choose a mount containing notes and give it a source name.');
+      if (!notes.length || !source.value.trim()) throw new Error('Choose a folder containing notes and give it a source name.');
       const counts = { added: 0, updated: 0, unchanged: 0, preserved: 0 };
       const failures = [];
       for (const { file, path } of notes) {
         if (file.size > 16000) { failures.push(path); continue; }
         const body = await file.text();
         if (!body.trim() || body.trim().length > 4000) { failures.push(path); continue; }
-        const result = await api('/profiles/' + profile.id + '/import-stash', 'POST', { mount: mount.value.trim(), path, body });
+        const result = await api('/profiles/' + profile.id + '/import-markdown', 'POST', { source: source.value.trim(), path, body });
         counts[result.status]++;
       }
       if (app.profileId === profile.id) await refreshList();

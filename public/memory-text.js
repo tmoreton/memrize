@@ -31,3 +31,12 @@ export function splitSources(body) {
   }
   return { text: body.slice(0, block.index).trimEnd(), sources };
 }
+
+// Keep the folder picker and the import endpoint on the same path rules.
+// Private revision files belong to the database upgrade, never a bulk import.
+export function markdownPath(path) {
+  const parts = path.split('/');
+  return path.length <= 300 && parts.every(part => part.trim() && !part.trimStart().startsWith('.')) &&
+    !/[\\\p{Cc}\p{Cf}]/u.test(path) && /\.md$/iu.test(path) &&
+    !/^memrize-[\da-f-]{36}\.md$/iu.test(parts.at(-1));
+}

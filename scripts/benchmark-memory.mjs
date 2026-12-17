@@ -9,7 +9,6 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { getEncoding } from 'js-tiktoken';
 import { createApp } from '../src/http.js';
 import { digest, token } from '../src/security.js';
-import { StashNotes } from '../src/stash-notes.js';
 import { Store } from '../src/store.js';
 
 // Each question has a different answer in each profile. The optional final pair
@@ -193,7 +192,7 @@ async function evaluate(groups) {
   return cases;
 }
 
-function report(store, groups, samples, cases) {
+function report(groups, samples, cases) {
   function score(key) {
     const measured = cases.filter(item => key in item);
     return { count: measured.filter(item => item[key]).length, total: measured.length };
@@ -208,7 +207,7 @@ function report(store, groups, samples, cases) {
     recordedAt: new Date().toISOString(),
     environment: {
       node: process.version, platform: process.platform, arch: process.arch, cpu: cpus()[0]?.model,
-      storage: store.notes ? 'SQLite + Stash' : 'SQLite', transport: 'Streamable HTTP on loopback',
+      storage: 'SQLite', transport: 'Streamable HTTP on loopback',
     },
     corpus: {
       profiles: groups.length, decisionsPerProfile: decisions.length, distractorsPerProfile: distractors.length,
@@ -218,30 +217,23 @@ function report(store, groups, samples, cases) {
   };
 }
 
-async function benchmark(sqliteOnly) {
+async function benchmark() {
   const root = await mkdtemp(join(tmpdir(), 'memrize-benchmark-'));
   const clients = [];
-  let notes, store, server;
+  let store, server;
   try {
-    if (!sqliteOnly) notes = new StashNotes(join(root, 'stash'));
-    store = new Store(join(root, 'memory.sqlite'), notes);
+    store = new Store(join(root, 'memory.sqlite'));
     server = createApp(store).listen(0, '127.0.0.1');
     await once(server, 'listening');
     const endpoint = new URL('http://127.0.0.1:' + server.address().port + '/mcp');
     const groups = await seed(store, endpoint, clients);
     const samples = await measure(groups);
-    return report(store, groups, samples, await evaluate(groups));
+    return report(groups, samples, await evaluate(groups));
   } finally {
     await Promise.allSettled(clients.map(client => client.close()));
     if (server?.listening) await new Promise(resolve => server.close(resolve));
     store?.close();
-    try {
-      // A failed first save can leave a daemon running with no active mounts.
-      if (notes) notes.run(['daemon', 'stop']);
-    } finally {
-      if (notes) await rm(notes.env.STASH_CONTROL_ROOT, { recursive: true, force: true });
-      await rm(root, { recursive: true, force: true });
-    }
+    await rm(root, { recursive: true, force: true });
   }
 }
 
@@ -251,15 +243,15 @@ if (args.length && (args.length !== 1 || args[0] !== '--sqlite')) {
   process.exitCode = 1;
 } else {
   try {
-    const report = await benchmark(args.includes('--sqlite'));
+    const report = await benchmark();
     console.log(JSON.stringify(report, null, 2));
     const { handoffs, isolated, denied, replacements, stale, history } = report.metrics;
     if (stale.count || [handoffs, isolated, denied, replacements, history].some(m => m.count !== m.total)) {
       process.exitCode = 1;
     }
   } catch (error) {
-    // Never print SDK request details or local Stash paths.
-    console.error('Benchmark failed (' + error.name + '). Check npm ci and loopback access. Use --sqlite without native Stash.');
+    // Never print SDK request details.
+    console.error('Benchmark failed (' + error.name + '). Check npm ci and loopback access.');
     process.exitCode = 1;
   }
 }

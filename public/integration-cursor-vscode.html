@@ -35,7 +35,7 @@
           <h2 id="prepare" tabindex="-1">Create a read-only connection for each editor</h2>
           <p>These settings apply across projects. Use a trial profile with one sample note. A connected agent can read every note in the profile, and a cloud model may receive the contents it retrieves.</p>
           <ol>
-            <li>In <a href="/app">your workspace</a>, open <strong>Agent connections → New connection → Other MCP client / Stash</strong>. Choose the trial profile, select <strong>Read only</strong> and name the connection after your editor.</li>
+            <li>In <a href="/app">your workspace</a>, open <strong>Agent connections → New connection → Other MCP client</strong>. Choose the trial profile, select <strong>Read only</strong> and name the connection after your editor.</li>
             <li>Select <strong>Create connection → Manual setup</strong>. Check the <strong>MCP URL</strong> against the example below. If it differs, replace the example URL with the one that issued the credential. A local address like <code>http://127.0.0.1:4317/mcp</code> requires the client and server to run on the same host.</li>
             <li>Use a secret manager to supply the entire <strong>Authorization header</strong> value, including <code>Bearer</code> and the space, as the environment variable for your editor. Keep the value out of JSON, shell history, chat and Git. Launch the editor with that variable available.</li>
           </ol>

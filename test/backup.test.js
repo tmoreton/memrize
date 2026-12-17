@@ -6,7 +6,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/store.js';
-import { StashNotes } from '../src/stash-notes.js';
 import { backupRoute } from '../src/backup.js';
 import { createApp } from '../src/http.js';
 import { digest, token } from '../src/security.js';
@@ -17,10 +16,9 @@ import { records } from '../src/file-storage.js';
 import { backupCheckpoint, createBackup, inspectBackup } from '../public/backup.js';
 import { checkBackup } from '../scripts/check-backup.mjs';
 
-async function fixture(t, native = false) {
+async function fixture(t) {
   const folder = await mkdtemp(join(tmpdir(), 'memrize-test-'));
-  const notes = native ? new StashNotes(join(folder, 'notes')) : null;
-  const store = new Store(':memory:', notes);
+  const store = new Store(':memory:');
   store.skills = new LocalSkills(folder);
   const session = token(), now = Date.now();
   store.initialInvite('backup@example.test', 'invite', now, now + 600000);
@@ -32,10 +30,6 @@ async function fixture(t, native = false) {
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
     store.close();
-    if (notes) {
-      notes.run(['daemon', 'stop']);
-      await rm(notes.env.STASH_CONTROL_ROOT, { recursive: true, force: true });
-    }
     await rm(folder, { recursive: true, force: true });
   });
   async function api(path, method, data, overrides) {
@@ -283,7 +277,7 @@ test('resume uses the exact profile, archive and committed cursor and rotates th
 });
 
 test('a failed checkpoint rolls back the restored notes and search index before retry', async t => {
-  const { api, profile, store, user } = await fixture(t, Boolean(process.env.MEMRIZE_REQUIRE_NATIVE_TEST));
+  const { api, profile, store, user } = await fixture(t);
   const first = store.createMemory(profile.id, input('Initial'), 'user', 'Owner', Date.now());
   store.editMemory(profile.id, first.id, { ...input('Updated'), version: 1 }, Date.now(), 'Editor');
   const archive = await createBackup(api, profile);

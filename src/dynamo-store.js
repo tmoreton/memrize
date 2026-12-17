@@ -607,11 +607,18 @@ export class DynamoStore {
     return items.map(item => ids.get(contentKey(item)) ?? null);
   }
 
-  stashCursor(profile, id) { return this.read('STASH_IMPORT#' + profile + '#' + id); }
+  async markdownCursor(profile, id, legacyId) {
+    const cursor = await this.read('MARKDOWN_IMPORT#' + profile + '#' + id);
+    if (cursor) return { ...cursor, id };
+    const legacy = await this.read('STASH_IMPORT#' + profile + '#' + legacyId);
+    return legacy && { ...legacy, id: legacyId, legacy: true };
+  }
 
-  async writeStashNote(profile, id, input, editor, now, digest, previous) {
+  async writeMarkdownNote(profile, id, input, editor, now, digest, previous) {
     const version = (previous?.version ?? 0) + 1;
-    const cursor = this.put('STASH_IMPORT#' + profile + '#' + id, { digest, version });
+    // Advance existing import cursors in place, including ones created before the upgrade.
+    const prefix = previous?.legacy ? 'STASH_IMPORT#' : 'MARKDOWN_IMPORT#';
+    const cursor = this.put(prefix + profile + '#' + id, { digest, version });
     if (previous) {
       cursor.Put.ConditionExpression = '#v = :previous';
       cursor.Put.ExpressionAttributeNames = { '#v': 'version' };

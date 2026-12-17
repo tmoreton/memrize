@@ -3,7 +3,6 @@ WORKDIR /workspace
 ENV NODE_ENV=production MEMORY_DB=/data/memory.sqlite MEMRIZE_CONTAINER=1
 COPY --chmod=644 package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
- && node -e "require.resolve('@strands-agents/stash-linux-' + process.arch + '-gnu/bin/stash')" \
  && mkdir /data && chown node:node /data
 COPY --chmod=755 src/ src/
 COPY --chmod=755 public/ public/

@@ -11,7 +11,7 @@ Use **Import / export → Backup / restore** in the Memories view. You can move 
 
 A backup includes all saved memory versions still in history, statuses, relationships, active files and all their revisions, available OCR text, retention settings, conversations and their message references, and every published skill version. The JSON and Markdown exports remain available for transferring notes alone.
 
-The archive excludes Trash, agent read history, sign-in credentials, grants, sharing permissions, remote connection details, external sync settings, team workspaces and activity logs. No search vectors, native Stash paths, or S3 keys are exported. Text or files containing credentials are copied as supplied. Protect them accordingly.
+The archive excludes Trash, agent read history, sign-in credentials, grants, sharing permissions, remote connection details, external sync settings, team workspaces and activity logs. No search vectors, local storage paths, or S3 keys are exported. Text or files containing credentials are copied as supplied. Protect them accordingly.
 
 ### Resume a download
 

@@ -107,7 +107,7 @@
         </section>
         <section class="guide-section">
           <h2 id="performance" tabindex="-1">What did a local search cost in time and tokens?</h2>
-          <p>We ran both MCP tests on <time datetime="2026-12-13">December 13, 2026</time> on the same Apple M4 with macOS, Node.js 24.14.1, SQLite and Stash. After one warm-up pass, each run timed ten rounds of 32 searches, one call at a time, over Streamable HTTP on loopback.</p>
+          <p>We ran both MCP tests on <time datetime="2026-12-13">December 13, 2026</time> on the same Apple M4 with macOS, Node.js 24.14.1, SQLite and Stash. The current version uses SQLite for both notes and search. After one warm-up pass, each run timed ten rounds of 32 searches, one call at a time, over Streamable HTTP on loopback.</p>
           <table class="guide-comparison benchmark-scores">
             <thead><tr><th scope="col">320 calls per run</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
             <tbody>
@@ -134,7 +134,7 @@ git checkout --detach 628476736d227adc7c340222db99f64ed6a767c3
 npm ci
 npm run --silent benchmark &gt; after.json
 node scripts/benchmark-queries.mjs &gt; questions-after.json</code></pre>
-          <p>For a SQLite-only MCP run without native Stash, use <code>npm run --silent benchmark -- --sqlite</code> at both revisions. The separate question script always uses SQLite. Check that the two question files have the same <code>digest</code> before comparing outcomes.</p>
+          <p>To test SQLite alone on these historical revisions, use <code>npm run --silent benchmark -- --sqlite</code> at both revisions. The separate question script always uses SQLite. Check that the two question files have the same <code>digest</code> before comparing outcomes.</p>
         </section>
         <a class="button primary article-action" href="/welcome#demo">Try a simulated handoff</a>
         <nav class="related-reading" aria-label="Related guides">

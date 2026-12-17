@@ -125,10 +125,6 @@ def connected(args):
             device = load(path)
             if args.target in (device.get("client"), "all", "strands"):
                 candidates.append(device)
-    for path in (home / "stash").glob("*/connection.json"):
-        info = load(path)
-        if info.get("profile") == args.profile:
-            candidates.append(dict(info, token=(path.parent / "token").read_text()))
     return [c for c in candidates if c.get("profile") == args.profile]
 
 

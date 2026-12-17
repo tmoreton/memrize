@@ -122,9 +122,7 @@ function restoreMemories(store, profile, items) {
     for (const row of rows) {
       check(!store.memory(profile, row.id), conflict, 409);
       store.createMemory(profile, row, row.source, row.sourceLabel, row.createdAt, row.id);
-      const versions = store.notes ? row.history.map(({ body, ...v }) =>
-        ({ ...v, stashRef: store.notes.save(profile, body, v.title) })) : row.history;
-      update.run(row.version, JSON.stringify(versions), row.editor, row.updatedAt, JSON.stringify({ status: row.status }), profile, row.id);
+      update.run(row.version, JSON.stringify(row.history), row.editor, row.updatedAt, JSON.stringify({ status: row.status }), profile, row.id);
     }
   } };
 }
@@ -287,14 +285,7 @@ export async function backupRoute(store, user, profile, input) {
     if (part.type === 'skill' && !await store.skills.get(user.id, profile.id, part.bundle.name, part.version)) {
       await store.skills.publish(user.id, profile.id, part.bundle);
     }
-    try {
-      await db.commit(state, [advance], undefined, undefined, extra);
-    } catch (error) {
-      // SQLite rolled back the page. Discard any unreferenced Stash files
-      // it wrote before the failure, just as startup recovery would.
-      if (part.type === 'memories' && store.notes) store.collectNotes(profile.id);
-      throw error;
-    }
+    await db.commit(state, [advance], undefined, undefined, extra);
   }
   return { restored: true };
 }

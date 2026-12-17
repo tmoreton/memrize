@@ -47,6 +47,7 @@ export const contextInput = projectInput.extend({
   ids: z.array(id).min(1).max(3).refine(ids => new Set(ids).size === ids.length, 'Choose distinct notes.').optional(),
   limit: z.number().int().min(1).max(3).default(3),
   project: z.boolean().default(false),
+  forPrompt: z.boolean().optional(),
 }).refine(input => input.ids ? input.projectId && !input.query && !input.projectName : input.query || input.projectName,
   'Provide a query or project name, or use a projectId and note IDs alone.');
 export const searchOutput = z.strictObject({ profile: z.object({ id, name: text(40) }), results: z.array(memorySummary).max(20) });

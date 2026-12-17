@@ -57,7 +57,7 @@ In a **text-only chat**, open a memory in your workspace, choose **Copy for chat
 
 For an unattended service that can store a secret securely, choose **Agent connections → New connection → Background service · automatic renewal** in your hosted workspace. Give each installation its own connection. Select one profile and the least access it needs. Save the private connection file and import it into the service’s secret settings. Keep the file out of chats, logs and repositories. If it is lost or exposed, revoke the connection and create a new one.
 
-To move an existing **Other MCP client / Stash** connection to a compatible service, choose **Manage → Enable renewal** on its row. This requires an active, unpaired connection. Import the new file before the original bearer expires. Renewal preserves the connection ID, profile, permissions and auto-save preference. The original bearer retains its original deadline. Temporary chat sessions, project approvals, OAuth sign-ins and paired devices cannot be upgraded this way.
+To move an existing **Other MCP client** connection to a compatible service, choose **Manage → Enable renewal** on its row. This requires an active, unpaired connection. Import the new file before the original bearer expires. Renewal preserves the connection ID, profile, permissions and auto-save preference. The original bearer retains its original deadline. Temporary chat sessions, project approvals, OAuth sign-ins and paired devices cannot be upgraded this way.
 
 The service uses the [OAuth 2.0 client credentials grant](https://www.rfc-editor.org/rfc/rfc6749#section-4.4). The installation credential is shown once. Memrize stores only hashes of secrets and access tokens.
 
@@ -76,23 +76,7 @@ The service uses the [OAuth 2.0 client credentials grant](https://www.rfc-editor
 
 Choose **Manage → Set up** on an existing active connection to install it on this computer, including one previously configured with OAuth. The command contains public identifiers. The installer generates a private device token locally and the dashboard approves its fingerprint for that connection. Revoking the connection removes access for all paired devices. Connections expire 30 days after creation.
 
-For native Strands Stash setup, select **Other MCP client / Stash** and download the private connection JSON. From the Memrize installation run the command below, using the downloaded file and the folder you want to attach. This works with both local and hosted profiles. Stash installs its own agent integration and keeps the bearer token outside the project. The Memrize tools provide immediate, permission-checked saves and edits. Stash caches tool results on the device, so revocation applies to future requests. Previously downloaded files stay with the device.
-
-```sh
-npm run stash:connect -- ~/Downloads/memrize-CONNECTION.json /path/to/project
-```
-
-For Stash or another bearer-token client choose **Other MCP client / Stash**. **Save file & copy prompt** downloads private credentials and copies instructions for the agent to apply on that computer. The token stays in the file. Keep it private. For manual Stash setup, put this source in your mount configuration and set `MEMERIZ_TOKEN` in the daemon environment.
-
-```toml
-[sources.memeriz]
-kind = "mcp"
-description = "My saved memories"
-url = "https://YOUR-WORKSPACE/mcp"
-auth = { bearer = { env = "MEMERIZ_TOKEN" } }
-```
-
-Use `stash tool list <mount>` and `stash tool call <mount> memeriz/search_memory --input '{"query":"release"}'`. memrize.ai stores the records and Stash calls the MCP tools. [Stash MCP source documentation](https://strandsagents.com/docs/user-guide/stash/sources/mcp/)
+For another bearer-token client, choose **Other MCP client**. **Save file & copy prompt** downloads private credentials and copies setup instructions for that computer. Alternatively, use **Manual setup** to configure Streamable HTTP and the bearer token in the client's private credential settings. Verify `search_memory` and the returned profile before saving anything.
 
 ### Existing desktop helper
 
@@ -134,7 +118,18 @@ To run setup through chat, open the checkout in a local agent that can write use
 
 The installer detects installed agents. Match their codes on the approval screen, choose one profile, and set each agent to read, add, edit, or disconnected. Both start with **Read and add** and **Auto-save useful memories** selected. You can turn off capture or choose read-only access before approving. After approval, choose **Test memory** and copy the question into a fresh chat. The dashboard confirms when that agent finds the sample. To test a handoff, grant Claude Code **Read and add** and Codex **Read only**. Save a note through Claude Code, then ask Codex to find it. Start fresh chats. In Codex, use `/hooks` to review and trust the memrize.ai hook.
 
-If the Stash CLI is on PATH, project setup creates a native MCP source for each approved grant and verifies a real search. With one grant and an available project route it runs `stash attach`. With multiple grants each agent gets its own mount name at session start. Existing Stash steering is preserved. The Memrize prompt hook handles immediate recall and auto-save in either case. Without the Stash CLI the same command uses the direct MCP connection. Browser and device-wide setup work outside Git.
+Each agent uses its own approved MCP connection. **SessionStart** provides tool guidance. **UserPromptSubmit** checks the current checkout and searches again on each eligible prompt. It supplies up to three bounded excerpts, including a confirmed reason, prerequisite or conflict when relevant. A loose association alone does not add a note. Archived notes stay out of recall. Superseded notes appear only for history questions.
+
+Each update applies to one turn. New matches replace earlier context. After a match, the first unrelated or excluded prompt, lost connection or switch to an unlinked checkout tells the agent to disregard prior context. This clear signal uses an empty file under `~/.memrize/context/` keyed by a hash of the agent and session. Clients without a session ID get the per-turn instruction only. The hook cannot erase a client's transcript. Conversation capture remains a separate opt-in.
+
+To list or call a tool directly from the linked checkout, pass the agent name and supply tool arguments on standard input. Substitute `claude` for `codex` when using Claude Code.
+
+```sh
+python3 -I ~/.memrize/project.py tools codex
+printf '%s\n' '{"query":"release approvals","project":true,"forPrompt":true}' | python3 -I ~/.memrize/project.py call codex get_context
+```
+
+**Upgrading an existing project** — Repeat project setup to refresh the helper, then start a fresh chat. If the old setup created a Stash mount, revoke its grant in **Agent connections** and remove the old client integration before pairing again. Setup leaves unrelated client settings, project instructions and previously downloaded data alone.
 
 In Claude, say **Remember this decision: We use pnpm for this project.** In Codex, ask **How should I install dependencies here?** The prompt hook searches the linked profile and supplies relevant notes before the agent answers. Exact repeats reuse the saved decision. If a related note exists, the hook offers to update it or save a separate decision. Editing requires edit permission. To capture a statement without saying “remember,” keep **Auto-save useful memories** selected during setup. Change it later under **Agent connections**. Existing connections keep their saved setting. Run project setup again to update an older helper.
 

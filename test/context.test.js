@@ -24,6 +24,31 @@ function fixture(t) {
   return { store, owner, work, personal, save, link, status };
 }
 
+test('prompt context follows relevant reasons and conflicts without pulling in loose links or dependents', async t => {
+  const { store, work, save, link, status } = fixture(t);
+  const anchor = save('Atlas', 'Project overview.');
+  const match = save('Cedar badges', 'Rotate on Fridays.');
+  const reason = save('Reception', 'The desk closes at noon.');
+  const dependent = save('Mail room', 'Bring stamps.');
+  const loose = save('Park', 'Weekend walks.');
+  for (const id of [match, reason, dependent, loose]) await link(id, anchor);
+  await link(match, reason, 'decided_because');
+  await link(dependent, match, 'depends_on');
+  await link(loose, match, 'related_to');
+  const ask = async (query, projectId) => (await getContext(store, work,
+    { query, project: true, forPrompt: true, projectId, limit: 3 })).results.map(row => row.id);
+  for (const scope of [undefined, anchor]) {
+    assert.deepEqual(await ask('Cedar badges', scope), [match, reason]);
+    assert.deepEqual(await ask('Mail room', scope), [dependent, match]);
+    assert.deepEqual(await ask('Park', scope), [loose]);
+    assert.deepEqual(await ask('Mountain bikes', scope), []);
+  }
+  await status(reason, 'archived');
+  const alternative = save('Replacement schedule', 'Rotate on Mondays.');
+  await link(match, alternative, 'contradicts');
+  assert.deepEqual(await ask('Cedar badges'), [match, alternative]);
+});
+
 test('scope before ranking, expand only confirmed direct members and recheck exact follow-ups', async t => {
   const { store, work, personal, save, link, status } = fixture(t);
   const projectId = save('Project · Atlas', 'We maintain Atlas.');
