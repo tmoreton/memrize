@@ -1,3 +1,4 @@
+import { embeddingText } from './mail-recall.js';
 import { profileGuards } from './profiles.js';
 import { projectLookup } from './memory-graph.js';
 import { sameRevision, trashEntry } from './trash.js';
@@ -117,7 +118,7 @@ export class DynamoStore {
         if (!item?.sk?.startsWith('MEMORY#')) return;
         const profile = item.sk.split('#')[1];
         const next = { ...item, memoryScope: this.pk + '#' + profile,
-          embedding: await this.embed(item.title + '\n' + item.body) };
+          embedding: await this.embed(embeddingText(item)) };
         TransactItems[start + i] = { Put: { ...operation.Put, Item: next } };
         const entry = timelineItem(this.pk, profile, item);
         TransactItems.push({ Put: { TableName: this.table, Item: entry } });

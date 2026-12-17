@@ -1,3 +1,4 @@
+import { mailContent, mailIntent, mailScore } from './mail-recall.js';
 import { createHash } from 'node:crypto';
 import { graphLinks } from './graph-storage.js';
 import { directPreference } from '../public/history-read.js';
@@ -263,6 +264,7 @@ function matchesConcept(term, row, title, body) {
 }
 
 export function rankMemories(rows, terms, query = '', similarity = () => 0) {
+  const intent = mailIntent(terms);
   const queryWords = words(query);
   const phrase = queryWords.length > 1 ? ' ' + queryWords.join(' ') + ' ' : null;
   const historical = isHistoricalQuery(query);
@@ -277,8 +279,10 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
   const now = Date.now();
   function relevance(row) {
     if (!recallEligible(row, historical)) return 0;
+    const mail = mailContent(row);
+    if (mail && intent) return mailScore(mail, intent, terms);
     const titleWords = words(row.title);
-    const bodyWords = words(row.body);
+    const bodyWords = words(mail && !terms.includes('gmail') ? mail.body : row.body);
     const title = phraseTerms(titleWords, true).map(singular);
     const body = phraseTerms(bodyWords, true).map(singular);
     let matched = 0;
@@ -328,7 +332,7 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
     const ageDays = Math.max(0, now - (row.updatedAt ?? 0)) / 86_400_000;
     return (exactTitle ? 120 : 0) + text + phraseBonus * 3 + cosine * 20 + (row.status === 'pinned' ? 3 : 0) + 1 / (1 + ageDays / 30);
   }
-  const matches = rows.map(row => ({ row, score: relevance(row) })).filter(item => item.score > 0);
+  const matches = rows.map(row => ({ row, score: relevance(row), time: mailContent(row)?.at || row.updatedAt })).filter(item => item.score > 0);
   const ids = new Set(matches.map(item => item.row.id));
   for (const item of matches) {
     // Count a connection once, regardless of the number of edges or cycles.
@@ -336,7 +340,7 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
       && ids.has(link.from === item.row.id ? link.to : link.from))) item.score += 2;
   }
   return matches
-    .sort((a, b) => b.score - a.score || b.row.updatedAt - a.row.updatedAt || b.row.id.localeCompare(a.row.id))
+    .sort((a, b) => b.score - a.score || b.time - a.time || b.row.id.localeCompare(a.row.id))
     .map(item => item.row);
 }
 

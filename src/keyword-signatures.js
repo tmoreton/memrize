@@ -1,3 +1,4 @@
+import { mailIntent, mailTopic } from './mail-recall.js';
 import { candidateTerms, singular, words } from './workspace-records.js';
 
 // Hash collisions only add candidates. Eligibility and ranking always use
@@ -21,5 +22,8 @@ export function keywordSignatures({ title, body }) {
 
 // Multiple variants of one term count as one hit for the coverage threshold.
 export function signatureGroups(terms) {
-  return terms.map(term => [...new Set(candidateTerms([term]).map(word => signature(singular(word).slice(0, 3))))]);
+  const keyword = { invoice: 'invoice', bill: 'due', autopay: 'payment', refund: 'refund',
+    dispute: 'dispute', topic: mailTopic(terms) }[mailIntent(terms)];
+  const extra = keyword ? [signature(keyword.slice(0, 3))] : [];
+  return terms.map(term => [...extra, ...new Set(candidateTerms([term]).map(word => signature(singular(word).slice(0, 3))))]);
 }

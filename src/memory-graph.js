@@ -1,3 +1,4 @@
+import { mailContent } from './mail-recall.js';
 import { candidate } from './auto-save.js';
 import { neighborIds, statusAfterRemoval } from './graph-storage.js';
 import { isHistoricalQuery, rankMemories, recallEligible, searchTerms, summarizeMemory, words } from './workspace-records.js';
@@ -105,9 +106,11 @@ export function keywords(text) {
 async function suggestions(store, profile, row) {
   if (!active(row)) return [];
   const exclude = new Set([row.id, ...neighborIds(row)]);
-  const subject = candidate(row.body);
-  const terms = keywords(row.title + ' ' + row.body);
-  const title = keywords(row.title);
+  const mail = mailContent(row);
+  const content = mail ?? row;
+  const subject = mail ? null : candidate(row.body);
+  const terms = keywords(content.title + ' ' + content.body);
+  const title = keywords(content.title);
   const take = async (query, limit) => (await store.listMemories(profile, { query, limit, offset: 0 })).items;
   const [near, recent] = await Promise.all([
     // Confirmed links remain usable even if the vector index is unavailable.
@@ -116,11 +119,16 @@ async function suggestions(store, profile, row) {
   ]);
   const matches = new Map(near.map(item => [item.id, item]));
   const proposals = [];
-  for (const item of new Map([...near, ...recent].map(item => [item.id, item])).values()) {
+  const pool = new Map([...near, ...recent].map(item => [item.id, item]));
+  const originals = mail && await rowsById(store, profile, [...pool.keys()]);
+  for (const item of pool.values()) {
     if (exclude.has(item.id) || !active(item)) continue;
     const other = subject && candidate(item.preview);
     const conflict = other && other.subject === subject.subject && other.value !== subject.value;
-    const common = [...keywords(item.title + ' ' + item.preview)].filter(term => terms.has(term));
+    const message = mail && originals.has(item.id) && mailContent(originals.get(item.id));
+    const text = message ? message.title + ' ' + message.body : item.title + ' ' + item.preview;
+    const common = [...keywords(text)].filter(term => terms.has(term));
+    if (mail && (!message || common.length < 2 || !common.some(k => k.length >= 5))) continue;
     const strong = common.filter(term => title.has(term) || term.length >= 5);
     if (!conflict && !strong.length && common.length < 2 && !matches.has(item.id)) continue;
     const score = (conflict ? 100 : 0) + strong.length * 2 + common.length + (matches.has(item.id) ? 2 : 0);

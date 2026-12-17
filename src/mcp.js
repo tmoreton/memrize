@@ -4,6 +4,7 @@ import { registerFileTools } from './file-tools.js';
 import { fileAccess } from './files.js';
 import { captureStatement } from './organizer-inbox.js';
 import { saveReceipt, saveRequest } from './save-receipts.js';
+import { analyzeEmail, reviewType } from './mail-analysis.js';
 import { extractMemory, ingestion } from './ingest.js';
 import { memoryHandoff } from '../public/handoff.js';
 import { skillName, skillVersion } from './skills.js';
@@ -139,8 +140,9 @@ function registerGraphWriters(server, store, connection, { auth, canRead }) {
 
 const requestId = z.union([z.uuid(), z.string().regex(/^[0-9a-f]{64}$/u)]);
 const mismatch = failure('This request ID was already used for a different save.');
+const analysisFields = { review: reviewType.optional(), method: z.enum(['fields', 'model', 'rules', 'style']).optional() };
 const statusOutput = z.strictObject({
-  operation: z.enum(['remember', 'auto_save_memory', 'ingest_memory']).optional(),
+  ...analysisFields, operation: z.enum(['remember', 'auto_save_memory', 'ingest_memory']).optional(),
   status: z.enum(['unknown', 'pending', 'saved', 'duplicate', 'conflict', 'skipped']),
   id: id.optional(),
 });
@@ -211,15 +213,17 @@ function registerWriters(server, store, connection, { memorySchema: outputSchema
     }
     return toolResult(saveOutput, { memory, ...(outcome && { status: outcome.status }) });
   });
-  const ingested = z.strictObject({ status: z.enum(['saved', 'duplicate', 'skipped']), id: id.optional() });
+  const ingested = z.strictObject({ ...analysisFields, status: z.enum(['saved', 'duplicate', 'skipped']), id: id.optional() });
   server.registerTool('ingest_memory', {
-    description: 'Extract at most one concise note from an approved long text or Gmail message. Omit secrets. Use a stable requestId per source. Skipped means nothing qualified. Check get_save_status after a timeout.',
+    description: 'Extract at most one concise note from an approved long text or Gmail message. Set source.assisted only for approved Gmail analysis using configured Bedrock. Review flags never authorize replies. Omit secrets. Use a stable requestId per source. Skipped means nothing qualified. Check get_save_status after a timeout.',
     inputSchema: ingestion.extend({ requestId }), outputSchema: ingested,
     annotations: { ...write, idempotentHint: true },
   }, async ({ requestId, ...input }) => {
     const request = saveRequest(store, connection, requestId, 'ingest_memory', input);
     const { result, prior } = await performSave(request, async () => {
-      const note = extractMemory(input);
+      const analysis = input.source.assisted ? await analyzeEmail(input, connection) : { note: extractMemory(input) };
+      const note = analysis?.note;
+      if (analysis?.method) request.analysis = { method: analysis.method, ...(analysis.review && { review: analysis.review }) };
       if (note) return create({ ...note, deduplicate: true }, request);
       // Preserve a skip across retries without retaining the raw source.
       const skipped = { status: 'skipped' };
@@ -246,7 +250,7 @@ function registerWriters(server, store, connection, { memorySchema: outputSchema
     const row = await saveReceipt(store, connection, requestId);
     if (!await stillActive(row?.operation === 'auto_save_memory')) return unavailable;
     return toolResult(statusOutput, row
-      ? { operation: row.operation, status: row.status, ...(row.id && { id: row.id }) } : { status: 'unknown' });
+      ? { operation: row.operation, status: row.status, ...(row.id && { id: row.id }), ...row.analysis } : { status: 'unknown' });
   });
   if (connection.permission === 'edit') server.registerTool('edit_memory', {
     description: 'Update an approved note. Send id, current version, title, body and kind. If stale, reopen with get_memory and reconcile changes first.',

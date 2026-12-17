@@ -17,13 +17,15 @@ export function saveRequest(store, connection, requestId, operation, input) {
   const { profileId } = connection;
   const name = key(connection, requestId);
   const fingerprint = digest(JSON.stringify([name, operation, input]));
-  const row = ({ status, id }) => ({ fingerprint, operation, status, ...(id && { id }) });
-  return {
+  // Persist only the bounded method and review category, never the source or model output.
+  const row = ({ status, id }) => ({ fingerprint, operation, status, ...(id && { id }),
+    ...(id && request.analysis && { analysis: request.analysis }) });
+  const request = {
     async prior() {
       const prior = await saveReceipt(store, connection, requestId);
       if (!prior) return;
       if (prior.fingerprint !== fingerprint) return { status: 'mismatch' };
-      return { status: prior.status, ...(prior.id && { id: prior.id }) };
+      return { status: prior.status, ...(prior.id && { id: prior.id }), ...prior.analysis };
     },
     // These must run inside the same transaction as the note or inbox write.
     local(outcome) {
@@ -34,4 +36,5 @@ export function saveRequest(store, connection, requestId, operation, input) {
       return store.put('LIBRARY#' + profileId + '#' + name, row(outcome));
     },
   };
+  return request;
 }

@@ -12,7 +12,7 @@ export const ingestion = z.strictObject({
     z.strictObject({ type: z.literal('gmail'), subject: title, messageId: gmailId, threadId: gmailId,
       date: z.iso.datetime({ offset: true }), direction: z.enum(['incoming', 'sent']),
       contact: z.string().max(254).regex(/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i).optional(),
-      bulk: z.boolean().optional() }),
+      bulk: z.boolean().optional(), promotional: z.boolean().optional(), assisted: z.boolean().optional() }),
   ]),
 });
 
@@ -30,7 +30,7 @@ const notice = /\b(?:statements?|documents?|reports?)\b.{0,60}\b(?:now |are |is 
 
 // Select whole passages. Untrusted input never controls the title format, invokes
 // tools or becomes a first-person profile fact. Never fetch a link in the text.
-function highlights(text, heading, source) {
+export function highlights(text, heading, source) {
   const mail = source.type === 'gmail';
   const sent = mail && source.direction === 'sent';
   const bulk = mail && !sent && (source.bulk || /(?:no[._-]?reply|notifications?|newsletter)@/iu.test(source.contact ?? '')
@@ -76,11 +76,19 @@ function highlights(text, heading, source) {
     .sort((a, b) => a.order - b.order).map(x => x.part).join(' ');
 }
 
+export function unsafeSource(heading, text) {
+  return credentials.test(heading) || credentials.test(text) || injection.test(heading) || injection.test(text);
+}
+
 export function extractMemory({ text, source }) {
   const mail = source.type === 'gmail';
   const heading = (mail ? source.subject : source.title).normalize('NFC').replace(/\s+/gu, ' ').trim();
-  if (credentials.test(heading) || credentials.test(text) || injection.test(heading) || injection.test(text)) return null;
-  const summary = highlights(text, heading, source);
+  if (unsafeSource(heading, text)) return null;
+  return formatNote(source, heading, highlights(text, heading, source));
+}
+
+export function formatNote(source, heading, summary) {
+  const mail = source.type === 'gmail';
   if (!summary) return null;
   const caption = safeText(heading) ? heading : summary;
   let name = caption, body = summary;
@@ -89,7 +97,7 @@ export function extractMemory({ text, source }) {
     name = sent && source.contact && source.contact.length <= 110 ? 'Sent to ' + source.contact.toLowerCase()
       : 'Gmail · ' + caption;
     const party = source.contact ? (sent ? 'To ' : 'From ') + source.contact : sent ? 'Sent' : 'Received';
-    body = source.date.slice(0, 10) + ' | ' + summary + '\n' + party + '\nGmail message ' + source.messageId
+    body = (source.assisted ? new Date(source.date).toISOString() : source.date.slice(0, 10)) + ' | ' + summary + '\n' + party + '\nGmail message ' + source.messageId
       + '\nhttps://mail.google.com/mail/u/0/#all/' + source.threadId;
   } else if (source.reference && safeText(source.reference) && !credentials.test(source.reference) && !injection.test(source.reference)) {
     body += '\nSource · ' + source.reference;
