@@ -12,6 +12,7 @@ Memrize is an open-source memory MCP server. [Connect a client]({{workspaceOrigi
 | --- | --- | --- |
 | Find notes or receive a handoff | Read only | `search_memory` |
 | Save new notes | Read and add | `remember` |
+| Extract a concise note from an approved long source | Read and add | `ingest_memory` |
 | Update notes or link decisions | Read, add and edit | `edit_memory` |
 | Open files and conversations | Read only plus file access | `search_workspace` |
 
@@ -62,6 +63,7 @@ Use saved context only when relevant to the current request. For fresh context, 
 | Read a note | Use `get_memory` with a known `id`. Otherwise call `search_memory` with the question in `query` and choose a matching ID. |
 | Recover project context | Use `get_context` for up to three full notes or `get_project_context` for previews. Include the selected project note's `projectId` to restrict the query to that note and confirmed direct members. Flag conflicts. Use superseded notes for history only. |
 | Save a requested note | Call `remember` with `title`, `body`, `kind` (Note, Preference, Fact or Workflow), `"deduplicate": true` and a new UUID as `requestId`. Reuse the returned note ID. |
+| Extract a note | Use `ingest_memory` with `text`, `source` (type `text` with a title, or `gmail` with message metadata) and one stable `requestId` per source. Exclude secrets. `skipped` means no note. Call `get_related_memories` with a saved ID to review link suggestions. |
 | Check a lost save acknowledgement | Use `get_save_status` with the same `requestId` and connection. `pending` confirms delivery to the Organizer. Treat `unknown` as unconfirmed. Avoid repeating the save. |
 | Edit a note | Read with `get_memory`. Send the ID, current version, title, body and kind to `edit_memory`. If stale, reread and reconcile changes before retrying. |
 | Link or replace | After confirmation, call `link_memories` with `from`, `to` and `type` or `supersede_memory` with `previousId` and `replacementId`. |

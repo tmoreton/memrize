@@ -7,7 +7,7 @@ const requests = new AsyncLocalStorage();
 const collections = new Set(['history-import', 'organizer', 'search', 'review', 'files', 'file-uploads', 'conversations', 'graph',
   'file-graph', 'backup', 'read-history', 'trash', 'sources', 'skills', 'project-context', 'memories', 'chatgpt-memories']);
 const tools = new Set(['search_memory', 'search_workspace', 'get_project_context', 'get_related_memories',
-  'get_memory', 'remember', 'edit_memory', 'auto_save_memory', 'search_files', 'search_conversations',
+  'get_memory', 'remember', 'ingest_memory', 'edit_memory', 'auto_save_memory', 'search_files', 'search_conversations',
   'get_conversation', 'get_file', 'get_file_context', 'save_conversation', 'save_file', 'upload_file_chunk',
   'begin_file_upload', 'finish_file_upload', 'cancel_file_upload']);
 

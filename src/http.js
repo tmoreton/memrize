@@ -178,7 +178,8 @@ async function readJson(request, limit = maxBytes) {
 async function readMcp(request) {
   const input = await readJson(request, uploadLimit);
   const name = input?.method === 'tools/call' && input?.params?.name;
-  const limit = ['save_file', 'upload_file_chunk'].includes(name) ? uploadLimit : name === 'save_conversation' ? conversationLimit : maxBytes;
+  const limit = ['save_file', 'upload_file_chunk'].includes(name) ? uploadLimit
+    : ['save_conversation', 'ingest_memory'].includes(name) ? conversationLimit : maxBytes;
   assert(Buffer.byteLength(JSON.stringify(input)) <= limit, 413, 'The request is too large.');
   return input;
 }

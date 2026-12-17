@@ -110,6 +110,28 @@ With **Read, add and edit**, a user can authorize `link_memories` with `from`, `
 
 Refresh the client's tool list or start a new session after upgrading. For existing Git project hooks, repeat project setup to refresh the installed helper and cached tools. Older hooks still receive the updated search results.
 
+## Extract one memory from a long source
+
+With **Read and add** or **Read, add and edit**, call `ingest_memory` once per approved source. A writable connection can do this even with automatic capture off. Keep credentials and private details out of the input. The body can contain up to 65,536 UTF-16 units and the encoded MCP request must fit 256 KiB.
+
+```json
+{
+  "requestId": "a09a116a-0b10-4bee-a836-0f8b2ef9ff6f",
+  "source": { "type": "text", "title": "Studio meeting", "reference": "Meeting 17" },
+  "text": "We approved the winter design. Please send the artwork by Friday."
+}
+```
+
+For Gmail, supply this shape for `source`. Set `direction` to `incoming` or `sent`. Supply `contact` for the sender or a single direct recipient. The optional `bulk` flag makes automated mail require stronger evidence.
+
+```json
+{"type":"gmail","subject":"Studio meeting","messageId":"1a228","threadId":"1a224","date":"2026-12-17T12:00:00Z","direction":"incoming","contact":"jo@example.org","bulk":false}
+```
+
+The service uses rules to select up to three original passages about decisions, requests, events or deadlines. It drops common footers and quotes. A routine statement notice can yield no note. A useful email includes the date, direction, message ID and a link to the original thread. The source remains in Gmail. No extra model call or organizer enrollment is required. Normal indexing applies to the extracted note. Filters can miss details or include noise.
+
+Use a unique, stable `requestId` for each source on this connection. A response includes `status` (`saved`, `duplicate` or `skipped`) and a note ID when applicable. Use `get_save_status` after a lost acknowledgement. A receipt stores an input fingerprint and the outcome. Exact repeated note bodies of the same kind deduplicate within the profile. Distinct Gmail message IDs preserve separate provenance. Check `get_related_memories` for unconfirmed suggestions. Only an approved editor can confirm a link.
+
 ## Share a Git project between Codex and Claude Code
 
 On the first workspace screen, choose **Coding project**. Open **Other setup options → Copy terminal command** and paste it into Terminal on the computer where you use Codex or Claude Code. Setup uses the current Git checkout. If you open Terminal outside a checkout, drag in your project folder or enter its path when prompted. For another project, open **Agent connections → New connection → Coding project**. Local and hosted workspaces support macOS and Linux with Git, curl, Python 3.9+, and a current Codex or Claude Code CLI.
