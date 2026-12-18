@@ -28,10 +28,10 @@ test('ChatGPT reads only the shared profile, stages changes for review, and stop
   }
   const drafts = [];
   const captures = [];
-  async function connect(allowDrafts, autoSave = false) {
+  async function connect(allowDrafts, autoSave = false, modelAutoSave = false) {
     const tools = new Map(), controller = new AbortController();
     const lookup = await registerMemoryTools({ registerTool(def) { tools.set(def.name, def.execute); } },
-      { workspace: origin, profile: work, allowDrafts, autoSave, api, onCapture: outcome => captures.push(outcome), review: draft => drafts.push(draft), signal: controller.signal });
+      { workspace: origin, profile: work, allowDrafts, autoSave, modelAutoSave, api, onCapture: outcome => captures.push(outcome), review: draft => drafts.push(draft), signal: controller.signal });
     assert.equal(lookup, tools.get('search_memory'));
     return { tools, controller };
   }
@@ -129,4 +129,11 @@ test('ChatGPT reads only the shared profile, stages changes for review, and stop
   assert.doesNotMatch(setup.prompt, /ChatGPT desktop/iu);
   assert.doesNotMatch(chatgptPrompt(origin), /project\.py|git rev-parse|Terminal/iu);
   assert.ok(!chatgptPrompt(origin).includes(cookie));
+  const organizer = id => api('/profiles/' + id + '/organizer');
+  await connect(false, true, true);
+  assert.equal((await organizer(work.id)).enabled, false);
+  await connect(true, true, true);
+  const enabled = await organizer(work.id);
+  assert.ok(enabled.enabled && enabled.model && enabled.modelOnly);
+  assert.equal((await organizer(personal.id)).enabled, false);
 });

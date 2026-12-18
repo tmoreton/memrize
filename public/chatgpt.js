@@ -1,10 +1,10 @@
 import { sameCaption, titleFromBody } from './memory-text.js';
-import { chatgptPrompt, promptControl } from './setup.js';
+import { chatgptPrompt, modelDisclosure, promptControl } from './setup.js';
 import { registerMemoryTools } from './site-tools.js';
 
 const el = id => document.getElementById(id);
 const context = document.modelContext ?? navigator.modelContext;
-let profiles = [], sharing, selected, pending, capture, email;
+let profiles = [], sharing, selected, pending, capture, email, model;
 
 async function api(path, method = 'GET', data) {
   const response = await fetch('/api' + path, { method, credentials: 'same-origin', cache: 'no-store',
@@ -64,9 +64,10 @@ el('share').addEventListener('submit', async event => {
   const controller = new AbortController();
   sharing = controller;
   try {
-    const search = await registerMemoryTools(context, { workspace: location.origin, profile, allowDrafts, autoSave, api, signal: controller.signal, onCapture: (outcome, statement) => {
+    const search = await registerMemoryTools(context, { workspace: location.origin, profile, allowDrafts, autoSave,
+      modelAutoSave: !!model && autoSave, api, signal: controller.signal, onCapture: (outcome, statement) => {
       el('feedback').textContent = ({
-        pending: 'Needs review in the memory organizer.',
+        pending: 'Sent to the Inbox. Check the Organizer for results.',
         skipped: 'Skipped. No memory was saved.',
         duplicate: 'Already saved. No new memory was added.',
       })[outcome.status] ?? '';
@@ -159,6 +160,15 @@ async function initialize() {
     el('status').textContent = 'Opening setup…';
     ({ user: { email } } = await api('/session'));
     ({ profiles } = await api('/profiles'));
+    const config = await api('/config');
+    model = config.capture && config.captureModel;
+    if (model) {
+      const disclosure = el('model-disclosure');
+      disclosure.textContent = modelDisclosure(model);
+      const update = () => { disclosure.hidden = el('access').value !== 'auto'; };
+      el('access').addEventListener('change', update);
+      update();
+    }
     el('profile').replaceChildren(...profiles.map(p => new Option(p.name, p.id)));
     reset();
   } catch (err) { if (el('signin').hidden) error(err.message); }

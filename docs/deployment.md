@@ -41,12 +41,12 @@ The workflow targets `tmoreton/memrize` and the existing regional deployment. An
 
 ## Optional hosted memory organizer
 
-The organizer starts off for every profile. Scheduling and model extraction are independent options. The workspace can run the organizer manually with rules alone.
+The Organizer starts when the owner approves full automatic capture or enables it in **Organize**. New activations use model extraction. Automatic capture processes the Inbox while the helper runs, independently of the optional nightly schedule.
 
 1. On **memrize.ai**, first release the application through GitHub Actions. The release ZIP must contain `src/consolidation-worker.js`. The workflow preserves the deployed template, so the hosted organizer remains unavailable until an administrator updates the infrastructure.
 2. In a separate, approved CloudFormation change, apply [infra/serverless-stack.yaml](../infra/serverless-stack.yaml) with `CAPABILITY_IAM`. Preserve the current `ReleaseKey` and unrelated parameters. Review the DynamoDB policy and IAM changes. The application receives permission to enroll and remove profiles from the scheduler registry.
 3. Set `NightlyConsolidation=true` to add the scheduled Lambda and its own execution role. The default is `false`. For GitHub releases, update the `MemrizeGitHubRelease` stack with the [release role template](../infra/github-release.yaml) and both physical names in the table above before the next application deployment. Clear both names when removing the worker.
-4. Optionally set `ConsolidationModelId` to a foundation model ID available directly in the workspace Region with [Bedrock Converse](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) and system prompt support. Inbox extraction requires a regional model. Leave it empty for rule-based extraction. Existing embeddings still use Titan. Review model access, retention, invocation logging and cost before enabling extraction.
+4. `ConsolidationModelId` defaults to [Amazon Nova Lite](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-lite.html) (`amazon.nova-lite-v1:0`). For an existing stack with an empty parameter, set it explicitly and verify that the application and worker roles can invoke the model. An application-only release preserves the existing permissions. To override the default, choose a foundation model available directly in the workspace Region with [Bedrock Converse](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html) and system prompt support. Existing embeddings still use Titan. Review model access, retention, invocation logging and cost.
 5. Leave `ProfileModelId` empty to reuse the extraction model for [optional profile analysis](history-sync.md#optional-model-settings). Set a regional model or `us.amazon.ergo-1.0` to allow analysis independently of inbox extraction. Each profile owner opts in separately. The equivalent local override is `MEMORY_PROFILE_MODEL`. Before switching an existing analysis model to a different routing scope, confirm consent for that scope.
 
 For Ergo, check the US destination Regions with `GetInferenceProfile` from the source Region before deploying. The application and worker can invoke the US profile. Their access to the four US foundation model ARNs requires that profile. The template grants no global inference permission. Review costs, routing, and logging before enabling analysis.
@@ -55,9 +55,9 @@ Before removing a model, turn off its associated option in **Organize → Settin
 
 ### Verify the organizer
 
-Use a disposable profile. Open **Organize**, enable the profile and save the settings. **Use Amazon Bedrock** opts into model-based inbox extraction. **Connect topics across this profile** separately enables analysis of filtered memories and pending suggestions. Both switches start off.
+Use a disposable profile and synthetic sessions. Confirm that the native approval shows the intended model and capture scope. **Connect topics across this profile** separately enables analysis of filtered memories and pending suggestions and starts off.
 
-With rules only, sync “I maintain Orchard.” and “We use SQLite for Orchard.” as two user messages. Choose **Run now**. Confirm that **Highlights** shows the project and database linked together and that another profile stays unchanged.
+After approval, sync “I maintain Orchard.” and “We use SQLite for Orchard.” as two user messages. Check **Agent connections → Capture** for Inbox activity and inspect the saved, skipped and review counts. Confirm that another profile stays unchanged.
 
 For a scheduled test, leave a new synthetic message pending. The worker starts a daily sweep at 07:00 UTC and can catch up on first activation. EventBridge invokes it every 15 minutes to resume unfinished work. Each sweep processes up to ten batches per profile. Check **Last run** and the pending count after the sweep. Failed batches stay queued until retry or expiry. The worker logs aggregate profile failures without message text.
 

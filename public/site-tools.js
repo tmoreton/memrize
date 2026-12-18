@@ -6,7 +6,7 @@ const id = { type: 'string', description: 'Memory ID returned by search.', patte
 const body = { type: 'string', minLength: 1, maxLength: 4000 };
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
 
-export async function registerMemoryTools(context, { profile, allowDrafts, autoSave = false, workspace, api, review, onCapture, signal }) {
+export async function registerMemoryTools(context, { profile, allowDrafts, autoSave = false, modelAutoSave = false, workspace, api, review, onCapture, signal }) {
   const path = '/profiles/' + encodeURIComponent(profile.id) + '/memories';
   const receiptPath = '/profiles/' + encodeURIComponent(profile.id) + '/chatgpt-memories';
   async function get(id, record = false) {
@@ -79,6 +79,7 @@ export async function registerMemoryTools(context, { profile, allowDrafts, autoS
   }
   for (const definition of tools) await context.registerTool(definition, { signal });
   signal.throwIfAborted();
-  await api('/profiles/' + encodeURIComponent(profile.id) + '/chatgpt-share', 'POST', {});
+  await api('/profiles/' + encodeURIComponent(profile.id) + '/chatgpt-share', 'POST',
+    allowDrafts && autoSave && modelAutoSave ? { modelAutoSave: true } : {});
   return tools.find(tool => tool.name === 'search_memory').execute;
 }

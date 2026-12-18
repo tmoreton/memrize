@@ -23,7 +23,7 @@ const app = { profiles: [], profileId: null, page: 'memories', view: 'graph', it
 const tools = { api, element, button, dialog, field, input, select, copyField, notice, currentProfile, downloadFile };
 const profiles = profileTools({ ...tools, app, changeProfile, refreshList, setMenu });
 const files = fileWorkspace({ ...tools, panel: $('#files-panel'), loadMemory, open: openFile });
-const agents = agentConnections({ app, api, files, notice, openConnections, startMemoryTest, changeProfile });
+const agents = agentConnections({ app, api, files, notice, openConnections, startMemoryTest, changeProfile, organize });
 const teams = teamWorkspace({ ...tools, panel: $('#teams-page'), filesEnabled: () => app.files });
 const discover = discovery({ ...tools, loadMemory, openFile, refreshList, dateLong: value => dateLong.format(value) });
 const map = memoryMap($('#map'), row => {
@@ -1343,7 +1343,8 @@ async function initialize() {
     return;
   }
   try {
-    ({ hosted: app.hosted, desktop: app.desktop, remote: app.remote, directSetup: app.directSetup, skills: app.skills, files: app.files } = await api('/config'));
+    ({ hosted: app.hosted, desktop: app.desktop, remote: app.remote, directSetup: app.directSetup,
+      capture: app.capture, captureModel: app.captureModel, skills: app.skills, files: app.files } = await api('/config'));
     if (!app.hosted && invitation) {
       const { email } = await api('/invitations/lookup', 'POST', { token: invitation });
       $('#auth-email').value = email;

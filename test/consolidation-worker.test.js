@@ -86,7 +86,7 @@ test('worker, schedule and invocation permission are optional, with no HTTP, S3 
   const { Parameters, Resources, Conditions } = parse(readFileSync(new URL('../infra/serverless-stack.yaml', import.meta.url), 'utf8'),
     { logLevel: 'silent' });
   assert.equal(Parameters.NightlyConsolidation.Default, 'false');
-  assert.equal(Parameters.ConsolidationModelId.Default, '');
+  assert.equal(Parameters.ConsolidationModelId.Default, 'amazon.nova-lite-v1:0');
   assert.equal(Parameters.ProfileModelId.Default, '');
   const modelId = new RegExp('^' + Parameters.ProfileModelId.AllowedPattern + '$', 'u');
   assert.ok(modelId.test('mistral.mistral-large-3-675b-instruct'));

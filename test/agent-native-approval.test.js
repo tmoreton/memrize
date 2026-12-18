@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
+import { agentRequest } from '../public/setup.js';
+import { allThreads } from '../public/capture-scope.js';
+import { ownerCapture } from '../src/capture.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -12,7 +17,7 @@ import { createApp } from '../src/http.js';
 import { digest, token } from '../src/security.js';
 import { Store } from '../src/store.js';
 
-async function nativeSetup(t) {
+async function nativeSetup(t, options = ['claude', '--profile', 'Work', '--access', 'write']) {
   const store = new Store(':memory:');
   const server = createApp(store);
   server.listen(0, '127.0.0.1');
@@ -47,10 +52,10 @@ elif command == "get" and name in settings["mcpServers"]:
 else:
     sys.exit(1)
 `, { mode: 0o700 });
-  const options = ['claude', '--profile', 'Work', '--access', 'write'];
   async function run(args, onApproval, { input = '', env = {}, file = bootstrap } = {}) {
     const child = spawn('python3', ['-I', file, ...options, ...args], {
-      env: { ...process.env, HOME: dir, CLAUDE_CONFIG_DIR: dir, PATH: dir + ':' + process.env.PATH, BROWSER: '/usr/bin/true %s', ...env },
+      env: { ...process.env, HOME: dir, CODEX_HOME: join(dir, '.codex'), CLAUDE_CONFIG_DIR: dir,
+        PATH: dir + ':' + process.env.PATH, BROWSER: '/usr/bin/true %s', ...env },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     child.stdin.end(input);
@@ -79,11 +84,11 @@ else:
     const profile = store.profiles(user.id).find(p => p.name === 'Work');
     return { id: user.id, email, cookie, profile };
   }
-  async function approve(request, user, permission, autoSave) {
+  async function approve(request, user, permission, autoSave, capture) {
     const res = await fetch(origin + '/api/agent-setup/approve', { method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: 'memory_session=' + user.cookie, Origin: origin },
       body: JSON.stringify({ client: request.client, id: request.id, hash: request.hash, deadline: request.deadline,
-        account: request.account, requestedProfile: request.profile, profileId: user.profile.id, permission, autoSave }),
+        account: request.account, requestedProfile: request.profile, profileId: user.profile.id, permission, autoSave, capture }),
     });
     assert.equal(res.status, 204);
   }
@@ -259,4 +264,130 @@ test('an explicitly named account can request higher access, reuse it, and recov
   await approve(replacement.request, user, 'write');
   assert.equal((await run(pinned)).code, 0);
   assert.equal((await installed(replacement.request)).userId, user.id);
+});
+
+test('lower access on a default native request never starts history sync or changes Organizer settings', async t => {
+  const { run, account, approve, dir, store, installed } = await nativeSetup(t, ['claude']);
+  const user = account('lower@example.test');
+  const { request } = await run(['--begin']);
+  assert.equal(request.access, 'edit');
+  assert.deepEqual(request.projects, []);
+  await approve(request, user, 'read', false);
+  const result = await run(['--resume', request.id]);
+  assert.equal(result.code, 0, result.error);
+  assert.match(result.output, /Files and conversations off/u);
+  assert.equal((await installed(request)).permission, 'read');
+  assert.equal((await organizer(store, user.profile.id)).enabled, false);
+  await assert.rejects(stat(join(dir, '.memrize', 'history-sync')), { code: 'ENOENT' });
+});
+
+test('default Codex setup starts one private watcher for approved older Codex and Claude Code chats', async t => {
+  const { run, account, approve, dir, store } = await nativeSetup(t, ['codex']);
+  const user = account('native@example.test');
+  // Replace the native config writer and the billable model only.
+  await writeFile(join(dir, 'codex'), `#!/usr/bin/env python3
+import json, pathlib, sys
+path = pathlib.Path.home() / "test-settings"
+servers = json.loads(path.read_text()) if path.exists() else {}
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" not in request:
+        continue
+    result = {}
+    if request["method"] == "config/read":
+        result = {"config": {"mcp_servers": servers}}
+    if request["method"] == "config/batchWrite":
+        for edit in request["params"]["edits"]:
+            servers[edit["keyPath"].split(".")[1]] = edit["value"]
+        path.write_text(json.dumps(servers))
+    if request["method"] == "mcpServerStatus/list":
+        result = {"data": [{"name": name, "tools": {"search_memory": {}}} for name in servers]}
+    print(json.dumps({"id": request["id"], "result": result}), flush=True)
+`, { mode: 0o700 });
+  await writeFile(join(dir, 'node'), `#!/bin/sh
+if [ "$2" = "--watch" ]; then echo $$ >> "$HOME/watchers"; fi
+exec "${process.execPath}" "$@"
+`, { mode: 0o700 });
+  const sent = [];
+  t.mock.method(BedrockRuntimeClient.prototype, 'send', async command => {
+    const { messages } = JSON.parse(command.input.messages[0].content[0].text);
+    const choices = messages.flat().map(({ text, id }) => {
+      sent.push(text);
+      return { source: id, title: 'Preference', kind: 'Preference', review: false };
+    });
+    return { stopReason: 'end_turn', output: { message: { content: [{ text: JSON.stringify(choices) }] } } };
+  });
+  const codex = join(dir, '.codex', 'sessions'), claude = join(dir, 'projects');
+  for (const path of [codex, claude]) await mkdir(path, { recursive: true });
+  const timestamp = '2023-01-01T12:34:56Z';
+  const meta = (cwd, id) => JSON.stringify({ type: 'session_meta', payload: { cwd, id } }) + '\n';
+  const row = (message, type = 'user_message') => JSON.stringify({ timestamp, type: 'event_msg', payload: { type, message } }) + '\n';
+  await writeFile(join(codex, 'first.jsonl'), meta('/example/Orchard', 'one') + row('I prefer dark mode.') +
+    row('My password is hidden.') + row('I like green.', 'agent_message'));
+  await writeFile(join(codex, 'second.jsonl'), meta('/example/Atlas', 'two') + row('I maintain Atlas.'));
+  await writeFile(join(codex, 'projectless.jsonl'), meta(undefined, 'three') + row('I prefer short answers.'));
+  await writeFile(join(codex, 'mixed.jsonl'), meta('/example/Orchard', 'four') + meta('/example/Atlas', 'four') + row('I prefer purple.'));
+  await symlink(join(codex, 'second.jsonl'), join(codex, 'link.jsonl'));
+  await writeFile(join(claude, 'first.jsonl'), JSON.stringify({ type: 'user', timestamp, cwd: '/example/Garden',
+    sessionId: 'garden', uuid: 'msg', message: { content: 'I use Neovim.' } }) + '\n');
+  const { request, output } = await run(['--begin']);
+  assert.equal(request.access, 'edit');
+  assert.equal(request.session, false);
+  assert.doesNotMatch(output, /\/example|I prefer|I use|password|mem_[\w-]{43}/u);
+  const parsed = agentRequest('#agent=' + encodeURIComponent(JSON.stringify(request)));
+  assert.deepEqual(parsed.projects.map(p => p.name).sort(), ['Atlas', 'Garden', 'Orchard']);
+  assert.equal(store.grants(user.id).length, 0);
+  assert.equal((await organizer(store, user.profile.id)).enabled, false);
+  await assert.rejects(stat(join(dir, 'watchers')), { code: 'ENOENT' });
+  const scope = allThreads();
+  scope.Codex.projects = [parsed.projects.find(p => p.name === 'Orchard').id];
+  const capture = { scope, projects: parsed.projects, includeExisting: true, model: true, files: true, organizer: true };
+  await approve(request, user, 'edit', true, capture);
+  const args = ['--access', 'edit', '--resume', request.id];
+  const pids = async () => (await readFile(join(dir, 'watchers'), 'utf8')).trim().split('\n').map(Number);
+  const root = join(dir, '.memrize', 'history-sync', request.id);
+  try {
+    // A different shell resumes approval. It must use the same history
+    // roots that supplied the project picker.
+    const result = await run(args, undefined, { env: { CLAUDE_CONFIG_DIR: join(dir, 'elsewhere') } });
+    assert.equal(result.code, 0, result.error);
+    assert.match(result.output, /Started the Inbox sync helper/u);
+    assert.match(result.output, /Files and conversations on/u);
+    for (let i = 0; i < 80 && !sent.length; i++) await delay(50);
+    assert.deepEqual(sent.sort(), ['I prefer dark mode.', 'I prefer short answers.', 'I use Neovim.']);
+    const { report } = await ownerCapture(store, user.id, user.profile.id, request.id);
+    assert.deepEqual([report.queued, report.withheld, report.excluded, report.ignored], [3, 1, 1, 1]);
+    assert.equal((await organizer(store, user.profile.id)).lastRun.added, 3);
+    assert.equal((await stat(join(root, 'connection.json'))).mode & 0o777, 0o600);
+    assert.doesNotMatch(await readFile(join(root, 'checkpoint.json'), 'utf8'), /I prefer|password|\/example/u);
+    assert.match((await run(args)).output, /already running/u);
+    assert.equal((await pids()).length, 1);
+  } finally {
+    for (const pid of await pids().catch(() => [])) {
+      try { process.kill(pid); } catch { /* Already stopped. */ }
+    }
+  }
+  // Resume from the private checkpoint for individual passes without
+  // waiting for a polling interval. All roots are synthetic.
+  const tick = async () => {
+    const child = spawn(process.execPath, [join(root, 'scripts/native-sync.mjs'), '--once', join(root, 'connection.json')],
+      { stdio: 'ignore', env: { ...process.env, HOME: dir, CODEX_HOME: join(dir, '.codex'), CLAUDE_CONFIG_DIR: dir } });
+    assert.deepEqual(await once(child, 'close'), [0, null]);
+  };
+  const settings = change => ownerCapture(store, user.id, user.profile.id, request.id, change);
+  const current = message => row(message).replace(timestamp, new Date().toISOString());
+  await appendFile(join(codex, 'first.jsonl'), current('I prefer single quotes.'));
+  await tick();
+  assert.deepEqual(sent.slice(3), ['I prefer single quotes.']);
+  const paused = await settings({ revision: (await settings()).revision, scope, paused: true });
+  await appendFile(join(codex, 'first.jsonl'), current('I use a folding desk.'));
+  await tick();
+  assert.equal(sent.length, 4);
+  // The next approval applies the new scope only to future messages.
+  await settings({ revision: paused.revision, paused: false, scope: allThreads() });
+  await writeFile(join(codex, 'new.jsonl'), meta('/example/New', 'new') + current('I use a standing desk.'));
+  await tick();
+  await tick();
+  assert.deepEqual(sent.slice(4), ['I use a standing desk.']);
+  assert.ok((await settings()).projects.some(p => p.name === 'New'));
 });

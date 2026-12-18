@@ -82,7 +82,7 @@ function contextFor(messages, rows) {
 }
 
 // Only retain verbatim claims. A prediction alone cannot authorize a save.
-export async function proposals(messages, rows, extract) {
+export async function proposals(messages, rows, extract, modelOnly = false) {
   const context = extract ? contextFor(messages, rows) : [];
   const model = extract && messages.length ? await extract({
     messages: messages.map(({ text }) => ({ text })),
@@ -90,15 +90,15 @@ export async function proposals(messages, rows, extract) {
   }) : [];
   const result = [];
   for (const [i, m] of messages.entries()) {
-    const rules = extractHistory([{ provider: m.provider, messages: [{ role: 'user', text: m.text }] }]).notes;
+    const rules = modelOnly ? [] : extractHistory([{ provider: m.provider, messages: [{ role: 'user', text: m.text }] }]).notes;
     const quotes = new Map();
     const source = { at: m.at, received: m.received, provider: m.provider,
       ...(m.thread && { thread: m.thread, messageId: m.id }), ...(m.archive && { archive: m.archive }) };
     // Only the authorized direct-capture path sets this marker. A transcript
     // or a model suggestion cannot opt itself into automatic project writes.
-    if (m.projectCapture) {
+    if (m.projectCapture && !modelOnly) {
       const entry = candidate(m.text);
-      if (entry?.projectType) result.push({ note: { ...source, ...entry.input } });
+      if (entry?.projectType) result.push({ message: i, note: { ...source, ...entry.input } });
       continue;
     }
     for (const n of rules) {
@@ -108,7 +108,8 @@ export async function proposals(messages, rows, extract) {
     for (const claim of model.filter(item => item.message === i)) {
       const { quote: body, title, kind, relation, target } = claim;
       if (!safeText(body) || !safeText(title) || !m.text.split(/(?<=[.!?])\s+|[\r\n]+/u).some(s => s.trim() === body)) continue;
-      const item = quotes.get(body) ?? { note: { ...source, body, title, kind }, review: true };
+      const item = quotes.get(body) ?? { note: { ...source, body, title, kind },
+        review: !modelOnly || claim.review !== false || !!relation };
       // A prior memory can be relevant to a different sentence in this
       // batch. Require overlap with this specific claim before suggesting a link.
       if (relation && context[target]) {
@@ -121,7 +122,7 @@ export async function proposals(messages, rows, extract) {
       quotes.set(body, item);
     }
     if (m.archive) for (const item of quotes.values()) item.review = true;
-    result.push(...quotes.values());
+    for (const item of quotes.values()) result.push({ message: i, ...item });
   }
   return result;
 }

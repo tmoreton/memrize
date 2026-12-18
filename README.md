@@ -26,9 +26,11 @@ To try a changed decision, [review two sample sessions](https://memrize.ai/guide
 
 [Codex](https://memrize.ai/integrations/codex) and [Claude Code](https://memrize.ai/integrations/claude-code) prefer a 30-day connection across chats on the agent’s computer. A restricted shell can use a one-hour session. For [ChatGPT desktop or a text-only chat](https://memrize.ai/integrations/chatgpt), share a profile in a supported tab or use **Copy for chat** on one saved note.
 
+**Full access + automatic capture** is preselected for native setup with Node.js 22.13+ and a workspace that supports Inbox sync. It grants profile-wide memory editing and file and conversation access. Older and new Codex and Claude Code chats are included, even without a project. Choose a profile, narrow the scope or select **Lower access** before approving. Once setup finishes, the [Inbox helper](docs/history-sync.md#automatic-capture) starts and the Organizer uses Amazon Nova Lite on Bedrock by default. Model charges may apply.
+
 For [Cursor or VS Code](https://memrize.ai/integrations/cursor-vscode) and [other MCP clients](https://memrize.ai/integrations/mcp), choose **Connect an agent → Other setup options → Other MCP client**. Start with **Look up memories** and select a profile. Use **Manual setup** to supply the Streamable HTTP URL and private Authorization value in the client’s settings. Keep it out of Git, chat and project files. For the [official MCP Registry](https://registry.modelcontextprotocol.io/?q=io.github.tmoreton%2Fmemrize) or [Glama](https://glama.ai/mcp/servers/tmoreton/memrize), check the repository is `tmoreton/memrize` and the hosted endpoint is `https://memrize.ai/mcp` ([manifest](server.json)).
 
-Open **Agent connections → Manage** to change file access or auto-save, check expiration or revoke a connection.
+Open **Agent connections → Capture** to see saved, skipped and pending items, pause or resume, or change the scope. Use **Manage** to change file access, check expiration or revoke a connection.
 
 To try a handoff, paste this into Claude Code or Codex.
 
@@ -108,7 +110,7 @@ Choose a profile and select **New memory**. If prompted to connect an agent firs
 
 ### Bring your history
 
-Choose **Import / export → AI history** to [review conversations and notes](docs/history.md) before import. Extraction uses rules by default. [Continuous sync](docs/history-sync.md) and [one-time local AI review](docs/history-sync.md#local-review-with-optional-ollama) are separate options.
+Choose **Import / export → AI history** to [review conversations and notes](docs/history.md) before a manual import. This preview uses local rules. [Automatic capture](docs/history-sync.md#automatic-capture) uses model extraction. [One-time local AI review](docs/history-sync.md#local-review-with-optional-ollama) is also available.
 
 Open **Organize** to [set up a profile's temporary inbox](docs/history-sync.md#memory-organizer). Memrize can process new captures nightly or on demand. You can also [preview saved history](docs/history-sync.md#revisit-saved-history) before queuing earlier messages.
 

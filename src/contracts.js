@@ -26,7 +26,8 @@ export const graphImport = z.strictObject({
 export const memoryInput = z.strictObject({ title: text(120), body: text(4_000), kind });
 export const editInput = memoryInput.extend({ version: z.number().int().positive() });
 export const profileInput = z.strictObject({ name: text(40) });
-export const grantInput = z.strictObject({ label: text(60), permission: z.enum(['read', 'write', 'edit']), autoSave: z.boolean().optional() });
+export const grantInput = z.strictObject({ label: text(60), permission: z.enum(['read', 'write', 'edit']),
+  autoSave: z.boolean().optional(), modelAutoSave: z.literal(true).optional() });
 export const remoteConnectionInput = grantInput.extend({ profileId: id, permission: grantInput.shape.permission.default('read'),
   client: z.enum(['codex', 'claude', 'token', 'service']).optional(), authentication: z.enum(['oauth', 'token', 'client_credentials']).default('oauth') })
   .refine(input => (input.client === 'service') === (input.authentication === 'client_credentials'), 'Choose a supported connection type.');

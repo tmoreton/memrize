@@ -37,7 +37,18 @@ function open(data, respond = () => data) {
     check(key, value) { const node = get(key); node.checked = value; node.dispatchEvent(new Event('change')); } };
 }
 
-test('profile activation and extraction require separate choices and disabling warns about clearing the queue', async () => {
+test('new Organizer activations disclose the default model and preserve it on save', async () => {
+  const data = { ...settings, modelOnly: true, modelName: 'Amazon Nova Lite' };
+  const ui = open(data, input => ({ ...data, ...input }));
+  await ui.ready;
+  assert.match(ui.text(), /Amazon Nova Lite on Amazon Bedrock.*charges/u);
+  assert.doesNotMatch(ui.text(), /rules only/iu);
+  ui.check('enabled', true);
+  await ui.get('Save settings').click();
+  assert.deepEqual(ui.calls, [{ action: 'settings', enabled: true, model: true, modelOnly: true, retentionDays: 7 }]);
+});
+
+test('legacy profile settings keep separate extraction choices and disabling warns about clearing the queue', async () => {
   const ui = open(settings, input => ({ ...settings, ...input }));
   await ui.ready;
   assert.equal(ui.get('enabled').checked, false);

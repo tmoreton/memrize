@@ -207,11 +207,15 @@ export class DynamoStore {
     return { id, name, ...(includeShare && sharedAt && { chatgptShare: { sharedAt, lastLookupAt, lastLookupId, sampleSearchAt, sampleSearchId } }) };
   }
 
+  chatGPTShareWrites(profileId, now) {
+    return [{ Update: { TableName: this.table, Key: this.key(profileKey(profileId)),
+      ConditionExpression: 'attribute_exists(id)', UpdateExpression: 'SET chatgptSharedAt = :now',
+      ExpressionAttributeValues: { ':now': now } } }, { Update: this.completedSetupUpdate() }];
+  }
+
   async recordChatGPTShare(userId, profileId, now) {
     if (userId !== this.userId) return false;
-    return this.transact([{ Update: { TableName: this.table, Key: this.key(profileKey(profileId)),
-      ConditionExpression: 'attribute_exists(id)', UpdateExpression: 'SET chatgptSharedAt = :now',
-      ExpressionAttributeValues: { ':now': now } } }, { Update: this.completedSetupUpdate() }]);
+    return this.transact(this.chatGPTShareWrites(profileId, now));
   }
 
   async agentProfile() {
@@ -306,28 +310,42 @@ export class DynamoStore {
     }
   }
 
-  async createRemoteConnection({ profileId, label, permission, authentication, client, autoSave: requested }, tokenHash, now, expiresAt, id = randomUUID(), receipt) {
+  remoteConnectionWrites({ profileId, label, permission, authentication, client, autoSave: requested, capture }, tokenHash, now, expiresAt, id, receipt) {
     const autoSave = newConnectionAutoSave(permission, requested);
-    const connection = { id, profileId, label, permission, autoSave, authentication, ...(client && { client }), tokenHash, createdAt: now, expiresAt };
+    const connection = { id, profileId, label, permission, autoSave, authentication, ...(client && { client }),
+      ...(capture && { managedCapture: true }), tokenHash, createdAt: now, expiresAt };
     const changes = [this.put(remoteKey(id), connection), { Update: this.completedSetupUpdate() }];
     if (receipt) changes.push(receipt);
+    return { connection, changes };
+  }
+
+  async createRemoteConnection(input, tokenHash, now, expiresAt, id = randomUUID(), receipt) {
+    const { connection, changes } = this.remoteConnectionWrites(input, tokenHash, now, expiresAt, id, receipt);
     return await this.transact(changes) ? connection : null;
   }
 
-  createProjectGrants(profileId, grants, now, expiresAt) {
+  projectGrantWrites(profileId, grants, now, expiresAt) {
     const writes = grants.map(({ id, label, permission, hash, autoSave }) => this.put(remoteKey(id), {
       id, label, profileId, permission, autoSave: newConnectionAutoSave(permission, autoSave), project: true, authentication: 'token', tokenHash: hash, createdAt: now, expiresAt,
     }));
-    return this.transact([...writes, { Update: this.completedSetupUpdate() }]);
+    return [...writes, { Update: this.completedSetupUpdate() }];
+  }
+
+  createProjectGrants(profileId, grants, now, expiresAt) {
+    return this.transact(this.projectGrantWrites(profileId, grants, now, expiresAt));
+  }
+
+  autoSaveUpdate(id, enabled, now) {
+    return { Update: { TableName: this.table, Key: this.key(remoteKey(id)),
+      UpdateExpression: 'SET autoSave = :enabled',
+      ConditionExpression: 'attribute_not_exists(revokedAt) AND expiresAt > :now AND #permission IN (:w, :e)',
+      ExpressionAttributeNames: { '#permission': 'permission' },
+      ExpressionAttributeValues: { ':enabled': enabled, ':now': now, ':w': 'write', ':e': 'edit' } } };
   }
 
   async setAutoSave(userId, id, enabled, now) {
     if (userId !== this.userId) return false;
-    return this.transact([{ Update: { TableName: this.table, Key: this.key(remoteKey(id)),
-      UpdateExpression: 'SET autoSave = :enabled',
-      ConditionExpression: 'attribute_not_exists(revokedAt) AND expiresAt > :now AND #permission IN (:w, :e)',
-      ExpressionAttributeNames: { '#permission': 'permission' },
-      ExpressionAttributeValues: { ':enabled': enabled, ':now': now, ':w': 'write', ':e': 'edit' } } }]);
+    return this.transact([this.autoSaveUpdate(id, enabled, now)]);
   }
 
   async captureCandidates(profileId, subject) {

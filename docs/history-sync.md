@@ -1,6 +1,24 @@
 # Continuous history sync
 
-Run this helper on the computer where Claude Code or Codex stores the sessions you want to share. It follows only your selected projects and sources while the process is running. Sync is one-way. You can stop at any time and keep the imported items. For occasional transfers or item-by-item review, use **Import / export** in the dashboard.
+## Automatic capture
+
+Start **Connect an agent** on the computer where Codex or Claude Code keeps your sessions. The native installer needs Node.js 22.13+ for capture. To build the approval picker it reads local session metadata and includes up to 120 short project labels and installation-specific identifiers in the approval link. Keep the link private. Messages stay on the computer until you approve.
+
+**Full access + automatic capture** preselects both agents, all current and future projects, projectless chats and older messages. Pick the destination profile and adjust each source on that screen. **Lower access** skips the watcher and file access. Full access allows the connecting agent to read and change notes, files and conversations throughout the profile. The project choices limit automatic capture. Use separate profiles to keep clients’ saved material apart.
+
+Once you approve, Memrize enables the Organizer for this profile and the installer starts a background Inbox helper after verifying the connection. It checks Codex `sessions` and `archived_sessions` and Claude Code `projects` on this computer. Setup honors `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. A project is the session’s working directory. Sessions with no directory, a home or root directory, or an automatically dated Codex chat folder count as projectless. Mixed directories, subagent logs, links, unsupported formats and files over 64 MiB are skipped.
+
+Only filtered user messages up to 8,000 characters go to the Inbox, along with the source, timestamps and opaque IDs. The helper also reports short project labels and counts. It excludes assistant replies, tool output and attachments. Privacy filters can miss sensitive text. The helper checks for changes about every 30 seconds and requests one bounded Organizer batch at a time. Older histories can take several passes. The default extraction model is [Amazon Nova Lite](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-lite.html) on Amazon Bedrock. Model charges may apply.
+
+Open **Agent connections → Capture** to see sync status, items withheld or skipped, recent saves, pending messages and review suggestions. **Pause capture** stops new submissions. It leaves saved memories and queued messages in place. Resuming or changing scope starts with new messages unless you select **Include older messages in this scope**. For conflicts or uncertain claims, open **Organizer** to inspect the evidence. File access and the Organizer must both stay enabled for sync.
+
+The private helper and checkpoint live under `~/.memrize/history-sync`. If the process stops or the computer restarts, rerun the original setup continuation to restart it. Access lasts up to 30 days and ends on revocation.
+
+Other writable MCP clients, project hooks and shared tabs preselect auto-save. Where the approval shows the model, choosing auto-save enables the same Organizer for the profile. Each new tool submission can trigger one batch. These clients can only submit user statements that the host provides. They cannot read back older chats through MCP. Approving auto-save alone grants no file access.
+
+## Manual sync
+
+For separate command-line sync, run the helper below on the computer where Claude Code or Codex stores the sessions you want to share. Avoid running two helpers for the same sessions. For occasional transfers or item-by-item review, use **Import / export** in the dashboard.
 
 ## Connect one profile
 
@@ -19,14 +37,14 @@ The helper uses the write access you explicitly grant. It operates independently
 
 ## Memory organizer
 
-Select the destination profile, open **Organize**, enable the organizer and choose **Save settings**. Each profile starts with the organizer off. **Run now** processes one batch and checks earlier automatic notes for clutter and missing project links. As the profile owner, review suggested changes individually.
+Full native approval enables the Organizer. To enable it separately, select the destination profile, open **Organize**, enable the organizer and choose **Save settings**. **Run now** processes one batch and checks earlier automatic notes for clutter and missing project links. As the profile owner, review suggested changes individually.
 
 - **Collect** with `--mode inbox` in the command below. The watcher sends user messages up to 8,000 characters after local privacy checks. Assistant replies, tools, attachments, Markdown sources and larger turns are omitted. It sends a provider, timestamp and opaque identifiers with the text. Filters can miss sensitive information. Only select projects appropriate for this profile.
 - **Keep** explicit saves immediate. Eligible auto-saves from MCP and the ChatGPT tab now wait for processing. The existing sync modes stage automatic notes too, reported as `staged`. Conversation and file modes still store their selected originals. The organizer reads eligible user messages from newly synced or agent-saved conversations. Staged items are separate from notes, search results, graph data and backups.
-- **Organize** using rules first. For example, “I maintain Orchard” and “We use SQLite for Orchard” become two searchable notes with a project branch. A repeated fact is skipped. If a newer claim disagrees with a saved one, review the evidence before replacing the earlier note or flagging a conflict. An accepted replacement retains history. Archive a recent addition to exclude it from normal recall and restore it in List view. Opaque receipts help prevent retries from recreating a deleted note.
+- **Organize** with model extraction. Memrize verifies that each passage came from the user, skips repeated claims and saves clear statements. If a newer claim disagrees with a saved one, review the evidence before replacing the earlier note or flagging a conflict. An accepted replacement retains history. Archive a recent addition to exclude it from normal recall and restore it in List view. Opaque receipts help prevent retries from recreating a deleted note.
 - **Choose retention** of 1, 7 or 30 days for pending messages and unsaved proposals. Seven days is the default. Expired content is ignored and reclaimed on the next organizer visit, inbox write or sweep. Turning the organizer off clears the pending queue and proposals. Existing files, conversations and saved memories have separate controls.
 
-The local server checks for a nightly run at 07:00 UTC and catches up on restart. [Hosted scheduling](deployment.md#optional-hosted-memory-organizer) is optional. **Organize** shows **Runs nightly** or **Run manually**. Each batch processes up to 12 messages and 16,000 characters, with up to ten batches per profile each night. If the inbox fills, process pending messages and retry sync.
+The local server checks for a nightly run at 07:00 UTC and catches up on restart. [Hosted scheduling](deployment.md#optional-hosted-memory-organizer) is optional. Automatic capture can process the Inbox without a nightly job. Each batch processes up to 12 messages and 16,000 characters, with up to ten batches per profile each night. If the inbox fills, process pending messages and retry sync.
 
 Check **Graph → Activity** for the inbox count, the last seven batches and recently updated subjects. The saved total includes promoted facts. Open [Overview](history.md#explore-imported-memories) to inspect sources and review suggested links.
 
@@ -41,14 +59,14 @@ The preview counts filtered user messages up to 8,000 characters each. It exclud
 
 ### Optional model settings
 
-**Use Amazon Bedrock** sends filtered inbox text and up to 12 relevant, filtered notes from this profile to the configured model during extraction. By default, model-only suggestions need review. Proposed corrections always require approval. The model cannot edit or delete memories. A failed extraction leaves the batch available for retry until expiry.
+Model extraction sends filtered Inbox text and up to 12 relevant, filtered notes from this profile to Amazon Bedrock. This includes messages already queued in the profile. Uncertain suggestions and proposed corrections need review. The model cannot edit or delete memories. Failed batches stay available for retry until expiry. Automatic capture never switches to rule-based extraction on failure.
 
 **Organize → Settings** offers two additional choices. Both start off.
 
 - **Connect topics across this profile** sends filtered saved memories and pending suggestions to Bedrock to group subjects and suggest connections in Overview. Each pass covers up to 60 sources and 16,000 characters of note text. Nightly runs check for new evidence. Choose **Update overview** for a manual pass, even with an empty inbox. You can leave inbox extraction on rules and still use analysis. The analysis model only sees eligible memories and suggestions, so it can miss facts that rules skipped. Amazon Ergo can process these records across US AWS Regions.
 - **Save corroborated facts** requires model-based inbox extraction. It can save a pending suggestion automatically when matching first-person statements appear in two distinct saved conversations. Repeated messages from one conversation, inbox-only captures and history files cannot corroborate a fact. Conflicts still need review.
 
-For local development, leave both `MEMORY_CONSOLIDATION_MODEL` and `MEMORY_PROFILE_MODEL` unset for rules only. The first sets the inbox model and the second overrides the profile model. See [deployment settings](deployment.md#optional-hosted-memory-organizer) for permissions and model tests.
+For local development, configure an AWS Region and credentials with permission to invoke `amazon.nova-lite-v1:0`. Set `MEMORY_CONSOLIDATION_MODEL` to override the default and `MEMORY_PROFILE_MODEL` for optional profile analysis. Existing Organizer settings remain in effect until the owner changes them or approves full capture. See [deployment settings](deployment.md#optional-hosted-memory-organizer) for permissions and model tests.
 
 ## Preview and start
 

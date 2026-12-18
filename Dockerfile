@@ -6,6 +6,7 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
  && mkdir /data && chown node:node /data
 COPY --chmod=755 src/ src/
 COPY --chmod=755 public/ public/
+COPY --chmod=755 scripts/ scripts/
 USER node
 EXPOSE 4317
 HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=4 \

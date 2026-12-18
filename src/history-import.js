@@ -7,13 +7,17 @@ import { digest, records } from './file-storage.js';
 import { changeGraph } from './memory-graph.js';
 import { stableId } from './workspace-records.js';
 import { stageSync, unavailable } from './organizer-inbox.js';
+import { captureReport, projectId, watcherStatus } from './capture.js';
 
 const provider = z.enum(['Claude', 'ChatGPT', 'Claude Code', 'Codex', 'Markdown']);
 const at = z.int().positive().max(8640000000000000).nullable();
 const key = z.string().regex(/^[a-f0-9]{64}$/u);
 const request = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('capture-status') }), captureReport,
+  z.strictObject({ action: z.literal('capture-process'), revision: z.uuid() }),
   z.strictObject({ action: z.literal('status'), mode: z.enum(['memories', 'conversations', 'files', 'inbox']) }),
   z.strictObject({ action: z.literal('inbox'), provider: provider.exclude(['Markdown']), key,
+    revision: z.uuid().optional(), project: projectId.nullable().optional(),
     messages: z.array(z.strictObject({ key, at, text: message.shape.text })).min(1).max(20) }),
   z.strictObject({ action: z.literal('notes'), notes: z.array(memoryInput.extend({ provider, at })).min(1).max(20) }),
   relationship.extend({ action: z.literal('link') }),
@@ -106,6 +110,9 @@ export async function historyImport(store, profile, input, grant) {
   const op = parsed.data;
   const scope = profile.id;
   if (grant) requireAccess(grant.profileId === scope && ['write', 'edit'].includes(grant.permission));
+  if (op.action.startsWith('capture-')) return watcherStatus(store, grant, op);
+  if (grant?.managedCapture) requireAccess(op.action === 'inbox');
+  else if (op.action === 'inbox') requireAccess(op.revision === undefined && op.project === undefined);
   if (op.action === 'status') {
     const files = grant ? await fileAccess(store, grant) : Boolean(store.db || store.fileStorage);
     requireAccess(op.mode === 'memories' || files);

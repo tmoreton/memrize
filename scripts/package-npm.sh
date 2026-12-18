@@ -14,7 +14,8 @@ trap 'rm -rf -- "$stage"' EXIT
 # Reuse the source release allowlist. Extract only the local runtime and notices.
 sh "$project/scripts/package-source.sh" "$stage/source.zip"
 unzip -q "$stage/source.zip" -d "$stage" 'memeriz/src/*' 'memeriz/public/*' \
-  memeriz/scripts/memrize.mjs memeriz/package.json memeriz/package-lock.json \
+  memeriz/scripts/memrize.mjs memeriz/scripts/native-sync.mjs memeriz/scripts/sync-client.mjs \
+  memeriz/package.json memeriz/package-lock.json \
   memeriz/server.json memeriz/README.md memeriz/LICENSE memeriz/THIRD-PARTY-NOTICES.txt
 cd "$stage/memeriz"
 chmod 755 scripts/memrize.mjs

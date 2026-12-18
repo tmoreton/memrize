@@ -10,8 +10,9 @@ export function codexCallbackId(origin) {
     .digest().subarray(0, 9).toString('base64url');
 }
 
-export function publicConnection({ id, profileId, label, project, client, autoSave, permission = 'read', authentication = 'oauth', createdAt, expiresAt, revokedAt, lastSearchAt, sampleSearchAt, sampleSearchId, lastLookupAt, lastLookupId, renewedAt, legacyExpiresAt, deviceHashes }) {
+export function publicConnection({ id, profileId, label, project, client, autoSave, managedCapture, permission = 'read', authentication = 'oauth', createdAt, expiresAt, revokedAt, lastSearchAt, sampleSearchAt, sampleSearchId, lastLookupAt, lastLookupId, renewedAt, legacyExpiresAt, deviceHashes }) {
   return { id, profileId, label, ...(client && { client }), ...(autoSave && { autoSave: true }), ...(project ? { project: true } : {}),
+    ...(managedCapture && { managedCapture: true }),
     ...(authentication === 'client_credentials' && { renewedAt, legacyExpiresAt }),
     ...(client === 'token' && authentication === 'token' && !project && !deviceHashes && { canEnableRenewal: true }),
     permission, authentication, createdAt, expiresAt, lastSearchAt, sampleSearchAt, sampleSearchId, lastLookupAt, lastLookupId, revokedAt: revokedAt ?? null };

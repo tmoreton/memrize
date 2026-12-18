@@ -15,6 +15,7 @@ import { detachNeighbor, graphFields, graphNode, graphPageSize, neighborIds, val
 const memoryColumns = `m.id, m.title, m.body, m.kind, m.source, m.source_label AS sourceLabel,
   m.created_at AS createdAt, m.updated_at AS updatedAt, m.version, m.graph`;
 const grantColumns = `g.id, g.profile_id AS profileId, g.label, g.auto_save AS autoSave, CASE WHEN g.can_edit = 1 THEN 'edit' ELSE g.permission END AS permission, g.created_at AS createdAt,
+  EXISTS(SELECT 1 FROM library WHERE profile_id=g.profile_id AND key='capture#' || g.id) AS managedCapture,
   g.expires_at AS expiresAt, g.revoked_at AS revokedAt, g.last_search AS lastSearchAt, g.last_lookup AS lastLookupAt, g.last_memory AS lastLookupId, g.sample_search AS sampleSearchAt, g.sample_id AS sampleSearchId`;
 
 function readMemory(row, includeLinks = false, includeVersion = false) {
@@ -250,13 +251,14 @@ export class Store {
   }
 
   recordChatGPTShare(userId, profileId, now) {
-    return this.transaction(() => {
+    const share = () => {
       if (!this.profile(userId, profileId)) return false;
       this.db.prepare(`INSERT INTO chatgpt_shares (profile_id, shared_at) VALUES (?, ?)
         ON CONFLICT(profile_id) DO UPDATE SET shared_at = excluded.shared_at`).run(profileId, now);
       this.dismissAgentSetup(userId);
       return true;
-    });
+    };
+    return this.inTransaction ? share() : this.transaction(share);
   }
 
   chatgptShare(profileId) {
@@ -572,7 +574,7 @@ export class Store {
   }
 
   createProjectGrants(profileId, grants, now, expiresAt) {
-    return this.transaction(() => {
+    const create = () => {
       const insert = this.db.prepare(`INSERT INTO grants (id, profile_id, label, permission, token_hash, created_at, expires_at, can_edit, auto_save)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
       for (const { id, hash } of grants) {
@@ -585,7 +587,8 @@ export class Store {
       }
       this.db.prepare('UPDATE users SET agent_setup_pending = 0 WHERE id = (SELECT user_id FROM profiles WHERE id = ?)').run(profileId);
       return true;
-    });
+    };
+    return this.inTransaction ? create() : this.transaction(create);
   }
 
   grants(userId) {

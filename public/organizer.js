@@ -11,7 +11,7 @@ const actions = {
 };
 
 const count = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's');
-const schedule = data => data.scheduled ? 'Runs nightly' : 'Run manually';
+const schedule = data => data.scheduled ? 'Runs nightly' : data.modelOnly ? 'Runs during automatic capture or on demand' : 'Run manually';
 
 export function organizerDialog({ api, element: el, button, field, select, dialog, currentProfile, dateLong, refresh, loadMemory, focusId }) {
   const { id, name } = currentProfile();
@@ -89,19 +89,20 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
     const autoPromote = el('input', { type: 'checkbox', name: 'autoPromote' });
     const retention = select('retentionDays', [['1', '1 day'], ['7', '7 days'], ['30', '30 days']], String(data.retentionDays));
     enabled.checked = data.enabled;
-    model.checked = data.model && data.modelAvailable;
+    model.checked = (data.model || !!data.modelOnly) && data.modelAvailable;
     reflect.checked = !!data.reflect;
     autoPromote.checked = !!data.autoPromote;
     const warning = hint('Turning this off clears all pending messages and suggestions. Saved memories, conversations and files stay in place.');
     const save = button('Save settings', () => request({ action: 'settings', enabled: enabled.checked,
       model: enabled.checked && model.checked && data.modelAvailable, retentionDays: Number(retention.value),
+      ...(data.modelOnly && { modelOnly: true }),
       ...(!reflect.disabled && reflect.checked && { reflect: true }),
       ...(!autoPromote.disabled && autoPromote.checked && { autoPromote: true }) }), 'primary');
     function change() {
       retention.disabled = !enabled.checked;
-      model.disabled = !enabled.checked || !data.modelAvailable;
+      model.disabled = !enabled.checked || !data.modelAvailable || !!data.modelOnly;
       reflect.disabled = !enabled.checked || !profileAvailable;
-      autoPromote.disabled = model.disabled || !model.checked;
+      autoPromote.disabled = !enabled.checked || !model.checked;
       warning.hidden = enabled.checked || !data.enabled;
       save.disabled = !enabled.checked && !data.enabled;
       save.textContent = warning.hidden ? 'Save settings' : 'Turn off and clear inbox';
@@ -117,13 +118,15 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
       choice(enabled, 'Enable for ' + name, schedule(data) + '. Memrize keeps lasting facts, skips duplicates and suggests changes to your graph.'),
       hint('New automatic captures and user messages from synced or agent-saved conversations go into a temporary inbox. Use --mode inbox to sync without saving transcripts. This requires file access.'),
       field('Keep pending messages for up to', retention),
-      choice(model, 'Use Amazon Bedrock', data.modelAvailable
+      data.modelOnly ? hint((data.modelName === 'Amazon Bedrock' ? data.modelName : data.modelName + ' on Amazon Bedrock')
+        + ' selects memories from filtered Inbox text using relevant saved memories. Model charges may apply.')
+        : choice(model, 'Use Amazon Bedrock', data.modelAvailable
         ? (data.modelName ?? 'Bedrock') + ' looks for facts in filtered inbox text and relevant memories. Each batch can incur model charges. Leave off for rules only in the inbox.'
         : 'The inbox uses rules only. No extraction model is configured.'),
       ...(profileAvailable ? [
         choice(reflect, 'Connect topics across this profile', profileName + ' groups filtered saved memories and pending suggestions for Overview.' +
           (data.profileModelUS ? ' Bedrock can process this data across US Regions.' : '') +
-          ' ' + analysis + ' Model charges apply even when the inbox uses rules.'),
+          ' ' + analysis + ' Model charges apply.'),
       ] : []),
       ...(data.modelAvailable ? [
         choice(autoPromote, 'Save corroborated facts', 'Automatically save matching first-person statements from two different saved conversations. Conflicts and single-source suggestions still need review.'),
@@ -151,6 +154,7 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
     const summary = enabled ? count(data.pending, 'message') + ' waiting' : 'Organizer off';
     const description = enabled ? schedule(data) + ' · ' + mode : 'Enable this profile to collect new messages.';
     panel.replaceChildren(el('div', { class: 'health-heading' }, el('div', {}, heading(summary), hint(description)), setup));
+    if (enabled && data.modelIssue) panel.append(hint('Model extraction failed. Messages are still in the Inbox. Check Bedrock access or try Run now again before they expire.'));
     if (enabled) panel.append(el('div', { class: 'organizer-run' }, run,
       hint('Process one batch and check earlier synced notes for clutter and missing links.')));
     if (enabled && data.reflect) {
@@ -168,8 +172,8 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
         button('Preview history files', () => request({ action: 'history', source: 'archives' })))));
     function batch({ at, processed, added, duplicates, linked, skipped, proposed, promoted }, label = '') {
       return el('div', { class: 'organizer-note' }, heading(label + dateLong.format(at)), hint([
-        processed + ' processed', added + ' added' + (promoted ? ' (' + promoted + ' corroborated)' : ''),
-        ...(proposed ? [count(proposed, 'suggestion')] : []), count(duplicates, 'duplicate'), count(linked, 'link'), skipped + ' skipped',
+        processed + ' processed', added + ' saved' + (promoted ? ' (' + promoted + ' corroborated)' : ''),
+        ...(proposed ? [proposed + ' queued for review'] : []), count(duplicates, 'duplicate'), count(linked, 'link'), skipped + ' skipped',
       ].join(' · ')));
     }
     if (lastRun) panel.append(batch(lastRun, 'Last run · '));

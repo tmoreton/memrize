@@ -1,6 +1,8 @@
 import { historyImport } from './history-import.js';
-import { organizer, readOverview } from './consolidation.js';
-import { captureStatement } from './organizer-inbox.js';
+import { approveCapture, approveProjectSaves, approveTabSaves, captureApproval, captureAvailable, captureChange,
+  ownerCapture, projectCatalog, submitAutoSave } from './capture.js';
+import { modelName, organizer, readOverview } from './consolidation.js';
+import { captureModel } from './consolidation-model.js';
 import { attributeUsage } from './usage.js';
 import { manageProfile, profileAction } from './profiles.js';
 import { changeTrash, deletion, listTrash, pruneTrash, removeMemory, trashAction } from './trash.js';
@@ -53,7 +55,7 @@ const assets = new Map([
   ['/connect', ['index.html', 'text/html; charset=utf-8']],
   ['/chatgpt', ['chatgpt.html', 'text/html; charset=utf-8']],
   ...staticFiles('js', 'text/javascript', [
-    'account', 'account-client', 'analytics', 'app', 'backup', 'chatgpt', 'connections',
+    'account', 'account-client', 'analytics', 'app', 'backup', 'capture-scope', 'capture-ui', 'chatgpt', 'connections',
     'discovery', 'email-link', 'files', 'guide-handoff', 'handoff', 'history-archive', 'history-plan',
     'history-read', 'history-review', 'history-ui', 'landing', 'map-layout', 'map-overview', 'memory-demo', 'memory-graph', 'memory-map',
     'memory-network', 'memory-text', 'review-index', 'setup', 'site-tools', 'skill-bundle', 'sources', 'teams',
@@ -101,6 +103,7 @@ const hostedSessionInput = z.union([
   z.strictObject({ refreshToken: z.string().min(1).max(3900) }),
 ]);
 const maxBytes = 32 * 1024;
+const approvalLimit = 64 * 1024; // Up to 120 Unicode labels, project IDs and the selection.
 const uploadLimit = 4 * 1024 * 1024 + 256 * 1024;
 const conversationLimit = 256 * 1024;
 const loginInput = z.strictObject({ email, password });
@@ -112,6 +115,7 @@ const desktopQuery = searchInput.extend({ limit: z.coerce.number().int().min(1).
 const projectApproval = z.strictObject({
   // Cognito subjects are opaque identifiers and can use non-RFC UUID variant bits.
   owner: z.string().regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u), profileId: id, project: profileInput.shape.name, deadline: z.number().int().safe(),
+  modelAutoSave: grantInput.shape.modelAutoSave,
   agents: z.array(z.strictObject({ client: z.enum(['codex', 'claude']), id, hash: z.string().regex(/^[a-f0-9]{64}$/u),
     permission: grantInput.shape.permission, autoSave: grantInput.shape.autoSave })).min(1).max(2),
 });
@@ -121,10 +125,11 @@ const agentRequestFields = {
 };
 const emailStart = z.strictObject({ email, agent: z.strictObject({
   ...agentRequestFields, profile: profileInput.shape.name.optional(), access: grantInput.shape.permission,
+  projects: projectCatalog.optional(),
 }).refine(validSessionMode, 'A generic assistant needs a temporary session.').optional() });
 const agentApproval = z.strictObject({
   ...agentRequestFields, profileId: id, permission: grantInput.shape.permission, requestedProfile: profileInput.shape.name.optional(),
-  autoSave: grantInput.shape.autoSave,
+  autoSave: grantInput.shape.autoSave, modelAutoSave: grantInput.shape.modelAutoSave, capture: captureApproval.optional(),
 }).refine(validSessionMode, 'A generic assistant needs a temporary session.');
 const empty = z.object({});
 const listOptions = z.object({
@@ -386,10 +391,12 @@ async function remoteConnections(request, response, parts, store, user, remote, 
   }
   if (parts.length === 2 && request.method === 'POST') {
     const input = parse(remoteConnectionInput, await readJson(request));
+    if (input.modelAutoSave) assert(request.headers.origin === new URL(remote.resource).origin, 403, 'Approve auto-save from your workspace.');
     if (input.client === 'service') assert(request.headers.origin === new URL(remote.resource).origin, 403, 'Approve renewal from your workspace.');
     assert(await store.profile(user.id, input.profileId), 404, 'Profile not found.');
     const key = token();
-    const connection = await store.createRemoteConnection(input, digest(key), now, now + GRANT_MS);
+    const connection = input.modelAutoSave ? await approveCapture(store, { ...input, hash: digest(key) }, now, now + GRANT_MS)
+      : await store.createRemoteConnection(input, digest(key), now, now + GRANT_MS);
     assert(connection, 409, 'Try creating the connection again.');
     if (input.client === 'service') return send(response, 201, installation(connection, user.id, key, request.headers.origin));
     return send(response, 201, {
@@ -547,7 +554,7 @@ export function createApp(defaultStore, { hosted } = {}) {
           assert(request.headers.origin === origin, 403, 'Use the workspace sign-in page.');
           const ip = request.headers['x-memory-source-ip'] || 'unknown';
           if (path.endsWith('/start')) {
-            const { email: address, agent } = parse(emailStart, await readJson(request));
+            const { email: address, agent } = parse(emailStart, await readJson(request, approvalLimit));
             if (agent) {
               assert(hosted.agentSetup, 404, 'Agent setup is unavailable in this workspace.');
               assert(agent.deadline > now && agent.deadline <= now + 16 * 60_000, 410, 'The setup link expired. Run setup again in your agent.');
@@ -627,6 +634,7 @@ export function createApp(defaultStore, { hosted } = {}) {
       if (method === 'GET' && path === '/health') return send(response, 200, { status: 'ok' });
       if (method === 'GET' && path === '/api/config') return send(response, 200, {
         directSetup: !hosted || Boolean(hosted.remote && hosted.agentSetup),
+        capture: captureAvailable(store), captureModel: modelName(captureModel()),
         files: Boolean(store?.db || store?.fileStorage),
         hosted: Boolean(hosted), skills: Boolean(store?.skills), desktop: Boolean(hosted?.desktopEnabled), remote: Boolean(hosted?.remote),
       });
@@ -714,7 +722,7 @@ export function createApp(defaultStore, { hosted } = {}) {
       }
       if ((!hosted || hosted.remote) && method === 'POST' && path === '/api/agent-setup/approve') {
         assert(request.headers.origin === origin, 403, 'Approve from your workspace.');
-        const input = parse(agentApproval, await readJson(request));
+        const input = parse(agentApproval, await readJson(request, approvalLimit));
         assert(input.deadline > now && input.deadline <= now + 16 * 60_000, 410, 'The setup link expired. Run setup again in your agent.');
         const profile = await store.profile(user.id, input.profileId);
         assert(profile && (!input.account || input.account === user.email.toLowerCase()) &&
@@ -722,9 +730,13 @@ export function createApp(defaultStore, { hosted } = {}) {
         const label = agentClientNames[input.client] + (input.session ? ' session · ' : ' · ') + profile.name;
         const expiresAt = now + (input.session ? 60 * 60_000 : GRANT_MS);
         const grant = { ...input, label, authentication: 'token' };
+        if (hosted) assert(hosted.agentSetup, 404, 'This workspace requires a setup command from Agent connections.');
+        const receipt = hosted?.agentSetup.write(input.id, input.hash, user.id, digest(user.email.toLowerCase()), input.deadline);
+        if (input.capture || input.modelAutoSave) {
+          await approveCapture(store, grant, now, expiresAt, receipt);
+          return send(response, 204);
+        }
         if (hosted) {
-          assert(hosted.agentSetup, 404, 'This workspace requires a setup command from Agent connections.');
-          const receipt = hosted.agentSetup.write(input.id, input.hash, user.id, digest(user.email.toLowerCase()), input.deadline);
           assert(await store.createRemoteConnection(grant, input.hash, now, expiresAt, input.id, receipt),
             409, 'This request was already approved. Return to your agent.');
         } else {
@@ -734,20 +746,24 @@ export function createApp(defaultStore, { hosted } = {}) {
       }
       if ((!hosted || hosted.remote) && method === 'POST' && path === '/api/project-approval') {
         assert(request.headers.origin === origin, 403, 'Approve from your workspace.');
-        const { owner, profileId, project, deadline, agents } = parse(projectApproval, await readJson(request));
+        const { owner, profileId, project, deadline, agents, modelAutoSave } = parse(projectApproval, await readJson(request));
         assert(owner === user.id && await store.profile(user.id, profileId), 403, 'Choose a profile in this account.');
         assert(deadline > now && deadline <= now + 360_000, 410, 'Run setup again to get a fresh request.');
         for (const key of ['client', 'id', 'hash']) {
           assert(new Set(agents.map(agent => agent[key])).size === agents.length, 400, 'Duplicate agent in request.');
         }
         const grants = agents.map(agent => ({ ...agent, label: (agent.client === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + project }));
-        assert(await store.createProjectGrants(profileId, grants, now, now + GRANT_MS), 409, 'This request was already used. Check your terminal.');
+        if (modelAutoSave) await approveProjectSaves(store, profileId, grants, now, now + GRANT_MS);
+        else assert(await store.createProjectGrants(profileId, grants, now, now + GRANT_MS), 409, 'This request was already used. Check your terminal.');
         return send(response, 204);
       }
       if (method === 'PATCH' && parts.length === 3 && parts[1] === (hosted?.remote ? 'remote-connections' : 'connections')) {
         assert(request.headers.origin === origin, 403, 'Update access from your workspace.');
         const { autoSave } = parse(z.strictObject({ autoSave: z.boolean() }), await readJson(request));
-        assert(await store.setAutoSave(user.id, parse(id, parts[2]), autoSave, now), 409, 'Choose an active connection with write access.');
+        const connectionId = parse(id, parts[2]);
+        const current = hosted ? await store.remoteConnection(connectionId) : store.grants(user.id).find(g => g.id === connectionId);
+        assert(!current?.managedCapture, 409, 'Use capture settings to pause or resume this connection.');
+        assert(await store.setAutoSave(user.id, connectionId, autoSave, now), 409, 'Choose an active connection with write access.');
         return send(response, 200, { autoSave });
       }
       if (hosted?.remote && parts[1] === 'remote-connections') {
@@ -804,6 +820,12 @@ export function createApp(defaultStore, { hosted } = {}) {
         const profileId = parse(id, parts[2]);
         const profile = await store.profile(user.id, profileId, parts[3] === 'agent-access');
         assert(profile, 404, 'Profile not found.');
+        if (parts.length === 5 && parts[3] === 'capture' && ['GET', 'PATCH'].includes(method)) {
+          const connectionId = parse(id, parts[4]);
+          if (method === 'PATCH') assert(request.headers.origin === origin, 403, 'Manage capture from your workspace.');
+          const change = method === 'PATCH' ? parse(captureChange, await readJson(request)) : undefined;
+          return send(response, 200, await ownerCapture(store, user.id, profileId, connectionId, change));
+        }
         if (parts.length === 4 && parts[3] === 'overview' && method === 'GET') {
           return send(response, 200, await readOverview(store, profileId));
         }
@@ -886,7 +908,7 @@ export function createApp(defaultStore, { hosted } = {}) {
           assert(request.headers.origin === origin, 403, 'Use the connected workspace tab.');
           if (parts.length === 4) {
             const { statement } = parse(z.strictObject({ statement: z.string().min(1).max(160) }), await readJson(request));
-            const result = await captureStatement(store, profileId, statement);
+            const result = await submitAutoSave(store, profileId, statement);
             assert(result, 409, 'The profile changed. Try again.');
             return send(response, 200, result);
           }
@@ -898,7 +920,9 @@ export function createApp(defaultStore, { hosted } = {}) {
         }
         if (parts.length === 4 && parts[3] === 'chatgpt-share' && method === 'POST') {
           assert(request.headers.origin === origin, 403, 'Share from your workspace tab.');
-          assert(await store.recordChatGPTShare(user.id, profileId, now), 409, 'Try sharing the profile again.');
+          const { modelAutoSave } = parse(z.strictObject({ modelAutoSave: grantInput.shape.modelAutoSave }), await readJson(request));
+          if (modelAutoSave) await approveTabSaves(store, user.id, profileId, now);
+          else assert(await store.recordChatGPTShare(user.id, profileId, now), 409, 'Try sharing the profile again.');
           return send(response, 200, { shared: true });
         }
         if (parts.length === 4 && parts[3] === 'agent-access' && method === 'GET') {
@@ -996,8 +1020,10 @@ export function createApp(defaultStore, { hosted } = {}) {
         }
         if (parts[3] === 'connections' && parts.length === 4 && method === 'POST') {
           const input = parse(grantInput, await readJson(request));
+          if (input.modelAutoSave) assert(request.headers.origin === origin, 403, 'Approve auto-save from your workspace.');
           const value = `mem_${token()}`;
-          const grant = await store.createGrant(profileId, input, digest(value), now, now + GRANT_MS);
+          const grant = input.modelAutoSave ? await approveCapture(store, { ...input, profileId, hash: digest(value) }, now, now + GRANT_MS)
+            : await store.createGrant(profileId, input, digest(value), now, now + GRANT_MS);
           return send(response, 201, { connection: grant, token: value, mcpUrl: `${origin}/mcp` });
         }
         const siteRead = parts[3] === 'chatgpt-memories' && method === 'GET' && request.headers['x-memrize-client'] === 'chatgpt';

@@ -789,3 +789,30 @@ dialog::backdrop { background: var(--overlay); }
 .organizer .button { white-space: normal; padding-block: 8px; text-align: left; }
 .organizer-run .button, .organizer .health-heading .secondary { flex: none; white-space: nowrap; }
 .organizer button:disabled { cursor: default; }
+
+/* Native connection approval and capture activity */
+#dialog:has(.capture-approval) { width: min(calc(100% - 24px), 664px); }
+#dialog-content:has(.capture-approval) { gap: 12px; padding-block: 14px; }
+.approval-code { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; }
+.approval-code .pairing-code { font-size: 21px; }
+.capture-approval, .capture-options, .capture-status { display: grid; gap: 10px; min-width: 0; }
+.capture-approval .muted, .capture-status .muted { font-size: 13px; }
+.capture-access { display: flex; align-items: start; gap: 10px; padding: 12px 14px; border: 1px solid var(--edge); border-radius: 12px; cursor: pointer; }
+.capture-access:has(input:checked) { border-color: var(--ink); background: var(--sidebar); }
+.capture-access input { margin: 2px 0; width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--ink); }
+.capture-access .muted { display: block; margin-top: 3px; }
+.capture-options { padding-top: 5px; }
+.capture-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.capture-provider { padding: 10px 12px; border: 1px solid var(--edge); border-radius: 12px; }
+.capture-provider > label { font-weight: 600; margin: 0; }
+.capture-provider .dialog-field { margin-top: 8px; }
+.capture-provider select { min-width: 0; font-weight: 450; }
+.capture-provider .capture-projects { max-height: 160px; overflow: auto; padding: 0 3px 6px; }
+.capture-options > .capture-choice { margin: 0; }
+.capture-choice { cursor: pointer; min-height: 24px; }
+.capture-choice input { flex-shrink: 0; }
+.capture-status { padding: 14px; background: var(--sidebar); border-radius: 12px; line-height: 1.45; }
+@media (max-width: 520px) {
+  .capture-grid { grid-template-columns: minmax(0, 1fr); }
+  .capture-provider .capture-choice { min-height: 32px; }
+}

@@ -453,7 +453,7 @@ export function library(store, profileId, source = 'Workspace', connection) {
         const grant = active.find(g => g.id === item.id);
         check(grant, 'Choose an active connection in this profile.', 404);
         changes.push(['access#' + item.id, item.enabled
-          ? { id: item.id, permission: grant.permission, createdAt: grant.createdAt } : null]);
+          ? { id: item.id, permission: grant.permission, createdAt: grant.createdAt, enabledAt: Date.now() } : null]);
       } else usage.retentionDays = item.retentionDays;
       await db.commit(usage, changes);
     }

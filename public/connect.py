@@ -25,6 +25,7 @@ import webbrowser
 ORIGIN = "MEMERIZ_ORIGIN"
 CLIENTS = {"codex": "Codex", "claude": "Claude Code", "agent": "AI assistant"}
 ACCESS = {"read": "Look up memories", "write": "Look up and save memories", "edit": "Look up, save and edit memories"}
+HISTORY_MODULES = {}
 
 
 class NativeUnavailable(RuntimeError):
@@ -215,7 +216,9 @@ def approval_url(state, options, session):
     local = urlsplit(ORIGIN).scheme == "http"
     fingerprint = hashlib.sha256((("mem_" if local else "") + proof).encode()).hexdigest()
     request = dict(options, id=state["id"], hash=fingerprint, deadline=state["deadline"], session=session)
-    link = ORIGIN + "/connect#agent=" + quote(json.dumps(request, separators=(",", ":")), safe="")
+    if not session and "projects" in state:
+        request["projects"] = state["projects"]
+    link = ORIGIN + "/connect#agent=" + quote(json.dumps(request, separators=(",", ":"), ensure_ascii=False), safe="")
     print(scope(options["client"], session) + (" · 1 hour" if session else " · 30 days") + " · " + ACCESS[options["access"]])
     print("Open in your usual browser and match code " + fingerprint[:8].upper() + "\n" + link, flush=True)
     return link
@@ -264,6 +267,63 @@ def setup_command(devices, options, resume):
     return shlex.join(args + ["--resume", resume])
 
 
+def history_helper(root):
+    node = shutil.which("node")
+    if not node or not HISTORY_MODULES:
+        raise RuntimeError("Inbox sync needs Node.js 22.13 or later.")
+    for name, source in HISTORY_MODULES.items():
+        atomic_write(root / name, source.encode())
+    save(root / "package.json", {"type": "module"})
+    return [node, str(root / "scripts" / "native-sync.mjs")]
+
+
+def prepare_history(state, cwd):
+    # Only project metadata is needed for the picker. A per-request key
+    # keeps local working directories out of setup links and server records.
+    salt = secrets.token_hex(32)
+    homes = {"CODEX_HOME": os.environ.get("CODEX_HOME") or str(Path.home() / ".codex"),
+             "CLAUDE_CONFIG_DIR": os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")}
+    try:
+        command = history_helper(Path(cwd))
+        preview = subprocess.run(command + ["--catalog"], input=salt, text=True, capture_output=True,
+                                 env={**os.environ, **homes}, timeout=30)
+        if preview.returncode == 0:
+            state.update(salt=salt, projects=json.loads(preview.stdout), historyHomes=homes)
+            return
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        pass
+    print("Inbox sync is unavailable. Check Node.js 22.13 or later. You can still approve memory access.")
+
+
+def start_history(state, result):
+    if not result["access"].get("managedCapture"):
+        return
+    if "salt" not in state or "historyHomes" not in state or result["access"]["permission"] != "edit":
+        raise RuntimeError("This request did not offer history capture. Check your approval.")
+    root = Path.home() / ".memrize" / "history-sync" / state["id"]
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (root / "watch.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Inbox sync is already running. Manage capture in Agent connections.")
+            return
+        command = history_helper(root)
+        path = root / "connection.json"
+        save(path, dict(url=ORIGIN + "/mcp", token=state["token"], salt=state["salt"],
+                        id=state["id"], profileId=result["profile"]["id"], expiresAt=result["access"]["expiresAt"]))
+        # Inheriting the lock prevents duplicate watchers on continuation
+        # retries. Never put credentials or session contents in argv or logs.
+        process = subprocess.Popen(command + ["--watch", str(path)], cwd=root, start_new_session=True,
+                                   env={**os.environ, **state["historyHomes"]},
+                                   pass_fds=(lock.fileno(),), stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.3)
+        if process.poll() is not None:
+            raise RuntimeError("Inbox sync could not start. Check access and rerun this continuation.")
+    print("Started the Inbox sync helper. Check activity or pause capture in Agent connections.")
+
+
 def setup_agent(options, cwd, args):
     begin, resume = args.begin, args.resume
     exe = native_client(options["client"])
@@ -298,6 +358,8 @@ def setup_agent(options, cwd, args):
             path = devices / ("request-" + previous["id"] + ".json")
     if path is None:
         state = dict(new_request(), workspace=ORIGIN, options=options)
+        if options["access"] == "edit":
+            prepare_history(state, cwd)
         path = devices / ("request-" + state["id"] + ".json")
         save(path, state)
         command = setup_command(devices, options, state["id"])
@@ -354,6 +416,7 @@ def activate_agent(options, exe, cwd, state, access):
     if current is not None and (current.get("url") != url or headers.get("Authorization") != "Bearer " + state["token"]):
         raise RuntimeError("An unrelated server already uses this name. Its settings were preserved.")
     installed = install_native(options["client"], exe, name, url, state["token"], current, cwd)
+    start_history(state, access)
     report_access(access, options["client"], name)
     if options.get("account"):
         print("Connected account: " + options["account"])
@@ -403,7 +466,8 @@ def report_access(result, client, name=None):
     expiry = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(access["expiresAt"] / 1000))
     print("Connected. Verified search_memory in " + result["profile"]["name"] + " (" + permission + " access).")
     print(ORIGIN + " · " + scope(client, not name) + " · expires " + expiry)
-    print(ACCESS[permission] + (" · Auto-save on" if access["autoSave"] else " · Auto-save off") +
+    automatic = " · Managed capture" if access.get("managedCapture") else (" · Auto-save on" if access["autoSave"] else " · Auto-save off")
+    print(ACCESS[permission] + automatic +
           (" · Files and conversations on" if access["files"] else " · Files and conversations off"))
     if name:
         print("MCP server: " + name + ". Open a fresh chat if this one cannot load its tools.")
@@ -595,7 +659,7 @@ if __name__ == "__main__":
     parser.add_argument("connection", nargs="?", help="Existing dashboard connection reference")
     parser.add_argument("--profile", help="Shared profile name")
     parser.add_argument("--account", help="Expected workspace email address")
-    parser.add_argument("--access", choices=["read", "write", "edit"], default="read")
+    parser.add_argument("--access", choices=["read", "write", "edit"])
     parser.add_argument("--begin", action="store_true", help="Print the approval URL and resume command, then exit")
     parser.add_argument("--resume", metavar="REQUEST_ID", help="Finish the specific native approval printed by --begin")
     parser.add_argument("--wait", action="store_true", help="Keep polling the same approval when resuming")
@@ -618,14 +682,14 @@ if __name__ == "__main__":
             if args.resume and (not re.fullmatch(uuid, args.resume) or args.session or args.begin):
                 parser.error("Use --resume with the native continuation command printed by --begin.")
             if args.connection:
-                if not re.fullmatch(uuid + r"\." + uuid, args.connection) or args.profile or args.account or args.access != "read" or args.begin or args.session or args.resume:
+                if not re.fullmatch(uuid + r"\." + uuid, args.connection) or args.profile or args.account or args.access or args.begin or args.session or args.resume:
                     parser.error("Use the existing connection reference alone or omit it for a new connection.")
                 connect(args.agent, *args.connection.split("."), work, not args.no_browser)
             else:
                 profile = args.profile.strip() if args.profile else None
                 account = args.account.strip().lower() if args.account else None
                 validate_request(profile, account)
-                options = connect_options(args.agent, profile, args.access, account)
+                options = connect_options(args.agent, profile, args.access or ("write" if args.session else "edit"), account)
                 if args.session:
                     start_session(options, args)
                 else:
@@ -635,6 +699,8 @@ if __name__ == "__main__":
                         if args.resume:
                             raise
                         print(str(error) + " Offering a one-hour session without changing settings.")
+                        if not args.access:
+                            options["access"] = "write"
                         start_session(options, args)
     except (ValueError, OSError, RuntimeError, KeyError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

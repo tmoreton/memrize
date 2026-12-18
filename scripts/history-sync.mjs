@@ -1,6 +1,6 @@
 // Run from the Memrize source tree. No dependencies or chat directory discovery.
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, opendir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { parseHistory, sensitive } from '../public/history-read.js';
 import { planHistory, applyHistory, reviewFile } from '../public/history-plan.js';
 import { suggestLocal } from './history-model.mjs';
-import { check, hash, readText, SyncError, syncClient } from './sync-client.mjs';
+import { check, discover, hash, readText, SyncError, syncClient } from './sync-client.mjs';
 
 const help = `Usage: node scripts/history-sync.mjs --connection FILE --project DIR --source PATH
   [--mode memories|inbox|conversations|files] [--files SUBFOLDER] [--include-existing]
@@ -92,20 +92,6 @@ async function connection(args) {
       'The workspace connection has changed. Review this installation.');
   }
   return { verify, post, target: client.target };
-}
-
-async function* discover(path, directory) {
-  if (!directory) {
-    yield path;
-    return;
-  }
-  if (await realpath(path) !== path || !(await lstat(path)).isDirectory()) return;
-  for await (const entry of await opendir(path)) {
-    if (entry.name.startsWith('.') || ['node_modules', 'subagents'].includes(entry.name)) continue;
-    const child = join(path, entry.name);
-    if (entry.isDirectory()) yield* discover(child, true);
-    if (entry.isFile() && entry.name.endsWith('.jsonl')) yield child;
-  }
 }
 
 // Match an explicit checkout without resolving arbitrary metadata against disk.

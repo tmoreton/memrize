@@ -35,7 +35,8 @@
           <h2 id="connect" tabindex="-1">Connect an agent</h2>
           <p>Paste this prompt into Claude Code. It checks whether it can connect future chats on this computer or use a one-hour session. For a local workspace, use the computer running Memrize.</p>
           <p id="handoff-setup-prompt">{{agentPrompt}}</p>
-          <p>Open the link in your usual browser. Match the code and confirm the workspace, profile and access. Choose <strong>Look up memories</strong> for recall or <strong>Look up and save memories</strong> to add notes. You can turn off auto-save before you approve.</p>
+          <p>Open the link in your usual browser. Match the code and choose a profile. With Node.js 22.13+ and Inbox support, <strong>Full access + automatic capture</strong> is preselected. It covers notes, files and conversations in this profile. Review the projects, projectless chats and older messages to include for Codex and Claude Code. Choose <strong>Lower access</strong> to connect without history sync.</p>
+          <p>After full approval, the helper starts Inbox sync. The Organizer uses Amazon Bedrock to extract memories. Open <strong>Agent connections → Capture</strong> to check saved, skipped and pending items, pause capture or change scope.</p>
           <p>Return to Claude Code for the verified profile and expiry. If setup paused, say “Continue setup”. Open a fresh chat if the tools need reloading. To test saving, give the agent a short preference you actually want to keep and ask it to read it back.</p>
           <p>Without local setup, try <a href="/integrations/chatgpt">sharing a tab or using Copy for chat</a>. For a handoff, <a href="/guides/share-memory-claude-code-codex#start-in-your-agent">connect the other agent</a> to the same profile.</p>
         </section>

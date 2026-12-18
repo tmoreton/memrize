@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { id } from './contracts.js';
-import { extractWithBedrock } from './consolidation-model.js';
+import { captureModel, extractWithBedrock } from './consolidation-model.js';
 import { records, FileError } from './file-storage.js';
 import { stableId } from './workspace-records.js';
 import { sameRevision } from './trash.js';
@@ -14,6 +14,7 @@ import { reflectProfile, validSuggestions } from './profile-reflection.js';
 
 const request = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('settings'), enabled: z.boolean(), model: z.boolean(),
+    modelOnly: z.literal(true).optional(),
     reflect: z.boolean().default(false), autoPromote: z.boolean().default(false),
     retentionDays: z.union([z.literal(1), z.literal(7), z.literal(30)]) }),
   z.strictObject({ action: z.enum(['run', 'reflect']) }),
@@ -21,13 +22,20 @@ const request = z.discriminatedUnion('action', [
   historyRequest,
 ]);
 
-const modelAvailable = () => Boolean(process.env.MEMORY_CONSOLIDATION_MODEL);
+const inboxModel = config => config.modelOnly ? captureModel() : process.env.MEMORY_CONSOLIDATION_MODEL;
 const profileModel = () => process.env.MEMORY_PROFILE_MODEL || process.env.MEMORY_CONSOLIDATION_MODEL;
 // Only expose public model names. Operators can configure a private identifier.
-const modelName = id => id === 'us.amazon.ergo-1.0' ? 'Amazon Ergo 1.0'
+export const modelName = id => id === 'us.amazon.ergo-1.0' ? 'Amazon Ergo 1.0'
   : id === 'amazon.nova-lite-v1:0' ? 'Amazon Nova Lite' : 'Amazon Bedrock';
-const available = store => Boolean(store.db || process.env.MEMORY_CONSOLIDATION_REGISTRY === '1');
-const scheduled = store => Boolean(store.nightlyOrganizer || process.env.MEMORY_CONSOLIDATION_SCHEDULED === '1');
+export const organizerAvailable = store => Boolean(store.db || process.env.MEMORY_CONSOLIDATION_REGISTRY === '1');
+export const organizerScheduled = store => Boolean(store.nightlyOrganizer || process.env.MEMORY_CONSOLIDATION_SCHEDULED === '1');
+
+export function registryChange(store, profile, enabled) {
+  const key = registryKey(store.userId, profile);
+  return enabled
+    ? { Put: { TableName: store.table, Item: { ...key, userId: store.userId, profileId: profile } } }
+    : { Delete: { TableName: store.table, Key: key } };
+}
 const match = (index, ref) => ref && sameRevision(index.get(ref.id), ref) && active(index.get(ref.id));
 const current = (index, s) => (s.note || match(index, s.from)) && (!s.to || match(index, s.to));
 const stamp = ref => ref && [ref.id, ref.version, ref.createdAt, ref.graphVersion];
@@ -50,10 +58,14 @@ async function settings(store, profile, input) {
   const db = records(store, profile);
   const { state, config } = await organizerState(db);
   const { enabled, model, retentionDays, reflect, autoPromote } = input;
-  if (enabled && !available(store)) throw new FileError('The hosted organizer needs a workspace update.', 503);
-  if (model && (!enabled || !modelAvailable())) throw new FileError('Enable a configured model first.');
+  if (input.modelOnly) config.modelOnly = true;
+  if (enabled && !organizerAvailable(store)) throw new FileError('The hosted organizer needs a workspace update.', 503);
+  if (model && (!enabled || !inboxModel(config))) throw new FileError('Enable a configured model first.');
+  if (config.modelOnly && enabled && !model) throw new FileError('Automatic history capture requires model extraction.');
   if (reflect && (!enabled || !profileModel())) throw new FileError('Enable an organizer with a configured profile model first.');
   if (autoPromote && !model) throw new FileError('Enable inbox extraction with Amazon Bedrock to save corroborated facts.');
+  if (enabled && !config.enabled) config.enabledAt = Date.now();
+  if (!enabled) delete config.modelIssue;
   Object.assign(config, { enabled, model, retentionDays, reflect, autoPromote });
   if (!reflect) {
     delete config.reflections;
@@ -62,12 +74,7 @@ async function settings(store, profile, input) {
   }
   const changes = expire(config);
   let extra;
-  if (!store.db && available(store)) {
-    const key = registryKey(store.userId, profile);
-    extra = { hosted: [enabled
-      ? { Put: { TableName: store.table, Item: { ...key, userId: store.userId, profileId: profile } } }
-      : { Delete: { TableName: store.table, Key: key } }] };
-  }
+  if (!store.db && organizerAvailable(store)) extra = { hosted: [registryChange(store, profile, enabled)] };
   await db.commit(state, [...changes, ['organizer', config]], undefined, undefined, extra);
 }
 
@@ -105,8 +112,12 @@ async function overview(store, profile) {
     return { id: s.id, action: s.action, body, title, kind, ...(target && { targetTitle: target.title, targetBody: target.body }) };
   });
   const { enabled, model, retentionDays, lastRun, previousRuns = [] } = config;
-  return { available: available(store), enabled, model, modelAvailable: modelAvailable(), scheduled: scheduled(store),
-    modelName: modelName(process.env.MEMORY_CONSOLIDATION_MODEL),
+  // New approvals use the same regional model for every account. Preserve
+  // legacy settings on profiles that have already enabled the Organizer.
+  const modelOnly = !enabled || !!config.modelOnly;
+  const modelId = modelOnly ? captureModel() : inboxModel(config);
+  return { available: organizerAvailable(store), enabled, model, modelAvailable: !!modelId, scheduled: organizerScheduled(store),
+    modelName: modelName(modelId), modelOnly, ...(config.modelIssue && config.queue.length && { modelIssue: true }),
     profileModelAvailable: !!profileModel(), profileModelName: modelName(profileModel()),
     profileModelUS: profileModel() === 'us.amazon.ergo-1.0',
     reflect: !!config.reflect, autoPromote: !!config.autoPromote, lastReflection: config.lastReflection ?? null,
@@ -215,7 +226,7 @@ async function processBatch(store, profile, db, config, state, extract) {
       : store.profile(store.userId, profile)]);
     if (!profileActive || !latest.config.enabled || !latest.config.model || latest.state.generation !== state.generation ||
         batch.messages.some(m => m.received + config.retentionDays * day <= Date.now())) throw stale();
-    return extract(input, options);
+    return extract(input, config.modelOnly ? { ...options, modelOnly: true, modelId: inboxModel(config) } : options);
   }
   const candidates = await proposals(batch.messages, rows, config.model ? async input => {
     try {
@@ -224,7 +235,7 @@ async function processBatch(store, profile, db, config, state, extract) {
       if (!error.retryFactsOnly) throw error;
       return checkedExtract({ messages: input.messages, memories: [] }, { factsOnly: true });
     }
-  } : null);
+  } : null, config.modelOnly);
   const repeated = new Map();
   const continuations = new Set();
   const disputed = new Set();
@@ -284,7 +295,7 @@ async function processBatch(store, profile, db, config, state, extract) {
       stats.added++;
     }
   }
-  stats.skipped += Math.max(0, batch.processed - candidates.length);
+  stats.skipped = batch.processed - new Set(candidates.map(item => item.message)).size;
   for (const row of rows) {
     if (!active(row) || !untouched(row) || row.links?.length || !safeText(row.body)) continue;
     const keeper = existing.get(fingerprint(row.body));
@@ -310,6 +321,7 @@ async function processBatch(store, profile, db, config, state, extract) {
   remember(config, plan);
   if (config.lastRun) config.previousRuns = [config.lastRun, ...(config.previousRuns ?? [])].slice(0, 6);
   config.lastRun = stats;
+  delete config.modelIssue;
   await db.commit(state, [...batch.changes, ['organizer', config]], undefined, undefined, plan.writes());
   return { ...stats, pending: messageCount(config) };
 }

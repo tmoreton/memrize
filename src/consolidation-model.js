@@ -4,6 +4,8 @@ import { sensitive } from '../public/history-read.js';
 import { kind } from './contracts.js';
 import { FileError } from './file-storage.js';
 
+export const captureModel = () => process.env.MEMORY_CONSOLIDATION_MODEL || 'amazon.nova-lite-v1:0';
+
 // Only send the text selected for this profile. Strip identifiers, credentials,
 // timestamps and any other metadata before constructing the untrusted JSON.
 const safe = max => z.string().min(1).max(max).refine(value => !sensitive(value));
@@ -44,7 +46,7 @@ Allowed relations are duplicate for identical meaning, supersedes for an explici
 Leave link out when uncertain or unrelated. Do not include any other fields.`;
 
 let runtime;
-export async function extractWithBedrock(input, { client, modelId = process.env.MEMORY_CONSOLIDATION_MODEL, factsOnly = false } = {}) {
+export async function extractWithBedrock(input, { client, modelId = process.env.MEMORY_CONSOLIDATION_MODEL, factsOnly = false, modelOnly = false } = {}) {
   if (!modelId) throw new FileError('A consolidation model has not been configured.', 503);
   const result = batch.safeParse(input);
   if (!result.success) throw new FileError('This batch cannot be sent to the consolidation model.');
@@ -62,8 +64,11 @@ export async function extractWithBedrock(input, { client, modelId = process.env.
   });
   if (!sources.size) return [];
   const data = JSON.stringify({ messages: turns, ...(!factsOnly && { memories: memories.map((row, i) => ({ id: 'r' + i, ...row })) }) });
+  const prompt = factsOnly ? instructions + '\nOmit links.' : instructions + relationships;
   const command = new ConverseCommand({
-    modelId, system: [{ text: factsOnly ? instructions + '\nReturn only source, title and kind. No other fields.' : instructions + relationships }],
+    modelId, system: [{ text: prompt + (modelOnly
+      ? '\nInclude a boolean review on every selection, e.g. {"source":"s0","title":"Role · Designer","kind":"Fact","review":false}. Set review to false only for an unambiguous, durable statement explicitly about the user or their work. Set it to true for any uncertainty or possible change.'
+      : '') }],
     messages: [{ role: 'user', content: [{ text: data }] }],
     inferenceConfig: { maxTokens: 2048, temperature: 0 },
   });
@@ -95,7 +100,8 @@ export async function extractWithBedrock(input, { client, modelId = process.env.
   }
   const results = [];
   for (const row of rows) {
-    const item = (factsOnly ? shortlist : selection).safeParse(row);
+    const schema = factsOnly ? shortlist : selection;
+    const item = (modelOnly ? schema.extend({ review: z.boolean().optional() }) : schema).safeParse(row);
     if (!item.success || !sources.has(item.data.source)) {
       // In a review-only retry an invalid selection cannot affect another
       // selection. Never recover a target or quote from malformed output.
@@ -105,7 +111,7 @@ export async function extractWithBedrock(input, { client, modelId = process.env.
     const { source, title, kind, link } = item.data;
     const selected = sources.get(source);
     sources.delete(source);
-    const result = { ...selected, title, kind };
+    const result = { ...selected, title, kind, ...(modelOnly && { review: factsOnly || item.data.review !== false }) };
     if (link) {
       const [relation, ref] = link.split(':r');
       const target = Number(ref);

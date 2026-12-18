@@ -3,6 +3,9 @@
 !package-lock.json
 !src/
 !src/*.js
+!scripts/
+!scripts/native-sync.mjs
+!scripts/sync-client.mjs
 !public/
 !public/*.css
 !public/*.html

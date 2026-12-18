@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, open, realpath } from 'node:fs/promises';
+import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 
 export const hash = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -11,7 +11,7 @@ export function check(condition, message) {
 
 // Never accept a transcript-supplied path outside the chosen directory. Check
 // the opened file against its path again before reading from its descriptor.
-export async function readText(path, limit, privateFile = false) {
+export async function readText(path, limit, privateFile = false, prefix = false) {
   const info = await lstat(path);
   if (!info.isFile() || info.nlink !== 1 || info.size > limit || await realpath(path) !== path) return;
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -20,12 +20,26 @@ export async function readText(path, limit, privateFile = false) {
     if (!actual.isFile() || actual.nlink !== 1 || actual.size > limit || info.ino !== actual.ino ||
         info.dev !== actual.dev || await realpath(path) !== path) return;
     if (privateFile && process.getuid && (actual.uid !== process.getuid() || actual.mode & 0o077)) return;
-    const bytes = Buffer.alloc(actual.size);
+    const bytes = Buffer.alloc(prefix ? Math.min(actual.size, 65536) : actual.size);
     const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
     if (bytesRead !== bytes.length) return;
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: prefix });
   } finally {
     await handle.close();
+  }
+}
+
+export async function* discover(path, directory) {
+  if (!directory) {
+    yield path;
+    return;
+  }
+  if (await realpath(path) !== path || !(await lstat(path)).isDirectory()) return;
+  for await (const entry of await opendir(path)) {
+    if (entry.name.startsWith('.') || ['node_modules', 'subagents'].includes(entry.name)) continue;
+    const child = join(path, entry.name);
+    if (entry.isDirectory()) yield* discover(child, true);
+    if (entry.isFile() && entry.name.endsWith('.jsonl')) yield child;
   }
 }
 

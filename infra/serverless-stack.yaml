@@ -96,8 +96,8 @@ Parameters:
     AllowedPattern: '(|[a-z0-9][a-z0-9._-]{1,125}(:[0-9]+)?)'
   ConsolidationModelId:
     Type: String
-    Description: Optional regional Bedrock foundation model ID supporting Converse and system prompts. Leave empty for rules only.
-    Default: ''
+    Description: Regional Bedrock foundation model for approved Inbox extraction. Use a model supporting Converse and system prompts.
+    Default: 'amazon.nova-lite-v1:0'
     AllowedPattern: '(|[a-z0-9][a-z0-9._-]{1,125}(:[0-9]+)?)'
   ReleaseKey:
     Type: String

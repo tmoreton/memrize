@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 import { CreateTableCommand, DeleteTableCommand, DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb';
 import { Store } from '../src/store.js';
@@ -17,6 +18,8 @@ import { captureStatement, registryKey } from '../src/organizer-inbox.js';
 import { forgottenClaims } from '../src/organizer-history.js';
 import { stableId } from '../src/workspace-records.js';
 import { saveReceipt, saveRequest } from '../src/save-receipts.js';
+import { approveCapture, approveProjectSaves, approveTabSaves, captureApproval, ownerCapture, submitAutoSave } from '../src/capture.js';
+import { allThreads } from '../public/capture-scope.js';
 
 const options = { action: 'settings', enabled: true, model: false, retentionDays: 7 };
 const run = { action: 'run' };
@@ -62,6 +65,127 @@ async function fixture(t, cloud, permission = 'write') {
 }
 
 const endpoint = process.env.MEMRIZE_FILES_EMULATOR;
+for (const cloud of [false, true]) test('model auto-save works without file grants or a native watcher on ' +
+  (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
+  const { store, id, owner, manage, other, profile } = await fixture(t, cloud);
+  const now = Date.now();
+  const grant = { profileId: id, label: 'Agent', client: 'token', authentication: 'token',
+    permission: 'write', autoSave: true, modelAutoSave: true, hash: digest('scoped') };
+  for (const limited of [{ permission: 'read' }, { autoSave: false }, { modelAutoSave: false }]) {
+    await assert.rejects(approveCapture(store, { ...grant, ...limited }, now, now + 60000), { status: 400 });
+  }
+  assert.equal((await manage()).enabled, false);
+  const connection = await approveCapture(store, grant, now, now + 60000);
+  assert.equal((await manage()).modelOnly, true);
+  const project = { id: randomUUID(), label: 'Project', permission: 'write', autoSave: true, hash: digest('project') };
+  await approveProjectSaves(store, id, [project], now, now + 60000);
+  await assert.rejects(approveProjectSaves(store, other.id, [project], now, now + 60000), { status: 409 });
+  assert.equal((await organizer(store, other.id)).enabled, false);
+  await approveTabSaves(store, owner, id, now);
+  assert.equal((await store.profile(owner, id, true)).chatgptShare.sharedAt, now);
+  for (const agent of [project, connection]) {
+    assert.ok(!await records(store, id).read('access#' + agent.id));
+    assert.ok(!await records(store, id).read('capture#' + agent.id));
+    await assert.rejects(historyImport(store, profile, { action: 'capture-status' }, agent), { status: 403 });
+  }
+  let calls = 0;
+  t.mock.method(BedrockRuntimeClient.prototype, 'send', async command => {
+    assert.equal(command.input.modelId, 'amazon.nova-lite-v1:0');
+    if (++calls === 1) throw new Error('unavailable');
+    return { stopReason: 'end_turn', output: { message: { content: [{ text: JSON.stringify([
+      { source: 's0', title: 'Framework', kind: 'Workflow', review: false },
+    ]) }] } } };
+  });
+  const statement = 'Our team builds every dashboard with Svelte.';
+  assert.equal((await submitAutoSave(store, id, statement, connection)).status, 'pending');
+  const failed = await manage();
+  assert.ok(failed.modelIssue);
+  assert.equal(failed.pending, 1);
+  assert.equal(failed.recent.length, 0);
+  assert.equal((await submitAutoSave(store, id, 'I prefer dark mode.')).status, 'pending');
+  const done = await manage();
+  assert.equal(calls, 2);
+  assert.equal(done.pending, 0);
+  assert.equal(done.modelIssue, undefined);
+  assert.deepEqual(done.recent.map(row => row.title), ['Framework']);
+  assert.equal(done.lastRun.skipped, 1);
+});
+
+for (const cloud of [false, true]) test('native Inbox approval, scoped ingestion, model outcomes and pause on ' +
+  (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
+  const { store, id, owner, manage, api, other, profile } = await fixture(t, cloud);
+  const now = Date.now(), project = 'a'.repeat(24);
+  const capture = captureApproval.parse({ scope: allThreads(), projects: [{ provider: 'Codex', id: project, name: 'Atlas' }],
+    files: true, organizer: true, includeExisting: true, model: true });
+  const native = { id: randomUUID(), profileId: id, hash: digest('proof'), autoSave: true, permission: 'edit',
+    label: 'Codex', client: 'codex', authentication: 'token', capture };
+  const approve = grant => approveCapture(store, grant, now, now + 60000,
+    cloud ? store.put('SETUP#' + grant.id, { owner }) : undefined);
+  for (const limited of [{ session: true }, { permission: 'write' }, { autoSave: false }, { client: 'agent' }]) {
+    await assert.rejects(approve({ ...native, ...limited }), { status: 400 });
+  }
+  assert.equal((await manage()).enabled, false);
+  await approve(native);
+  await assert.rejects(approve({ ...native, profileId: other.id }), { status: 409 });
+  assert.equal((await organizer(store, other.id)).enabled, false);
+  assert.equal((await manage()).modelOnly, true);
+  assert.equal((await manage()).modelName, 'Amazon Nova Lite');
+  await assert.rejects(manage(options), /requires model extraction/u);
+  const grant = () => cloud ? store.remoteConnection(native.id) : store.grant(native.hash, Date.now());
+  const send = async body => historyImport(store, profile, body, await grant());
+  const status = () => send({ action: 'capture-status' });
+  const ownerSettings = change => ownerCapture(store, owner, id, native.id, change);
+  await assert.rejects(ownerCapture(store, owner, other.id, native.id), { status: 404 });
+  const { revision, since, active } = await status();
+  assert.ok(active);
+  assert.equal(since, 0);
+  const batch = { ...payload(['I prefer dark mode.', 'I use Neovim.', 'I maintain Orchard.']), project, revision };
+  await assert.rejects(send(payload(['I prefer dark mode.'])), { status: 409 });
+  assert.equal((await send(batch)).added, 3);
+  assert.equal((await send(batch)).added, 0);
+  await assert.rejects(runConsolidation(store, id, { extract: async () => { throw new Error('offline'); } }), /offline/u);
+  assert.equal((await manage()).pending, 3);
+  const result = await runConsolidation(store, id, { extract: async ({ messages }, options) => {
+    assert.equal(options.modelId, 'amazon.nova-lite-v1:0');
+    return [{ message: 0, quote: messages[0].text, kind: 'Preference', title: 'Appearance', review: false },
+      { message: 1, quote: messages[1].text, kind: 'Fact', title: 'Editor', review: true }];
+  } });
+  assert.deepEqual([result.added, result.skipped, result.proposed], [1, 1, 1]);
+  assert.equal((await manage()).recent[0].title, 'Appearance');
+  assert.equal((await manage()).suggestions[0].title, 'Editor');
+  assert.equal((await captureStatement(store, id, 'Our team publishes weekly.', await grant())).status, 'pending');
+  await send({ ...payload(['I design badges. I teach drawing.']), project, revision });
+  const multi = await runConsolidation(store, id, { extract: async () => [
+    { message: 1, quote: 'I design badges.', kind: 'Fact', title: 'Badges', review: false },
+    { message: 1, quote: 'I teach drawing.', kind: 'Fact', title: 'Drawing', review: false },
+  ] });
+  assert.deepEqual([multi.added, multi.skipped], [2, 1]);
+  const scope = { Codex: { projects: [project], projectless: false }, 'Claude Code': { projects: [], projectless: true } };
+  const changed = await ownerSettings({ revision, scope, paused: false, includeExisting: true });
+  await assert.rejects(ownerSettings({ revision, scope, paused: true }), { status: 409 });
+  await assert.rejects(send(batch), { status: 409 });
+  await assert.rejects(captureStatement(store, id, 'I prefer aisle seats.', await grant()), { status: 403 });
+  const next = { ...batch, revision: changed.revision, project: null };
+  await assert.rejects(send(next), { status: 409 });
+  await assert.rejects(send({ ...next, project: 'b'.repeat(24) }), { status: 409 });
+  assert.equal((await send({ ...next, provider: 'Claude Code' })).added, 3);
+  const paused = await ownerSettings({ revision: changed.revision, scope, paused: true });
+  assert.equal((await status()).active, false);
+  await assert.rejects(send({ ...next, revision: paused.revision, project }), { status: 409 });
+  const resumed = await ownerSettings({ revision: paused.revision, scope, paused: false });
+  assert.ok((await status()).since >= now);
+  await assert.rejects(send({ ...batch, revision: resumed.revision }), { status: 409 });
+  const widened = await ownerSettings({ revision: resumed.revision, scope: allThreads(), paused: true, includeExisting: true });
+  await ownerSettings({ revision: widened.revision, scope: allThreads(), paused: false });
+  assert.equal((await status()).since, 0);
+  await api.settings(owner, { id: native.id, enabled: false });
+  assert.equal((await status()).active, false);
+  await assert.rejects(send({ ...batch, revision: resumed.revision }), { status: 403 });
+  if (cloud) await store.revokeRemoteConnection(native.id, Date.now());
+  else store.revokeGrant(owner, native.id);
+  await assert.rejects(ownerSettings(), { status: 404 });
+});
+
 for (const cloud of [false, true]) test('the organizer keeps named project membership across batches on ' +
   (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
   const { store, id, grant, manage } = await fixture(t, cloud, 'edit');

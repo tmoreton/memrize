@@ -17,7 +17,7 @@
       <header class="guide-intro">
         <a class="back-to-guides" href="/guides"><span aria-hidden="true">←</span> All guides</a>
         <h1>What can a connected AI agent read in memrize.ai?</h1>
-        <p>Each connection can read all notes in the profile you approve, including notes you add later. Access to files and conversations is off by default. To share just one note without connecting an agent, open the note and use <strong>Copy for chat</strong> to paste a snapshot.</p>
+        <p>Each connection can read all notes in the profile you approve, including notes you add later. Full native access also covers files and conversations. To share just one note without connecting an agent, open the note and use <strong>Copy for chat</strong> to paste a snapshot.</p>
       </header>
       <nav class="guide-contents" aria-label="On this page">
         <details open>
@@ -40,7 +40,7 @@
             <li><strong>Look up and save memories</strong> lets the sender save a new decision too.</li>
             <li><strong>Look up, save and edit memories</strong> also lets the agent change existing notes and link decisions.</li>
           </ul>
-          <p>New connections with add or edit access start with <strong>Auto-save useful memories</strong> selected, including requests from an agent chat. Clear it before approval to skip automatic saves of short facts and preferences. The agent can still save notes on request. You can change this setting later in <strong>Agent connections</strong>.</p>
+          <p>New connections with add or edit access start with <strong>Auto-save useful memories</strong> selected. Where the approval shows a model, auto-save enables the Organizer for the profile. It sends filtered Inbox text and relevant notes to Amazon Bedrock. Clear auto-save before approval to save only on request. You can change this setting later in <strong>Agent connections</strong>.</p>
           <p>In <a href="/integrations/chatgpt">ChatGPT desktop with site tools</a>, auto-save is preselected. For a lookup, choose <strong>Look up memories</strong> before sharing. Close the sharing tab to end access.</p>
         </section>
         <section class="guide-section">
@@ -50,8 +50,9 @@
         </section>
         <section class="guide-section">
           <h2 id="history" tabindex="-1">Does connecting an agent import my chats?</h2>
-          <p>No. To review earlier chats, open <strong>Import / export → AI history</strong>. Your browser previews the files on your device. Choose <strong>Memories only</strong> to save selected excerpts without the transcript. Check for private details before choosing <strong>Import selected</strong>. Filters can miss sensitive text. <a href="/guides/review-ai-history">Try a review with two sample sessions</a>.</p>
-          <p><strong>Continuous sync</strong> requires a separate helper on your computer. It sends eligible items to the chosen profile while it runs. Turning off note auto-save does not stop that helper.</p>
+          <p><strong>Full access + automatic capture</strong> includes older and future Codex and Claude Code chats on this computer by default. Setup includes short project labels in the approval link. Choose projects and projectless chats, clear <strong>Include older messages</strong> or choose <strong>Lower access</strong> before approving.</p>
+          <p>After approval the helper sends filtered user messages to the profile Inbox. The Organizer sends filtered text and relevant saved memories to Amazon Bedrock. Filters can miss sensitive text. Open <strong>Agent connections → Capture</strong> to check results, pause or change scope.</p>
+          <p>For manual review, open <strong>Import / export → AI history</strong>. Your browser previews the files on your device. Choose <strong>Memories only</strong> to save selected excerpts without the transcript. Check for private details before choosing <strong>Import selected</strong>. <a href="/guides/review-ai-history">Try a review with two sample sessions</a>.</p>
         </section>
         <section class="guide-section">
           <h2 id="files" tabindex="-1">Which files and conversations can an agent open?</h2>

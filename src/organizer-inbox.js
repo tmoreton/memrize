@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { candidate } from './auto-save.js';
 import { sensitive } from '../public/history-read.js';
+import { includesThread, providers } from '../public/capture-scope.js';
 import { FileError, records } from './file-storage.js';
 import { stableId } from './workspace-records.js';
 
@@ -18,6 +19,18 @@ export async function organizerState(db) {
     enabled: false, model: false, retentionDays: 7, queue: [], suggestions: [], recent: [], lastRun: null,
   };
   return { state, config };
+}
+
+export async function captureState(db, config, grant) {
+  const [record, access] = await Promise.all([db.read('capture#' + grant.id), db.read('access#' + grant.id)]);
+  if (!record || record.createdAt !== grant.createdAt) throw new FileError('Check the capture connection.', 403);
+  const files = access?.createdAt === grant.createdAt && access.permission === grant.permission;
+  const active = Boolean(files && config.enabled && config.model && config.modelOnly && grant.autoSave && grant.permission === 'edit');
+  const since = Math.max(record.since, config.enabledAt > grant.createdAt ? config.enabledAt : 0, access?.enabledAt ?? 0);
+  const choice = record.scope[record.client === 'codex' ? 'Codex' : 'Claude Code'];
+  // MCP statements have no verifiable working directory. Only the local
+  // watcher can submit a capture for a restricted set of chats.
+  return { record, active, files, since, direct: active && choice.projects === 'all' && choice.projectless };
 }
 
 export function expire(config, now = Date.now()) {
@@ -78,9 +91,17 @@ export async function stageSync(store, profile, op, grant, request) {
   const db = records(store, profile);
   const { state, config } = await organizerState(db);
   const capture = op.action === 'capture';
+  if (grant?.managedCapture) {
+    const { record, active, direct, since } = await captureState(db, config, grant);
+    if (capture && !direct) throw new FileError('Automatic capture is restricted to the selected chats.', 403);
+    if (!capture && (!active || op.action !== 'inbox' || op.revision !== record.revision ||
+      !providers.includes(op.provider) || !includesThread(record.scope[op.provider], op.project) ||
+      since && op.messages.some(m => !m.at || m.at < since))) throw new FileError('Refresh capture settings.', 409);
+  }
   const projectCapture = capture && !!candidate(op.notes[0]?.body)?.projectType;
   const notes = capture || op.action === 'notes';
   if (!config.enabled) {
+    if (capture && config.modelOnly) throw unavailable();
     if (notes) return null;
     throw unavailable();
   }
@@ -121,8 +142,13 @@ export async function stageSync(store, profile, op, grant, request) {
 
 export async function captureStatement(store, profile, statement, grant, request) {
   const entry = candidate(statement);
-  if (entry?.projectType && (grant?.permission !== 'edit' || !grant.autoSave || grant.profileId !== profile)) return { status: 'skipped' };
-  const staged = entry && await stageSync(store, profile, {
+  const canSubmit = !entry?.projectType || grant?.permission === 'edit' && grant.autoSave && grant.profileId === profile;
+  // Model extraction accepts user statements beyond the legacy pattern
+  // list. Let the store acknowledge ineligible submissions as skipped so
+  // clients with request IDs can recover the receipt after a lost reply.
+  const config = !entry && await records(store, profile).read('organizer');
+  const eligible = entry || config?.modelOnly && config.enabled && statement.trim() && !sensitive(statement);
+  const staged = canSubmit && eligible && await stageSync(store, profile, {
     action: 'capture', notes: [{ body: statement, provider: grant ? 'Agent' : 'ChatGPT' }],
   }, grant, request);
   if (staged) return { status: staged.staged ? 'pending' : 'skipped' };

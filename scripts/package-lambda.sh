@@ -17,6 +17,8 @@ staging=$(mktemp -d)
 trap 'rm -rf -- "$staging"' EXIT
 cp "$project/package.json" "$project/package-lock.json" "$staging/"
 cp -R "$project/src" "$staging/src"
+mkdir "$staging/scripts"
+cp "$project/scripts/native-sync.mjs" "$project/scripts/sync-client.mjs" "$staging/scripts/"
 mkdir "$staging/public"
 cp "$project"/public/*.html "$project"/public/*.css "$project"/public/*.js "$staging/public/"
 cp "$project/public/agents.md" "$project/public/memory-benchmark.json" "$project/public/memory-benchmark-baseline.json" "$staging/public/"
@@ -28,7 +30,7 @@ sh "$project/scripts/package-source.sh" "$staging/public/memeriz.zip"
 (
   cd "$staging"
   npm ci --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
-  zip -q -r release.zip package.json src public node_modules
+  zip -q -r release.zip package.json src public scripts node_modules
 )
 mv "$staging/release.zip" "$destination"
 echo "Packaged $destination"

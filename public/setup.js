@@ -1,3 +1,5 @@
+import { validProjects } from './capture-scope.js';
+
 export function serverName(id) {
   return 'memory-' + id.replaceAll('-', '').slice(0, 16);
 }
@@ -12,27 +14,34 @@ const pairing = new RegExp('^#pair=(codex|claude)\\.(' + uuid + ')\\.(' + uuid +
 export const agentClientNames = { codex: 'Codex', claude: 'Claude Code', agent: 'AI assistant' };
 export const validSessionMode = ({ client, session }) => client !== 'agent' || session === true;
 
+export function modelDisclosure(model) {
+  const service = model === 'Amazon Bedrock' ? model : model + ' on Amazon Bedrock';
+  return 'Auto-save enables the Organizer for this profile. ' + service +
+    ' receives filtered Inbox text and relevant memories. Model charges may apply.';
+}
+
 export function agentPrompt(origin, { direct = true, start = origin + '/app' } = {}) {
   const install = direct
-    ? 'In Codex or Claude Code, prefer setup for future chats on this computer. A private shell without installation access can use a one-hour session. Run setup yourself. Show me where it works, a clickable link for my usual browser and the matching code. Wait for my approval and finish automatically.'
+    ? 'In Codex or Claude Code, offer full access and automatic capture for all projects and projectless chats, including older messages. Let me choose the profile, scope and permissions in the approval screen. A private shell without installation access can use a one-hour session. Run setup yourself. Show me where it works, a clickable link for my usual browser and the matching code. Wait for my approval and finish automatically.'
     : 'Use the connection options available in my workspace.';
   return `Connect this agent to ${origin}. Follow ${origin}/agents.md. ${install}
 
 If this host only has site tools, offer tab sharing at ${origin}/chatgpt. Without live access, guide me to Copy for chat at ${start}.
 
-Verify a lookup and report the profile, scope, access, auto-save and expiry. If you can save, offer to test one short preference I supply and read it back. Wait for my words before saving anything.`;
+Verify a lookup and report the profile, scope, access, auto-save, Inbox sync and expiry. If you can save, offer to test one short preference I supply and read it back. Wait for my words before saving a test note.`;
 }
 
 export function agentRequest(fragment) {
-  if (!fragment.startsWith('#agent=') || fragment.length > 2200) return null;
+  if (!fragment.startsWith('#agent=') || fragment.length > 96000) return null;
   try {
-    const { client, id, hash, deadline, profile, account, access, session } = JSON.parse(decodeURIComponent(fragment.slice(7)));
+    const { client, id, hash, deadline, profile, account, access, session, projects } = JSON.parse(decodeURIComponent(fragment.slice(7)));
     if (typeof client !== 'string' || !Object.hasOwn(agentClientNames, client) || !validSessionMode({ client, session }) || !new RegExp('^' + uuid + '$').test(id) ||
         !/^[a-f0-9]{64}$/u.test(hash) || !Number.isSafeInteger(deadline) || !['read', 'write', 'edit'].includes(access) ||
         (session !== undefined && typeof session !== 'boolean') ||
+        (projects !== undefined && (session || access !== 'edit' || !validProjects(projects))) ||
         (profile !== undefined && (typeof profile !== 'string' || !profile.trim() || profile.length > 40)) ||
         (account !== undefined && (typeof account !== 'string' || account.length > 254 || !/^[^\s@]+@[^\s@]+$/u.test(account)))) return null;
-    return { client, id, hash, deadline, profile, account, access, session };
+    return { client, id, hash, deadline, profile, account, access, session, ...(projects && { projects }) };
   } catch { return null; }
 }
 
