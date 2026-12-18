@@ -1,9 +1,45 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { importRelationships, planImport, profileExport, relationshipLabel } from '../public/memory-graph.js';
+import { importRelationships, memoryGraph, planImport, profileExport, relationshipLabel } from '../public/memory-graph.js';
 
 const note = (id, title = id) => ({ id, title, body: 'A decision', kind: 'Note' });
 const kinds = ['Note'];
+
+test('memory details show an editable status without an empty links section and respect link-imposed statuses', async () => {
+  function element(tag, attrs, ...children) {
+    return {
+      tag, ...attrs, children, isConnected: true, dataset: {},
+      get firstChild() { return this.children[0]; },
+      append(...items) { this.children.push(...items); },
+      replaceChildren(...items) { this.children = items; },
+      setAttribute(key, value) { this[key] = value; },
+      removeAttribute(key) { delete this[key]; },
+    };
+  }
+  let dialog, response = { links: [], suggestions: [], status: 'pinned' };
+  const graph = memoryGraph({
+    profile: { id: 'work' }, api: async () => response, element,
+    button: (label, click, style, attrs) => element('button', { click, ...attrs }, label),
+    select: (name, choices, value) => Object.assign(new EventTarget(), { value }),
+    field: (label, input) => input, dialog: options => { dialog = options; },
+  });
+  const memory = note('one');
+  const { panel, statusControl } = graph.details(memory, []);
+  await Promise.resolve();
+  assert.equal(panel.children.length, 0);
+  assert.equal(statusControl.firstChild['aria-label'], 'Change status, currently Pinned');
+  statusControl.firstChild.click();
+  assert.equal(dialog.controls[0].value, 'pinned');
+  assert.equal(typeof dialog.cancel, 'function');
+  for (const [type, status] of [['supersedes', 'superseded'], ['contradicts', 'conflicting']]) {
+    response = { status, links: [{ from: 'two', to: 'one', type, memory: note('two') }], suggestions: [] };
+    const linked = graph.details(memory, []);
+    await Promise.resolve();
+    assert.equal(linked.statusControl.firstChild.dataset.status, status);
+    assert.equal(linked.statusControl.firstChild.click, undefined);
+    assert.ok(linked.panel.children.some(row => row.class === 'relation-row'));
+  }
+});
 
 test('dashboard labels read in the direction of the viewed memory', () => {
   const link = { from: 'new', to: 'old', type: 'supersedes' };

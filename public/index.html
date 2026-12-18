@@ -95,12 +95,17 @@
             </div>
             <div class="list-tools">
               <button type="button" class="text-button" id="organizer" aria-haspopup="dialog">Organize</button>
-              <button type="button" class="text-button" id="review-links" aria-haspopup="dialog">Review links</button>
-              <button type="button" class="text-button" id="memory-health" aria-haspopup="dialog">Memory health</button>
+              <details class="action-menu" id="review-menu">
+                <summary class="text-button with-chevron">Review</summary>
+                <div class="action-options" role="group" aria-label="Review memories">
+                  <button type="button" id="review-links" aria-haspopup="dialog">Review links</button>
+                  <button type="button" id="memory-health" aria-haspopup="dialog">Memory health</button>
+                </div>
+              </details>
               <input type="file" id="import-file" accept=".json,application/json" hidden>
-              <details class="export-menu" id="file-menu">
-                <summary class="text-button">Import / export</summary>
-                <div class="export-options">
+              <details class="action-menu" id="file-menu">
+                <summary class="text-button with-chevron">Import / export</summary>
+                <div class="action-options">
                   <div id="transfer-tools" role="group" aria-label="Profile tools" hidden><span class="file-group-label" aria-hidden="true">Profile</span><button type="button" id="backup">Backup / restore</button><button type="button" id="sync-sources">Sync sources</button></div>
                   <div role="group" aria-label="Import memories"><span class="file-group-label" aria-hidden="true">Import</span><button type="button" id="import-history">AI history</button><button type="button" id="import">Memrize JSON</button><button type="button" id="import-markdown">Markdown folder</button></div>
                   <div role="group" aria-label="Export memories"><span class="file-group-label" aria-hidden="true">Export</span><button type="button" id="export-markdown">Download Markdown</button><button type="button" id="export-json">Download JSON</button></div>

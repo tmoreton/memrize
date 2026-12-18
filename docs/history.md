@@ -36,7 +36,7 @@ With the [memory organizer](history-sync.md#memory-organizer) enabled, **Graph**
 
 **Highlights** is the default when the organizer is off. Use its topic menu to focus on current memories and skills. Only confirmed links appear here. **All items** also shows files, conversations, retired notes and older captures. Searches and filters look beyond the grouped views.
 
-For earlier automatic captures, open **Memory health → Temporary or unclear**. This queue checks active, unedited sync excerpts without confirmed memory links. Archiving a note removes it from ordinary agent recall and keeps its source history. To restore it, filter by Archived and change its status to Active. Choose **Edit** to give a memory a custom title.
+For earlier automatic captures, open **Review → Memory health → Temporary or unclear**. This queue checks active, unedited sync excerpts without confirmed memory links. Archiving a note removes it from ordinary agent recall and keeps its source history. To restore it, filter by Archived and change its status to Active. Choose **Edit** to give a memory a custom title.
 
 ## Review queues
 

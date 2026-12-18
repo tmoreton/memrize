@@ -4,6 +4,7 @@ import { sameCaption } from './memory-text.js';
 // A search result opens the cited revision or message in the existing viewer.
 export function discovery({ api, element: el, button, dialog, field, input, currentProfile, loadMemory, openFile, refreshList, dateLong }) {
   const reviewButton = document.querySelector('#review-links');
+  const reviewMenu = document.querySelector('#review-menu summary');
   const hint = text => el('p', { class: 'muted' }, text);
   const count = (n, noun, plural = noun + 's') => n + ' ' + (n === 1 ? noun : plural);
   const endpoint = () => '/profiles/' + currentProfile().id;
@@ -13,6 +14,7 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
     generation++;
     clearTimeout(timer);
     reviewButton.textContent = 'Review links';
+    reviewMenu.textContent = 'Review';
   }
   function search(prefill) {
     const root = endpoint();
@@ -57,6 +59,7 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
   }
   function badge(count, more) {
     reviewButton.textContent = more ? 'Review links (more)' : count ? 'Review links (' + count + ')' : 'Review links';
+    reviewMenu.textContent = more ? 'Review (+)' : count ? 'Review (' + count + ')' : 'Review';
   }
   async function check() {
     const request = ++generation;
@@ -121,14 +124,15 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
           panel.replaceChildren(el('div', { class: 'health-heading' },
             el('strong', {}, count(notes.size, 'memory', 'memories') + ' · ' + usage.current.length + ' current'),
             button('Refresh', () => scan(), 'text-button')));
-          const tile = ([key, label, rows]) => {
-            const control = el('button', { type: 'button', class: 'health-count', click: () => show(key) },
-              el('span', {}, label), el('strong', {}, String(rows.length)));
-            control.disabled = !rows.length;
-            return control;
+          const categories = (items, empty) => {
+            const tiles = items.filter(([, , rows]) => rows.length).map(([key, label, rows]) =>
+              el('button', { type: 'button', class: 'health-count', click: () => show(key) },
+                el('span', {}, label), el('strong', {}, String(rows.length))));
+            if (tiles.length) panel.append(el('div', { class: 'health-grid' }, ...tiles));
+            else if (empty) panel.append(hint(empty));
           };
           const activityStart = sections.findIndex(([key]) => key === 'activity');
-          panel.append(el('div', { class: 'health-grid' }, ...sections.slice(0, activityStart).map(tile)));
+          categories(sections.slice(0, activityStart), 'No suggestions or flagged conflicts to review.');
           if (limited) panel.append(hint('Showing up to 500 suggestions per category. Resolve or dismiss some to see more.'));
           if (hide.size) panel.append(button('Show dismissed suggestions', () => {
             localStorage.removeItem(hiddenKey());
@@ -139,9 +143,10 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
             const searches = history.events.filter(row => !row.memoryId).length;
             const oldest = history.events.at(-1);
             panel.append(hint(oldest ? count(history.events.length - searches, 'open') + ' · ' + count(searches, 'result list') + ' since ' + dateLong(oldest.at)
-              : 'No agent activity recorded for this profile yet.'),
-            el('div', { class: 'health-grid' }, ...sections.slice(activityStart).map(tile)),
-            hint('Memory counts cover the last ' + history.limit + ' recorded requests. Earlier reads may be missing. A result shows a preview. An open fetches the full memory.'));
+              : 'No agent activity recorded for this profile yet.'));
+            categories(sections.slice(activityStart));
+            panel.append(el('details', { class: 'detail-help' }, el('summary', {}, 'How activity is counted'),
+              hint('Counts cover the last ' + history.limit + ' recorded requests. Earlier reads may be missing. A result shows a preview. An open fetches the full memory.')));
           } else panel.append(hint('Could not load recent agent activity.'));
           panel.closest('dialog').scrollTop = 0;
         }
@@ -202,11 +207,12 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
           if (start && start >= rows.length) return show(key, Math.max(0, start - 16));
           panel.replaceChildren();
           if (health) panel.append(button('Back to memory health', summary, 'text-button'));
-          panel.append(el('strong', {}, label + ' · ' + rows.length), hint('Checked ' + count(examined, 'memory', 'memories') + ' in this profile.'));
+          panel.append(el('strong', {}, rows.length ? label + ' · ' + rows.length : 'Nothing left to review.'),
+            hint('Checked ' + count(examined, 'memory', 'memories') + ' in this profile.'));
           if (key === 'activity') panel.append(hint('Open a result list to see the matching memories. Previews show their current text.'));
           const suggestions = ['all', 'duplicate', 'conflict', 'expired', 'temporary', 'related'].includes(key);
           if (suggestions) {
-            panel.append(hint(key === 'temporary'
+            if (rows.length) panel.append(hint(key === 'temporary'
               ? 'Open each note to check its context. You can restore archived memories by marking them active. Dismissals stay on this device.'
               : 'Check the full text before acting. Replacing keeps the older memory for historical searches. Dismissals stay on this device.'));
             if (limited) panel.append(hint('Up to 500 suggestions per category. Resolve or dismiss some to see more.'));
@@ -215,7 +221,6 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
               void scan(key);
             }, 'text-button'));
           }
-          if (!rows.length) panel.append(hint('Nothing left to review.'));
           if (start) panel.append(button('Previous', () => show(key, start - 16)));
           for (const row of rows.slice(start, end)) {
             if (suggestions) panel.append(pair(row, key, start));

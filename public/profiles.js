@@ -7,8 +7,8 @@ const hint = text => el('span', { class: 'muted' }, text);
 export function profileTools({ app, api, currentProfile, changeProfile, notice, refreshList, setMenu }) {
   async function manage() {
     setMenu(false);
-    const list = el('div', { class: 'discovery-list', role: 'status' }, 'Loading profiles…');
-    dialog({ title: 'Manage profiles', controls: [list] });
+    const list = el('div', { class: 'discovery-list profile-settings', role: 'status' }, 'Loading profiles…');
+    dialog({ title: 'Manage profiles', controls: [list], dismiss: false });
     try {
       const { profiles } = await api('/profile-settings');
       const available = profiles.filter(p => !p.archivedAt);
@@ -34,7 +34,7 @@ export function profileTools({ app, api, currentProfile, changeProfile, notice, 
         (app.hosted ? ' Previously published skill bundles remain in private storage and become inaccessible.' : ''), 'Delete permanently'],
     }[action];
     const status = el('p', { role: 'status', class: 'muted' });
-    dialog({ title, description, action: label, danger: action === 'delete', controls: [
+    dialog({ title, description, action: label, danger: action === 'delete', cancel: manage, controls: [
       ...(action === 'rename' ? [field('Profile name', input('name', name, { maxlength: 40 }))] : []),
       ...(action === 'delete' ? [field('Type the exact profile name to confirm', input('confirm', '', { autocomplete: 'off' }))] : []),
       status,
@@ -78,13 +78,13 @@ export function profileTools({ app, api, currentProfile, changeProfile, notice, 
         } catch (error) { status.textContent = error.message; }
         finally { save.disabled = false; }
       });
-      list.replaceChildren(field('Keep newly deleted memories for', duration), group(save, status));
+      list.replaceChildren(el('div', { class: 'inline-field' }, field('Keep new deletions for', duration), save), status);
       if (!items.length) list.append(hint('Trash is empty.'));
       for (const item of items) {
         const restore = button('Restore', () => recover(profile.id, item.id, restore));
         const remove = button('Delete forever', () => dialog({
           title: 'Delete “' + item.title + '” forever?', description: 'This also erases its version history. This cannot be undone.',
-          action: 'Delete forever', danger: true, submit: async () => {
+          action: 'Delete forever', danger: true, cancel: trash, submit: async () => {
             const current = activeDialog;
             await api(path, 'POST', { action: 'purge', id: item.id });
             if (activeDialog === current) await trash();
@@ -112,10 +112,10 @@ export function profileTools({ app, api, currentProfile, changeProfile, notice, 
     }
   }
 
-  function remove(memory) {
+  function remove(memory, cancel) {
     const profile = currentProfile();
     dialog({ title: 'Move memory to Trash?', description: '“' + memory.title + '” will disappear from this profile and agent searches. Restore it from Trash before it expires.',
-      action: 'Move to Trash', danger: true, submit: async () => {
+      action: 'Move to Trash', danger: true, cancel, submit: async () => {
         const { version, createdAt, graphVersion = 0 } = memory;
         const result = await api('/profiles/' + profile.id + '/memories/' + memory.id, 'DELETE', { version, createdAt, graphVersion });
         if (app.profileId !== profile.id) return;

@@ -100,7 +100,7 @@ Reopen an existing note to verify the update. Both setups expose the workspace o
 
 ## Your memories
 
-Choose a profile and select **New memory**. If prompted to connect an agent first, choose **Skip for now**. Use **Copy for chat** to share just one note.
+Choose a profile and select **New memory**. If prompted to connect an agent first, choose **Skip for now**. Use **Copy for chat** to share just one note. Change a memory’s status next to its title. Open **More actions (…)** for links, the graph, version history and recall tests.
 
 | View | What you can do |
 | --- | --- |
@@ -124,8 +124,8 @@ Open **Files** to [upload, search and read scans](docs/files.md), save conversat
 
 - Choose **Filters** to narrow the graph or list by type and status.
 - Choose **Search all** or press **Ctrl/⌘ + K** to search notes, current file revisions and messages in this profile. Agents with file access can use `search_workspace`.
-- Open [Memory health](docs/health.md) to check for duplicates, conflicts, expired facts and memories with no recent recorded use. **Agent activity** shows up to 100 recent requests, including which notes were opened or returned.
-- Choose **Review links** to check suggestions. Use **Contradicts** for a conflict or **Supersedes** to replace an older decision. [Links and recall](docs/storage.md#links-status-and-upgrades)
+- Open **Review** and choose [Memory health](docs/health.md) to check for duplicates, conflicts, expired facts and memories with no recent recorded use. **Agent activity** shows up to 100 recent requests, including which notes were opened or returned.
+- Choose **Review → Review links** to check suggestions. Use **Contradicts** for a conflict or **Supersedes** to replace an older decision. [Links and recall](docs/storage.md#links-status-and-upgrades)
 - Use [Manage profiles](docs/profiles.md) to rename, archive, restore or permanently delete a profile. **Trash** lets you recover deleted notes for 30 days by default.
 - Use **Import / export** to transfer notes, [import a Markdown folder](docs/storage.md#import-a-markdown-folder) or [back up and restore a profile](docs/backup.md). Choose **Encrypt and save progress** to resume a download after a reload. Restores can resume for 24 hours.
 - [Publish a skill](docs/storage.md#skills) or [share selected notes and files with a team](docs/team.md).

@@ -1,10 +1,10 @@
 # Memory health
 
-Open a profile and choose **Memory health** from Graph or List. The dashboard scans that profile on demand. It counts all memories and shows how many are current. Archived and superseded memories stay out of the current count and suggestions.
+Open a profile and choose **Review → Memory health** from Graph or List. The dashboard scans that profile on demand. It counts all memories and shows how many are current. Archived and superseded memories stay out of the current count and suggestions.
 
 ## Review decisions
 
-Choose a category to inspect the matching notes. **Review links** opens all suggestions directly.
+Only categories with matching notes appear. Choose one to inspect its notes, or use **Review → Review links** to open all suggestions.
 
 - **Duplicate text** finds identical bodies after folding case and whitespace, even if titles differ. Check the titles and context before deciding whether to replace one.
 - **Possible conflicts** highlights different values for recognized preferences and facts, or different details under a matching title. **Flagged conflicts** lists individual memories already marked as conflicting.
@@ -21,6 +21,6 @@ The quick count checks one page. Opening either review dialog checks every page 
 
 Choose **Opened or returned** to see the current notes with recorded activity and their counts. **No recorded opens** includes notes seen only in previews. **No opens or results** narrows the list to current notes absent from that history. These counts cover only retained events since recording began. Earlier activity, untracked tools and failed log writes can leave gaps.
 
-For a live check, open a note and choose **Test recall**. The dashboard checks for a new open of that note by a connection active at the start of the test. Opening another note immediately afterward still leaves a receipt for the first one within the retained history. **Test memory** on an agent connection also accepts a search that returned the sample. If the connection is revoked, it can no longer verify a test.
+For a live check, open a note and choose **More actions (…) → Test recall**. The dashboard checks for a new open of that note by a connection active at the start of the test. Opening another note immediately afterward still leaves a receipt for the first one within the retained history. **Test memory** on an agent connection also accepts a search that returned the sample. If the connection is revoked, it can no longer verify a test.
 
 Only the signed-in owner can inspect the history. Each event records a sequence, time, connection identifier and note identifiers. It excludes queries, note text, credentials and file contents. It stays outside profile backups, team activity and agent tool responses. For recent manual edits and agent writes, see [private activity](team.md).

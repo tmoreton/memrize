@@ -16,7 +16,7 @@ import { fileWorkspace, fileNodes } from './files.js';
 import { agentRequest, projectRequest, pairingRequest, recallTestPrompt } from './setup.js';
 import { agentConnections } from './connections.js';
 import { $, activeDialog, button, copyField, dateLong, dateShort, dialog, downloadFile, downloadJSON,
-  element, empty, field, input, options, select } from './ui.js';
+  element, empty, field, icon, input, options, select } from './ui.js';
 
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
 const app = { profiles: [], profileId: null, page: 'memories', view: 'graph', items: [], skillPins: [], visibleCount: 16, nextOffset: null, hosted: false, desktop: false, remote: false };
@@ -162,7 +162,7 @@ function showPage() {
   };
   const [title, description, action] = pages[app.page];
   for (const page of Object.keys(pages)) $('#' + page + '-page').hidden = app.page !== page;
-  $('#file-menu').open = false;
+  closeActionMenus();
   $('#workspace-search').hidden = !app.files || !currentProfile();
   $('#workspace-search').title = 'Search memories, files and messages in ' + currentProfile()?.name;
   $('#page-title').textContent = title;
@@ -293,9 +293,15 @@ function memoryBody(body) {
     element('section', { class: 'memory-sources' }, element('h3', {}, 'Sources'), element('ul', {}, ...items)));
 }
 
+function editorName(label, user = true) {
+  if (user && label === $('#account-email').textContent) return 'you';
+  const suffix = ' · ' + currentProfile().name;
+  return label?.endsWith(suffix) && label.length > suffix.length ? label.slice(0, -suffix.length) : label;
+}
+
 function editStamp(memory) {
   const editor = memory.lastEditor ?? (memory.version === 1 ? memory.sourceLabel : null);
-  const who = editor === $('#account-email').textContent ? 'you' : editor;
+  const who = editorName(editor);
   const minutes = Math.max(0, Math.floor((Date.now() - memory.updatedAt) / 60000));
   const when = minutes < 1 ? 'just now' : minutes < 60 ? minutes + ' min ago' : dateShort.format(memory.updatedAt);
   return [who ? (memory.version === 1 ? 'Saved by ' : 'Updated by ') + who : 'Updated', when].join(' · ');
@@ -480,51 +486,70 @@ function profileGraph() {
 
 function showMemory(memory, trail = [], reviewSuggestions = false) {
   const graph = profileGraph();
-  dialog({
-    title: sameCaption(memory.title, memory.body) ? 'Memory' : memory.title, description: `${currentProfile().name} · ${memory.kind}`,
-    controls: [memoryBody(memory.body), graph.details(memory, trail, reviewSuggestions),
-      ...(app.files ? [files.sources(memory.id, app.fileGraph)] : []),
-      element('details', { class: 'memory-metadata' }, element('summary', {}, 'Details and actions'),
-        memoryProvenance(memory),
-        element('div', { class: 'memory-admin' }, button('History', () => showHistory(memory.id)),
-          button('Delete', () => profiles.remove(memory), 'secondary delete-button')))],
-    extra: [...(trail.length ? [graph.back(trail)] : []), button('Copy for chat', async event => {
-      const note = sameCaption(memory.title, memory.body) ? memory.body : memory.title + '\n\n' + memory.body;
+  const { panel, statusControl } = graph.details(memory, trail, reviewSuggestions);
+  const profile = currentProfile();
+  const returnToMemory = () => showMemory(memory, trail, reviewSuggestions);
+  const action = (symbol, label, click, style) => {
+    const control = button(label, click, style);
+    control.prepend(icon(symbol));
+    return control;
+  };
+  const more = element('details', { class: 'action-menu memory-menu' },
+    element('summary', { class: 'button secondary', 'aria-label': 'More actions', title: 'More actions' }, icon('more')),
+    element('div', { class: 'action-options', role: 'group', 'aria-label': 'Memory actions' },
+      action('link', 'Link a memory', () => graph.pick(memory)),
+      action('graph', 'View graph', () => graph.graph(memory)),
+      action('history', 'History', () => showHistory(memory.id)),
+      ...(!app.hosted || app.remote || app.desktop ? [action('recall', 'Test recall', () => testRecall(memory))] : [])));
+  const copy = action('copy', 'Copy for chat', async event => {
+    const note = sameCaption(memory.title, memory.body) ? memory.body : memory.title + '\n\n' + memory.body;
+    const trigger = event.currentTarget;
+    try {
+      await navigator.clipboard.writeText(note);
+      trigger.replaceChildren(icon('check'), 'Copied');
+    } catch {
+      if (trigger.isConnected) dialog({ title: 'Copy this memory', controls: [copyField('Memory to share in chat', note, true, 'Copy memory')] });
+    }
+  }, 'primary');
+  copy.setAttribute('aria-live', 'polite');
+  const byline = element('div', { class: 'memory-byline' }, memoryProvenance(memory));
+  if (memory.autoReceipt && memory.version === 1) {
+    byline.append(button('Undo auto-save', async event => {
       const trigger = event.currentTarget;
+      trigger.disabled = true;
       try {
-        await navigator.clipboard.writeText(note);
-        trigger.textContent = 'Copied for chat';
-      } catch {
-        dialog({ title: 'Copy this memory', controls: [copyField('Memory to share in chat', note, true, 'Copy memory')] });
-      }
-    }, 'primary'),
-      ...(memory.autoReceipt && memory.version === 1 ? [button('Undo auto-save', async event => {
-        const trigger = event.currentTarget;
-        trigger.disabled = true;
-        try {
-          await api('/profiles/' + app.profileId + '/auto-save/' + memory.id + '/undo', 'POST', { receipt: memory.autoReceipt });
-          $('#dialog').close();
-          await refreshList();
-          notice('Auto-save undone.');
-        } catch (err) { notice(err.message, true); }
-        finally { trigger.disabled = false; }
-      })] : []),
-      button('Edit', () => memoryEditor(memory)),
-      ...(!app.hosted || app.remote || app.desktop ? [button('Test recall', () => testRecall(memory))] : [])],
+        await api('/profiles/' + profile.id + '/auto-save/' + memory.id + '/undo', 'POST', { receipt: memory.autoReceipt });
+        if (trigger.isConnected) $('#dialog').close();
+        if (app.profileId !== profile.id) return;
+        await refreshList();
+        notice('Auto-save undone.');
+      } catch (err) { notice(err.message, true); }
+      finally { trigger.disabled = false; }
+    }, 'text-button'));
+  }
+  const meta = element('span', { class: 'memory-context' }, profile.name + ' · ' + memory.kind, statusControl);
+  if (trail.length) {
+    const back = graph.back(trail);
+    back.className = 'button quiet';
+    back.prepend(icon('back'));
+    meta.prepend(back);
+  }
+  dialog({
+    title: sameCaption(memory.title, memory.body) ? 'Memory' : memory.title, description: meta, dismiss: false,
+    controls: [memoryBody(memory.body), byline, panel, ...(app.files ? [files.sources(memory.id, app.fileGraph)] : [])],
+    extra: [element('div', { class: 'memory-actions' },
+      action('trash', 'Delete', () => profiles.remove(memory, returnToMemory), 'quiet delete-button'),
+      more, action('edit', 'Edit', () => memoryEditor(memory, returnToMemory)), copy)],
   });
 }
 
 function memoryProvenance(memory) {
-  const accountEmail = $('#account-email').textContent;
-  const source = memory.source === 'user' && memory.sourceLabel === accountEmail ? 'you' : memory.sourceLabel;
+  const source = editorName(memory.sourceLabel, memory.source === 'user');
   const stamp = (action, who, when) => element('p', {},
     who ? action + ' by ' + who + ' · ' : action + ' · ',
     element('time', { datetime: new Date(when).toISOString() }, dateLong.format(when)));
   const details = element('div', { class: 'meta' }, stamp('Created', source, memory.createdAt));
-  if (memory.version > 1) {
-    const editor = memory.lastEditor === accountEmail ? 'you' : memory.lastEditor;
-    details.append(stamp('Updated', editor, memory.updatedAt));
-  }
+  if (memory.version > 1) details.append(stamp('Updated', editorName(memory.lastEditor), memory.updatedAt));
   return details;
 }
 
@@ -557,7 +582,8 @@ async function showHistory(id) {
       }));
       return entry;
     });
-    dialog({ title: 'Version history', description: 'Current version and up to 10 earlier edits.', controls: entries });
+    dialog({ title: 'Version history', description: 'Current version and up to 10 earlier edits.', controls: entries,
+      extra: [button('Back to memory', () => loadMemory(id))], dismiss: false });
   } catch (error) { notice(error.message, true); }
 }
 
@@ -811,7 +837,7 @@ $('#workspace').addEventListener('pointerdown', refreshOnInteraction);
 $('#workspace').addEventListener('focusin', refreshOnInteraction);
 document.addEventListener('visibilitychange', refreshOnReturn);
 
-function memoryEditor(memory) {
+function memoryEditor(memory, cancel) {
   const profileId = app.profileId;
   const textArea = element('textarea', { name: 'body', required: '', maxlength: '4000', placeholder: 'What should the agent remember?' });
   textArea.value = memory?.body ?? '';
@@ -838,7 +864,7 @@ function memoryEditor(memory) {
   const folderField = field('Skill folder containing SKILL.md', folder);
   const controls = () => kind.value === 'Skill'
     ? [kindField, modeField, ...(mode.value === 'folder' ? [folderField] : writeFields)]
-    : [memoryField, titleField, kindField];
+    : [memoryField, element('div', { class: 'memory-fields' }, titleField, kindField)];
   function update() {
     $('#dialog-content').replaceChildren(...controls());
     $('#dialog-submit').textContent = kind.value === 'Skill' ? 'Publish skill' : 'Save memory';
@@ -848,7 +874,7 @@ function memoryEditor(memory) {
   mode.addEventListener('change', update);
   dialog({
     title: memory ? 'Edit memory' : 'New memory', description: `Profile · ${currentProfile().name}`,
-    controls: controls(),
+    controls: controls(), cancel,
     action: kind.value === 'Skill' ? 'Publish skill' : 'Save memory',
     submit: async values => {
       if (kind.value === 'Skill') {
@@ -951,21 +977,18 @@ document.addEventListener('keydown', event => {
 });
 let importDestination;
 $('#import').addEventListener('click', () => {
-  $('#file-menu').open = false;
   importDestination = currentProfile();
   $('#import-file').value = '';
   $('#import-file').click();
 });
 
 $('#import-history').addEventListener('click', () => {
-  $('#file-menu').open = false;
   const profile = currentProfile();
   const cleanup = historyDialog({ ...tools, profile, profileRecords, hosted: app.hosted, filesEnabled: app.files,
     refresh: () => { if (profile.id === app.profileId) return refreshList(); } });
   activeDialog.cleanup = cleanup;
 });
 $('#import-markdown').addEventListener('click', () => {
-  $('#file-menu').open = false;
   const profile = currentProfile();
   const folder = element('input', { type: 'file', webkitdirectory: '', multiple: '', required: '' });
   const source = input('source', '', { maxlength: '120', placeholder: 'e.g. work-laptop' });
@@ -1116,7 +1139,6 @@ $('#download-json').addEventListener('click', () => {
 
 async function exportProfile(format) {
   const profile = currentProfile();
-  $('#file-menu').open = false;
   if (app.exporting) return;
   app.exporting = true;
   try {
@@ -1200,15 +1222,28 @@ $('#export-markdown').addEventListener('click', () => exportProfile('markdown'))
 for (const tab of document.querySelectorAll('.view-switch [data-view]')) {
   tab.addEventListener('click', () => changeView(tab.dataset.view));
 }
-document.addEventListener('click', event => {
-  if (!event.target.closest('#file-menu')) $('#file-menu').open = false;
-});
-$('#file-menu').addEventListener('keydown', event => {
-  if (event.key === 'Escape' && $('#file-menu').open) {
-    event.stopPropagation();
-    $('#file-menu').open = false;
-    $('#file-menu summary').focus();
+// The same disclosure behavior for the workspace toolbar and memory actions.
+function closeActionMenus(except) {
+  for (const menu of document.querySelectorAll('.action-menu[open]')) {
+    if (menu === except) continue;
+    if (menu.contains(document.activeElement)) menu.querySelector('summary').focus({ preventScroll: true });
+    menu.open = false;
   }
+}
+// Return focus before a menu item opens a dialog, so closing it restores the visible trigger.
+document.addEventListener('click', event => closeActionMenus(event.target.closest('.action-menu > summary')?.parentElement), true);
+document.addEventListener('focusin', event => closeActionMenus(event.target.closest('.action-menu')));
+for (const menu of document.querySelectorAll('.list-tools .action-menu')) {
+  menu.addEventListener('toggle', () => {
+    if (menu.open) menu.querySelector('.action-options').scrollIntoView({ block: 'nearest' });
+  });
+}
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  const menu = document.querySelector('.action-menu[open]');
+  if (!menu) return;
+  event.preventDefault();
+  closeActionMenus();
 });
 $('#new-profile').addEventListener('click', newProfile);
 $('#manage-profiles').addEventListener('click', profiles.manage);
@@ -1239,7 +1274,6 @@ $('#teams-nav').addEventListener('click', () => {
   void teams.show();
 });
 $('#backup').addEventListener('click', () => {
-  $('#file-menu').open = false;
   backupDialog({ ...tools, profile: currentProfile(), restored(profile) {
     if (!app.profiles.some(row => row.id === profile.id)) app.profiles.push(profile);
     $('#dialog').close();
@@ -1247,7 +1281,6 @@ $('#backup').addEventListener('click', () => {
   } });
 });
 $('#sync-sources').addEventListener('click', () => {
-  $('#file-menu').open = false;
   const cleanup = sourceDialog({ ...tools, openFile, refreshList });
   activeDialog.cleanup = cleanup;
 });

@@ -22,7 +22,7 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
   const hint = text => el('p', { class: 'muted' }, text);
   const group = (...children) => el('div', { class: 'review-actions' }, ...children);
   const heading = text => el('strong', {}, text);
-  dialog({ title: 'Memory organizer', description: name, controls: [status, panel] });
+  dialog({ title: 'Memory organizer', description: name, controls: [status, panel], dismiss: false });
 
   async function request(input) {
     if (!active() || panel.disabled) return;
@@ -115,9 +115,9 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
     const back = button('Back', () => overview(data));
     status.replaceChildren();
     panel.replaceChildren(
-      choice(enabled, 'Enable for ' + name, schedule(data) + '. Memrize keeps lasting facts, skips duplicates and suggests changes to your graph.'),
-      hint('New automatic captures and user messages from synced or agent-saved conversations go into a temporary inbox. Use --mode inbox to sync without saving transcripts. This requires file access.'),
-      field('Keep pending messages for up to', retention),
+      choice(enabled, 'Enable for ' + name, schedule(data) + '. Saves lasting facts, skips duplicates and suggests links.'),
+      hint('Your messages from automatic capture and synced or agent-saved chats go to a temporary Inbox. Sync requires file access.'),
+      field('Keep pending messages for', retention),
       data.modelOnly ? hint((data.modelName === 'Amazon Bedrock' ? data.modelName : data.modelName + ' on Amazon Bedrock')
         + ' selects memories from filtered Inbox text using relevant saved memories. Model charges may apply.')
         : choice(model, 'Use Amazon Bedrock', data.modelAvailable
@@ -131,7 +131,9 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
       ...(data.modelAvailable ? [
         choice(autoPromote, 'Save corroborated facts', 'Automatically save matching first-person statements from two different saved conversations. Conflicts and single-source suggestions still need review.'),
       ] : []),
-      warning, group(save, ...((data.enabled || data.lastRun || data.recent.length) ? [back] : [])));
+      el('details', { class: 'detail-help' }, el('summary', {}, 'Sync without saving transcripts'),
+        hint('Use the --mode inbox option when running history sync.')),
+      warning, el('div', { class: 'review-actions settings-actions' }, ...((data.enabled || data.lastRun || data.recent.length) ? [back] : []), save));
     enabled.focus();
   }
 

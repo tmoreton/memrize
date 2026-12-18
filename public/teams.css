@@ -10,7 +10,7 @@
 .team-note h3 { font-size: 17px; margin: 8px 0; }
 .team-note > p { white-space: pre-wrap; line-height: 1.65; }
 .team-tabs { display: flex; flex-wrap: wrap; gap: 3px; flex: 1 1 auto; }
-.team-tabs .button, #teams-page .button.text-button { padding: 8px 11px; min-height: 36px; font-size: 13px; }
+.team-tabs .button, #teams-page .button.text-button { padding: 6px 11px; min-height: var(--compact-height); font-size: 13px; }
 .team-tabs [aria-pressed=true] { color: var(--ink); background: var(--selected); }
 .team-tabs + .muted { flex: 0 0 auto; }
 .team-empty { max-width: 56ch; padding: 28px 0; }

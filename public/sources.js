@@ -91,7 +91,7 @@ export function sourceDialog({ api, element: el, dialog, field, input, select, b
   reset();
   dialog({ title: 'Sync sources', description: 'Copy one file into ' + profile.name + '. The workspace sends your token only to the selected provider. Closing this dialog stops scheduled checks and clears the token. Source deletions leave saved revisions intact.',
     controls: [field('Source', provider), sourceField, refField, tokenField, field('Check for updates', interval),
-      el('div', { class: 'review-actions' }, start, stop), status, recent, background] });
+      status, recent, background], extra: [start, stop] });
   void list();
   return () => { closed = true; reset(); };
 }

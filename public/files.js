@@ -128,7 +128,7 @@ export function fileWorkspace({ panel, api, element: el, button, dialog, field, 
     disposePreview();
     current = target;
     if (!target) {
-      const search = el('input', { type: 'search', placeholder: 'Find files and conversations',
+      const search = el('input', { type: 'search', placeholder: 'Find files or chats',
         'aria-label': 'Find files and conversations', maxlength: 200 });
       search.value = query;
       const scope = select('scope', [['all', 'All items'], ['File', 'Files'], ['Conversation', 'Conversations']], filter);

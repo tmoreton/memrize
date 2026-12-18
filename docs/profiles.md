@@ -11,7 +11,7 @@ Profile deletion removes the profile's notes and revisions, Trash, files, pendin
 
 ## Recover a memory
 
-Open a memory, select **Details and actions → Delete**, then **Move to Trash**. If the note or its links changed since you opened it, reopen the memory and review the new version before deleting. The memory leaves ordinary search, agent access, the graph and profile backups immediately.
+Open a memory, select **Delete**, then **Move to Trash**. If the note or its links changed since you opened it, reopen the memory and review the new version before deleting. The memory leaves ordinary search, agent access, the graph and profile backups immediately.
 
 Choose **Undo** in the notice or open **Trash** from the sidebar in the same profile. **Restore** brings back that memory and its available history. It reconnects unchanged neighbors and leaves edits to other memories intact. If a conflicting or superseded memory cannot recover all its links it returns as archived for review. A new note with the same ID blocks a restore, so it cannot be overwritten.
 

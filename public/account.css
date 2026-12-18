@@ -16,14 +16,13 @@
 .field-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
 .account-panel a, .inline-action { text-decoration: underline; text-underline-offset: 3px; }
 .field-heading a, .inline-action { color: var(--muted); font-size: 13px; }
-.account-panel input { width: 100%; min-height: 46px; padding: 10px 13px; border: 1px solid var(--edge); border-radius: 10px; color: var(--ink); background: var(--surface); font-size: 16px; }
+.account-panel input { width: 100%; font-size: 16px; }
 .password-wrap { position: relative; }
 .password-wrap input { padding-right: 64px; }
 #reveal { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); padding: 8px; }
 #reveal, .inline-action { border: 0; background: transparent; color: var(--muted); }
 #requirements, #status { color: var(--muted); font-size: 13px; line-height: 1.5; }
 #form-error { border-left: 2px solid var(--ink); padding: 2px 0 2px 10px; line-height: 1.5; }
-#submit { min-height: 46px; font-size: 15px; }
 .inline-action { justify-self: center; padding: 5px 8px; }
 .account-switch { margin-top: 24px; color: var(--muted); text-align: center; line-height: 1.55; }
 .account-switch a { color: var(--ink); font-weight: 550; }
@@ -38,6 +37,6 @@
 .chatgpt-alternatives section + section { border-top: 1px solid var(--edge); margin-top: 24px; padding-top: 24px; }
 .chatgpt-alternatives h2 { font-size: 18px; }
 .chatgpt-alternatives section > p { margin: 8px 0 14px; color: var(--muted); line-height: 1.5; }
-.chatgpt-alternatives .button { min-height: 44px; text-decoration: none; }
+.chatgpt-alternatives .button { text-decoration: none; }
 .chatgpt-alternatives .prompt-control .button { background: var(--surface); border-color: var(--edge); color: var(--ink); }
 .chatgpt-alternatives .prompt-control summary { padding-block: 14px; }

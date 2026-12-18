@@ -122,7 +122,6 @@ export function memoryGraph({ profile, api, dialog, element, field, select, butt
   const related = memory => path + '/' + memory.id + '/related';
   const action = (title, click, label = title) => element('button', { type: 'button', class: 'text-button',
     'aria-label': label, click }, title);
-  const heading = (title, ...actions) => element('div', { class: 'relation-heading' }, element('h3', {}, title), ...actions);
   const hint = text => element('p', { class: 'muted' }, text);
   const title = memory => element('strong', {}, memory.title);
   const caption = memory => [memory.kind, memory.status && memory.status !== 'active' && statuses.get(memory.status)].filter(Boolean).join(' · ');
@@ -146,7 +145,7 @@ export function memoryGraph({ profile, api, dialog, element, field, select, butt
     const rows = element('div', { class: 'memory-picker', 'aria-live': 'polite' });
     dialog({ title: memory ? 'Link a memory' : 'Memory graph',
       description: memory ? 'Choose a memory to link to “' + memory.title + '”.' : 'Choose a memory to explore its links in ' + profile.name + '.',
-      controls: [search, rows], extra: memory ? [back(() => open(memory.id))] : [] });
+      controls: [search, rows], extra: memory ? [back(() => open(memory.id))] : [], dismiss: !memory });
     let serial = 0;
     let timer;
     async function find(offset = 0) {
@@ -206,7 +205,7 @@ export function memoryGraph({ profile, api, dialog, element, field, select, butt
     picker.addEventListener('change', explain);
     explain();
     dialog({ title: 'Change status', description: memory.title,
-      controls: [field('Memory status', picker), help], extra: [back(() => open(memory.id))],
+      controls: [field('Memory status', picker), help], cancel: () => open(memory.id),
       action: 'Save status', submit: ({ status }) => update(memory, { action: 'status', status }, help) });
   }
 
@@ -226,7 +225,7 @@ export function memoryGraph({ profile, api, dialog, element, field, select, butt
     dialog({ title: suggestion ? 'Review suggested link' : 'Link memories', description: profile.name,
       controls: [title(memory), field('Relationship', picker), title(other),
         ...(sameCaption(other.title, other.preview) ? [] : [hint(other.preview)]), note],
-      action: 'Confirm link', extra: [back(() => suggestion ? open(memory.id) : pick(memory))],
+      action: 'Confirm link', cancel: () => suggestion ? open(memory.id) : pick(memory),
       submit: ({ type }) => {
         const [from, to] = type.startsWith('reverse-') ? [other.id, memory.id] : [memory.id, other.id];
         return update(memory, { action: 'link', from, to, type: type.replace(/^reverse-/u, '') }, note);
@@ -236,31 +235,39 @@ export function memoryGraph({ profile, api, dialog, element, field, select, butt
   function unlink(memory, link) {
     const note = hint('Both memories will stay in your profile.');
     dialog({ title: 'Remove link?', controls: [title(memory), hint(relationshipLabel(link, memory.id)), title(link.memory), note],
-      action: 'Remove link', extra: [back(() => open(memory.id))], danger: true,
+      action: 'Remove link', cancel: () => open(memory.id), danger: true,
       submit: () => update(memory, { action: 'unlink', from: link.from, to: link.to, type: link.type }, note) });
   }
 
   function details(memory, trail, reviewSuggestions) {
     const panel = element('section', { class: 'memory-links', 'aria-label': 'Memory relationships' });
+    const statusControl = element('span', { class: 'memory-status' });
+    function showStatus(status) {
+      const fixed = ['conflicting', 'superseded'].includes(status);
+      if (statusControl.firstChild?.dataset.status === status) return fixed;
+      const label = statuses.get(status);
+      const value = fixed ? element('span', { class: 'badge' }, label)
+        : button(label, () => statusDialog(memory, status), 'quiet with-chevron',
+          { 'aria-label': 'Change status, currently ' + label, 'aria-haspopup': 'dialog', title: 'Change status' });
+      value.dataset.status = status;
+      statusControl.replaceChildren(value);
+      return fixed;
+    }
     async function load() {
-      panel.replaceChildren(hint('Loading related memories…'));
+      panel.setAttribute('aria-busy', 'true');
       try {
         const { status = 'active', links, suggestions } = await api(related(memory));
         if (!panel.isConnected) return;
-        const fixed = ['conflicting', 'superseded'].includes(status);
-        const state = element('div', { class: 'relation-heading' }, element('span', {}, 'Status'),
-          element('span', { class: 'badge', 'data-status': status }, statuses.get(status)));
-        if (!fixed) state.append(action('Change', () => statusDialog(memory, status), 'Change status'));
-        panel.replaceChildren(state);
+        const fixed = showStatus(status);
+        panel.replaceChildren();
         if (fixed) panel.append(hint('Remove the ' + (status === 'superseded' ? 'replacement' : 'contradiction') + ' link to change this status.'));
-        panel.append(heading('Related memories', action('View graph', () => graph(memory)), action('+ Link', () => pick(memory), 'Link a memory')));
+        if (links.length) panel.append(element('h3', { class: 'relation-heading' }, 'Related memories'));
         const next = [...trail, memory.id].slice(-30);
         const row = (link, label, control) => element('div', { class: 'relation-row' },
           element('button', { class: 'relation-target', type: 'button', click: () => open(link.memory.id, next) },
             hint(label), title(link.memory)), control);
         for (const link of links) panel.append(row(link, relationshipLabel(link, memory.id),
           action('Remove', () => unlink(memory, link), 'Remove link to ' + link.memory.title)));
-        if (!links.length) panel.append(hint('No linked memories yet.'));
         if (suggestions.length) {
           const summary = element('summary', {}, 'Suggested links (' + suggestions.length + ')');
           const group = element('details', { class: 'link-suggestions' }, summary,
@@ -275,10 +282,13 @@ export function memoryGraph({ profile, api, dialog, element, field, select, butt
         }
       } catch (error) {
         panel.replaceChildren(errorPanel(error.message, load));
+      } finally {
+        panel.removeAttribute('aria-busy');
       }
     }
+    showStatus(memory.status ?? 'active');
     void load();
-    return panel;
+    return { panel, statusControl };
   }
 
   // A bounded neighborhood keeps long titles readable and every node keyboard-accessible.
@@ -308,5 +318,5 @@ export function memoryGraph({ profile, api, dialog, element, field, select, butt
     void draw();
   }
 
-  return { details, pick, back: trail => back(() => open(trail.at(-1), trail.slice(0, -1))) };
+  return { details, pick, graph, back: trail => back(() => open(trail.at(-1), trail.slice(0, -1))) };
 }

@@ -37,7 +37,8 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     const paused = !app.profiles.some(profile => profile.id === profileId) && expiresAt > Date.now();
     const active = !paused && expiresAt > Date.now();
     const renewable = connection.authentication === 'client_credentials';
-    const info = [profileName, permissions[permission]];
+    const info = [permissions[permission]];
+    if (!label.endsWith(' · ' + profileName)) info.unshift(profileName);
     if (active && connection.managedCapture) info.push(connection.autoSave ? 'Inbox capture' : 'Capture paused');
     else if (active && permission !== 'read') info.push(connection.autoSave ? 'Auto-save on' : 'Auto-save off');
     const { row, details, actions } = accessRow(label, info.join(' · '), active && connection);
@@ -293,7 +294,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
       await api('/auth/logout', 'POST', {});
       location.replace('/connect' + fragment);
     }
-    const switchButton = button('Use another account', async () => {
+    const switchButton = button('Switch account', async () => {
       const approve = $('#dialog-submit');
       if (approve.disabled) return;
       switchButton.disabled = approve.disabled = true;
@@ -303,7 +304,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
         $('#dialog-error').hidden = false;
         switchButton.disabled = approve.disabled = false;
       }
-    });
+    }, 'text-button');
     if (account && account.toLowerCase() !== email.toLowerCase()) {
       return dialog({ title: 'Choose the matching account', description: 'This request is for ' + account +
         '. You are signed in as ' + email + '.', action: 'Use another account', submit: switchAccount });
@@ -315,14 +316,15 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     const scope = session ? 'This chat only · 1 hour' : name + ' across chats on the agent’s computer · 30 days';
     const automatic = projects && app.capture && captureApproval(projects, app.captureModel,
       permissionField('Memory permissions', 'permission', 'autoSave', { initial: 'read' }));
-    dialog({ title: 'Connect ' + name + '?', description: location.host + ' · ' + email,
+    const identity = element('span', { class: 'account-choice' }, location.host + ' · ' + email,
+      ...(account ? [] : [switchButton]));
+    dialog({ title: 'Connect ' + name + '?', description: identity,
       controls: [element('div', { class: 'approval-code' }, 'Approve only if this code matches your agent.',
         element('strong', { class: 'pairing-code' }, hash.slice(0, 8).toUpperCase())),
         element('strong', {}, scope),
         field('Shared profile', select('profileId', profiles, profile ? profiles[0][0] : app.profileId)),
         ...(automatic ? [automatic.panel] : [permissionField('Access', 'permission', 'autoSave', { access }),
           element('p', { class: 'muted' }, 'Includes every memory in this profile. File and conversation access and Inbox sync are off.')])],
-      extra: account ? [] : [switchButton],
       action: 'Approve connection', submit: async values => {
         const capture = automatic ? automatic.value() : undefined;
         let profileId = values.profileId;
