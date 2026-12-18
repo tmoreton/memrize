@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../src/http.js';
@@ -98,6 +98,7 @@ test('project approval installs both native hook configurations and scopes actua
   const bindingPath = join(bindingRoot, (await readdir(bindingRoot)).find(n => n.endsWith('.json')));
   const binding = JSON.parse(await readFile(bindingPath, 'utf8'));
   assert.equal(binding.agents.codex.promptFilter, true);
+  assert.equal(binding.agents.codex.sessionContext, true);
   assert.equal(binding.agents.codex.mount, undefined);
   assert.deepEqual((await readdir(repo)).sort(), ['.claude', '.git']);
   async function tool(args, input = {}, cwd = repo, expected = 0) {
@@ -118,13 +119,13 @@ test('project approval installs both native hook configurations and scopes actua
   assert.match(start.hookSpecificOutput.additionalContext, /project.py tools claude/u);
   const localSettings = JSON.parse(await readFile(join(repo, '.claude', 'settings.local.json'), 'utf8'));
   assert.deepEqual(localSettings.env, { EXISTING: 'ok', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' });
-  async function hook(agent, prompt, cwd = repo, session_id) {
+  async function hook(agent, prompt, cwd = repo, session_id, agent_id) {
     const config = agent === 'codex' ? join(env.CODEX_HOME, 'hooks.json') : join(env.CLAUDE_CONFIG_DIR, 'settings.json');
     const settings = JSON.parse(await readFile(config, 'utf8'));
     if (agent === 'claude') assert.equal(settings.language, 'English');
     const child = spawn('/bin/sh', ['-c', settings.hooks.UserPromptSubmit[0].hooks[0].command], { env, cwd });
     const done = once(child, 'close');
-    child.stdin.end(JSON.stringify({ cwd, prompt, session_id, hook_event_name: 'UserPromptSubmit' }));
+    child.stdin.end(JSON.stringify({ cwd, prompt, session_id, agent_id, hook_event_name: 'UserPromptSubmit' }));
     let out = '';
     for await (const data of child.stdout) out += data;
     assert.equal((await done)[0], 0);
@@ -183,8 +184,8 @@ test('project approval installs both native hook configurations and scopes actua
   const [decision] = store.listMemories(work.id, { query: 'cedar badges', limit: 1, offset: 0 }).items;
   const prerequisite = store.createMemory(work.id, { title: 'Reception', body: 'Registration opens in building six.', kind: 'Note' },
     'user', user.email, Date.now());
-  async function changeGraph(data) {
-    const res = await fetch(origin + '/api/profiles/' + work.id + '/memories/' + decision.id + '/related', {
+  async function changeGraph(data, id = decision.id) {
+    const res = await fetch(origin + '/api/profiles/' + work.id + '/memories/' + id + '/related', {
       method: 'POST', headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(data),
     });
     assert.equal(res.status, 200);
@@ -251,6 +252,61 @@ test('project approval installs both native hook configurations and scopes actua
   await changeGraph({ action: 'link', from: replacement.id, to: decision.id, type: 'supersedes' });
   await checkInactive('superseded');
   assert.match(await turn('How should I install dependencies here?'), /yarn/u);
+
+  // Each invocation starts a fresh interpreter. Only verified project IDs and
+  // a binding digest survive a transcript reset or an unrelated detour.
+  const checkpoint = (title, body) => store.createMemory(work.id, { title, body, kind: 'Fact' }, 'user', user.email, Date.now());
+  const anchor = checkpoint('Project · Mariner', 'Build a ferry map.');
+  const owner = checkpoint('Mariner owner', 'Yolanda');
+  const action = checkpoint('Next step · Mariner', 'Confirm routes.');
+  await changeGraph({ action: 'link', type: 'part_of', from: owner.id, to: anchor.id }, owner.id);
+  await changeGraph({ action: 'link', type: 'part_of', from: action.id, to: anchor.id }, action.id);
+  const follow = 'Who owns it?';
+  const session = 'routing';
+  const resume = () => hook('codex', 'Resume Mariner', repo, session);
+  const ask = (prompt = follow) => hook('codex', prompt, repo, session);
+  const existing = new Set(await readdir(markerDir));
+  assert.match(await resume(), /Mariner/u);
+  assert.match(await ask(), /Yolanda/u);
+  const sessionFile = join(markerDir, (await readdir(markerDir)).find(name => !existing.has(name)));
+  assert.equal((await stat(sessionFile)).mode & 0o077, 0);
+  const state = JSON.parse(await readFile(sessionFile, 'utf8'));
+  assert.deepEqual(Object.keys(state).sort(), ['active', 'binding', 'first', 'recent', 'sent']);
+  assert.match(state.binding, /^[0-9a-f]{64}$/u);
+  assert.equal(state.first, anchor.id);
+  assert.deepEqual(state.recent, [anchor.id]);
+  async function startEvent(source, session_id = session) {
+    const response = await tool(['hook', 'codex'], { hook_event_name: 'SessionStart', cwd: repo, session_id, source });
+    assert.equal(response.hookSpecificOutput.hookEventName, 'SessionStart');
+    return response.hookSpecificOutput.additionalContext;
+  }
+  store.editMemory(work.id, action.id, { ...action, body: 'Publish timetables.' }, Date.now(), 'QA');
+  for (const source of ['compact', 'resume']) {
+    const restored = await startEvent(source);
+    assert.match(restored, /Publish timetables/u);
+    assert.doesNotMatch(restored, /Confirm routes|Yolanda/u);
+    assert.doesNotMatch(await startEvent(source, 'different'), /Mariner|timetables/u);
+  }
+  assert.doesNotMatch(await hook('codex', follow, repo, 'different'), /Yolanda/u);
+  assert.doesNotMatch(await hook('codex', follow, repo, session, 'subagent'), /Yolanda/u);
+  assert.doesNotMatch(await hook('claude', follow, repo, session), /Yolanda/u);
+  assert.match(await ask(miss), reset);
+  assert.doesNotMatch(await startEvent('compact'), /Mariner|timetables/u);
+  assert.doesNotMatch(await ask(), /Yolanda/u);
+  assert.match(await ask('Who owns the first project?'), /Yolanda/u);
+  assert.match(await hook('codex', follow, unrelated, session), reset);
+  assert.doesNotMatch(await ask('Who owns the first project?'), /Yolanda/u);
+  await resume();
+  const other = { ...binding, agents: { ...binding.agents, codex: binding.agents.claude } };
+  await writeFile(bindingPath, JSON.stringify(other));
+  assert.doesNotMatch(await ask(), /Yolanda/u, 'switching grants must discard all project hints');
+  await writeFile(bindingPath, JSON.stringify(binding));
+  await resume();
+  assert.doesNotMatch(await startEvent('clear'), /Mariner|timetables/u);
+  assert.doesNotMatch(await ask('Who owns the first project?'), /Yolanda/u);
+  await resume();
+  assert.match(await ask('/clear'), reset);
+  assert.doesNotMatch(await ask('Who owns the first project?'), /Yolanda/u);
   // A prior client attachment with a live grant must be revoked before relinking.
   binding.agents.codex.mount = 'prior-attachment';
   await writeFile(bindingPath, JSON.stringify(binding));

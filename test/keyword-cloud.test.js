@@ -4,24 +4,57 @@ import test from 'node:test';
 import { CreateTableCommand, DeleteTableCommand, DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { BatchGetCommand, DynamoDBDocumentClient, QueryCommand, SearchVectorsCommand } from '@aws-sdk/lib-dynamodb';
 import { DynamoStore } from '../src/dynamo-store.js';
+import { changeGraph, getContext } from '../src/memory-graph.js';
 
 // MEMRIZE_FILES_EMULATOR=http://127.0.0.1:5000 node --test test/keyword-cloud.test.js
 const endpoint = process.env.MEMRIZE_FILES_EMULATOR;
+async function fixture(t) {
+  assert.match(endpoint, /^http:\/\/127\.0\.0\.1:\d{1,5}$/u);
+  const db = DynamoDBDocumentClient.from(new DynamoDBClient({
+    region: 'us-east-1', endpoint, maxAttempts: 1,
+    credentials: { accessKeyId: 'testing', secretAccessKey: 'testing' },
+  }));
+  const table = 'memrize-local-' + randomUUID();
+  await db.send(new CreateTableCommand({ TableName: table, BillingMode: 'PAY_PER_REQUEST',
+    KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }, { AttributeName: 'sk', KeyType: 'RANGE' }],
+    AttributeDefinitions: ['pk', 'sk'].map(AttributeName => ({ AttributeName, AttributeType: 'S' })) }));
+  t.after(async () => {
+    await db.send(new DeleteTableCommand({ TableName: table }));
+    db.destroy();
+  });
+  return { db, table };
+}
+
+test('hosted session prompts recheck project membership and current values between switches',
+  { skip: !endpoint, timeout: 30_000 }, async t => {
+    const { db, table } = await fixture(t);
+    const store = new DynamoStore(db, table, randomUUID(), async () => [0, 1]);
+    const now = Date.now();
+    const { id } = await store.createProfile(store.userId, 'Projects', now);
+    const save = (title, body) => store.createMemory(id, { title, body, kind: 'Fact' }, 'user', 'QA', now);
+    const { id: first } = await save('Project · River', 'Navigation');
+    const { id: second } = await save('Project · Coast', 'Weather');
+    const port = await save('Shipping port', 'Dover');
+    const other = await save('Shipping port', 'Calais');
+    async function membership(from, to, action = 'link') {
+      assert.ok((await changeGraph(store, id, from, { action, type: 'part_of', from, to })).ok);
+    }
+    await membership(port.id, first);
+    await membership(other.id, second);
+    const session = { first, recent: [second, first], active: true };
+    const read = async query => (await getContext(store, id, { project: true, forPrompt: true, limit: 3,
+      query, session })).results.map(row => row.body);
+    assert.deepEqual(await read('What is the shipping port for River?'), ['Dover']);
+    assert.deepEqual(await read('And its shipping port?'), ['Calais']);
+    await store.editMemory(id, port.id, { body: 'Hull', version: 1 }, now + 1, 'QA');
+    assert.deepEqual(await read('What is the shipping port for the first project?'), ['Hull']);
+    await membership(port.id, first, 'unlink');
+    assert.deepEqual(await read('What is the shipping port for the first project?'), []);
+  });
+
 test('hosted keyword recall reaches beyond 100 vector hits and refreshes after another writer edits or deletes',
   { skip: !endpoint, timeout: 30_000 }, async t => {
-    assert.match(endpoint, /^http:\/\/127\.0\.0\.1:\d{1,5}$/u);
-    const db = DynamoDBDocumentClient.from(new DynamoDBClient({
-      region: 'us-east-1', endpoint, maxAttempts: 1,
-      credentials: { accessKeyId: 'testing', secretAccessKey: 'testing' },
-    }));
-    const table = 'memrize-local-' + randomUUID();
-    await db.send(new CreateTableCommand({ TableName: table, BillingMode: 'PAY_PER_REQUEST',
-      KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }, { AttributeName: 'sk', KeyType: 'RANGE' }],
-      AttributeDefinitions: ['pk', 'sk'].map(AttributeName => ({ AttributeName, AttributeType: 'S' })) }));
-    t.after(async () => {
-      await db.send(new DeleteTableCommand({ TableName: table }));
-      db.destroy();
-    });
+    const { db, table } = await fixture(t);
 
     // Keep writes out of the recent-note window and embeddings orthogonal to the query.
     const then = Date.now() - 600_000;

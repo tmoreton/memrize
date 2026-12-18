@@ -1,6 +1,7 @@
 import { mailContent } from './mail-recall.js';
 import { candidate } from './auto-save.js';
 import { neighborIds, statusAfterRemoval } from './graph-storage.js';
+import { projectPrompt, projectTopic } from './prompt-project.js';
 import { isHistoricalQuery, rankMemories, recallEligible, searchTerms, summarizeMemory, words } from './workspace-records.js';
 
 const symmetric = new Set(['contradicts', 'related_to']);
@@ -199,6 +200,17 @@ export function projectLookup(projectName) {
   return { bare, matches, search, resolve };
 }
 
+const byNewest = (a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id);
+const checkpoint = row => /^(next step|decision) · /u.exec(titleKey(row.title))?.[1];
+
+function resumeNotes(anchor, members, query, limit, automatic) {
+  const ranked = query ? rankMemories(members, searchTerms(query), query) : [];
+  const recent = ['next step', 'decision'].map(label => members.find(row => checkpoint(row) === label)).filter(Boolean);
+  const results = [...new Set([anchor, ...ranked, ...recent, ...(automatic ? [] : members)])].slice(0, limit);
+  const links = results.slice(1).map(row => ({ type: 'part_of', from: row.id, to: anchor.id }));
+  return { projectId: anchor.id, results, links };
+}
+
 async function resumeProject(store, profile, { projectName, projectId, query, limit = 3 }) {
   const empty = { results: [], links: [] };
   const lookup = projectLookup(projectName);
@@ -207,23 +219,17 @@ async function resumeProject(store, profile, { projectName, projectId, query, li
   const scope = await projectMembers(store, profile, id);
   const anchor = scope.get(id);
   if (!anchor || !lookup.matches(anchor)) return empty;
-  const members = [...scope.values()].filter(row => row !== anchor && projectEligible(row))
-    .sort((a, b) => b.updatedAt - a.updatedAt || b.id.localeCompare(a.id));
+  const members = [...scope.values()].filter(row => row !== anchor && projectEligible(row)).sort(byNewest);
   if (!projectId && lookup.bare(anchor) && !members.length) return empty;
-  const ranked = query ? rankMemories(members, searchTerms(query), query) : [];
-  const recent = ['next step', 'decision'].map(label =>
-    members.find(row => titleKey(row.title).startsWith(label + ' · '))).filter(Boolean);
-  const results = [...new Set([anchor, ...ranked, ...recent, ...members])].slice(0, limit);
-  const links = results.slice(1).map(row => ({ type: 'part_of', from: row.id, to: id }));
-  return { projectId: id, results, links };
+  return resumeNotes(anchor, members, query, limit, false);
 }
 
 // Rank inside an explicit project before applying the result limit. The
 // same membership boundary applies to every subsequent graph lookup.
-async function recall(store, profile, { query = '', limit, projectId, ids, forPrompt }, { graph, full }) {
+async function recall(store, profile, { query = '', limit, projectId, ids, forPrompt }, { graph, full, verified }) {
   const historical = isHistoricalQuery(query);
   const visible = row => row && recallEligible(row, historical);
-  const scope = projectId ? await projectMembers(store, profile, projectId, ids) : null;
+  const scope = verified ?? (projectId ? await projectMembers(store, profile, projectId, ids) : null);
   const items = ids ? ids.map(id => scope?.get(id)).filter(visible).slice(0, limit)
     : scope ? rankMemories([...scope.values()], searchTerms(query), query).slice(0, limit)
     : (await store.listMemories(profile, { query, offset: 0, limit })).items;
@@ -269,9 +275,82 @@ export async function projectContext(store, profile, input) {
   return { results: results.map(snippet), links };
 }
 
+const clarify = () => ({ results: [], links: [], clarifyProject: true });
+const anchorName = row => row.title.replace(/^project(?: ?[:·] ?| )/iu, '').trim();
+
+async function namedProject(store, profile, name) {
+  const lookup = projectLookup(name);
+  return lookup.resolve(await Promise.all(lookup.search(store, profile)));
+}
+
+async function scopedPrompt(store, profile, input, projectId, expectedName) {
+  if (!projectId) return clarify();
+  const scope = await projectMembers(store, profile, projectId);
+  const anchor = scope.get(projectId);
+  if (!anchor || (expectedName && !projectLookup(expectedName).matches(anchor))) return clarify();
+  const name = anchorName(anchor);
+  if (!name || (name === anchor.title && scope.size === 1)) return clarify();
+  const query = projectTopic(input.query, name);
+  const members = [...scope.values()].filter(row => row !== anchor && projectEligible(row)).sort(byNewest);
+  if (!query) return { ...resumeNotes(anchor, members, '', input.limit, true), resolvedProject: name };
+  // A direct question must match its subject. A handoff's fallback notes can
+  // otherwise turn a missing or archived fact into an unrelated answer.
+  // Only collapse broad checkpoint questions. Earlier decisions on a
+  // different subject must remain searchable by that subject.
+  const topic = searchTerms(query).join(' ');
+  if (!isHistoricalQuery(query) && (topic === 'decision' || topic === 'next step')) {
+    const matches = members.filter(row => checkpoint(row) === topic);
+    for (const row of matches.slice(1)) scope.delete(row.id);
+  }
+  const context = await recall(store, profile, { ...input, query, projectId },
+    { graph: true, full: true, verified: scope });
+  return { projectId, resolvedProject: name, ...context };
+}
+
+async function promptContext(store, profile, input) {
+  const { query, session: { recent, first, active } } = input;
+  const { names, reference, follows, returning, explicit } = projectPrompt(query);
+  const read = (id, name) => scopedPrompt(store, profile, input, id, name);
+  if (reference === 'first') return read(first);
+  if (reference === 'previous') return read(recent[active ? 1 : 0]);
+  // Bound the number of indexed probes regardless of prompt length.
+  const resolved = names.length > 2 ? [] : await Promise.all(names.map(name => namedProject(store, profile, name)));
+  if (reference === 'before') {
+    const position = recent.indexOf(resolved[0]);
+    return position < 0 ? clarify() : read(recent[position + 1]);
+  }
+  if (resolved.includes(null) || resolved.filter(Boolean).length > 1) return clarify();
+  const index = resolved.findIndex(Boolean);
+  if (index !== -1) return read(resolved[index], names[index]);
+  if (!names.length && (returning || (follows && active))) return read(recent[0]);
+  if (explicit && names.length) return clarify();
+
+  const result = await recall(store, profile, input, { graph: true, full: true });
+  // Never pick a project by recency alone. A lowercase name can be found via
+  // a matching member, but still needs exact, unique, reciprocal membership.
+  const parents = new Set();
+  for (const row of result.results) {
+    for (const edge of row.links ?? []) {
+      if (edge.type === 'part_of' && edge.from === row.id) parents.add(edge.to);
+    }
+  }
+  if (!parents.size) return result;
+  const anchors = await rowsById(store, profile, [...parents]);
+  const text = ' ' + words(query).join(' ') + ' ';
+  const mentioned = [...anchors.values()].filter(row => text.includes(' ' + words(anchorName(row)).join(' ') + ' '));
+  if (mentioned.length === 1) {
+    const name = anchorName(mentioned[0]);
+    if (await namedProject(store, profile, name) === mentioned[0].id) return read(mentioned[0].id, name);
+  }
+  if (!mentioned.length && !names.length && active) return read(recent[0]);
+  return clarify();
+}
+
 export async function getContext(store, profile, input) {
   const { project, projectId, projectName } = input;
-  const { results, ...context } = projectName ? await resumeProject(store, profile, input)
+  const { results, ...context } = input.session && !projectName && !projectId && input.forPrompt
+    ? await promptContext(store, profile, input)
+    : projectName ? await resumeProject(store, profile, input)
     : { ...(projectId && { projectId }), ...await recall(store, profile, input, { graph: project || !!projectId, full: true }) };
   const notes = results.map(({ id, title, kind, body, status = 'active', version }) => ({ id, title, kind, body, status, version }));
   return { ...context, results: notes };

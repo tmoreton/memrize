@@ -49,8 +49,15 @@ export const contextInput = projectInput.extend({
   limit: z.number().int().min(1).max(3).default(3),
   project: z.boolean().default(false),
   forPrompt: z.boolean().optional(),
+  session: z.strictObject({
+    first: id.optional(),
+    recent: z.array(id).max(8),
+    active: z.boolean(),
+  }).optional(),
 }).refine(input => input.ids ? input.projectId && !input.query && !input.projectName : input.query || input.projectName,
-  'Provide a query or project name, or use a projectId and note IDs alone.');
+  'Provide a query or project name, or use a projectId and note IDs alone.')
+  .refine(input => !input.session || (input.forPrompt && input.query && !input.projectId && !input.projectName && !input.ids),
+    'Use session hints with an automatic prompt query only.');
 export const searchOutput = z.strictObject({ profile: z.object({ id, name: text(40) }), results: z.array(memorySummary).max(20) });
 
 function agentText(value) {
@@ -83,5 +90,6 @@ export const projectOutput = z.object({
 export function contextOutput(editable) {
   const note = desktopMemory.extend({ status: memoryStatus,
     ...(editable && { version: z.number().int().positive() }) });
-  return projectOutput.extend({ projectId: id.optional(), results: z.array(note).max(3) });
+  return projectOutput.extend({ projectId: id.optional(), resolvedProject: agentJsonText(120).optional(),
+    clarifyProject: z.boolean().optional(), results: z.array(note).max(3) });
 }

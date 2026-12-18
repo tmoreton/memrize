@@ -89,6 +89,48 @@ test('scope before ranking, expand only confirmed direct members and recheck exa
   assert.deepEqual(await read({ ids: [projectId, reason] }), { projectId, results: [], links: [] });
 });
 
+test('prompt project hints resolve only current anchors and never widen an ambiguous or lost scope', async t => {
+  const { store, work, personal, save, link, status } = fixture(t);
+  const north = save('Project · North Star', 'Routing work.');
+  const comet = save('Project · Comet-2', 'Messaging work.');
+  const privateId = save('Project · North Star', 'Other profile.', personal);
+  const host = save('Gateway hostname', 'Use lime.test.');
+  const other = save('Gateway hostname', 'Use plum.test.');
+  const owner = save('Owner', 'Rose');
+  const early = save('Decision · North Star · Accessibility', 'Require keyboard navigation.', work, 1000);
+  const latest = save('Decision · North Star · Localization', 'Translate labels.', work, 2000);
+  await link(host, north);
+  await link(other, comet);
+  await link(owner, north);
+  await link(early, north);
+  await link(latest, north);
+  const hints = { first: north, recent: [comet, north], active: true };
+  const ask = (query, session = hints) => getContext(store, work, { query, session, project: true, forPrompt: true, limit: 3 });
+  const ids = async (...args) => (await ask(...args)).results.map(row => row.id);
+  assert.deepEqual(await ids('What is the gateway hostname for North Star?'), [host]);
+  assert.deepEqual(await ids('What is its gateway hostname?'), [other]);
+  assert.deepEqual(await ids('Who owns the previous project?'), [owner]);
+  assert.deepEqual(await ids('What is the original project gateway hostname?'), [host]);
+  assert.deepEqual(await ids('What is the gateway hostname for Comet-2?'), [other]);
+  assert.deepEqual(await ids('What did we decide for North Star?'), [latest]);
+  assert.deepEqual(await ids('What is the accessibility decision for North Star?'), [early]);
+  assert.equal((await ask('resume project north star')).projectId, north);
+  assert.equal((await ask('Compare Comet-2 and North Star')).clarifyProject, true);
+  const suspended = { ...hints, active: false };
+  assert.equal((await ask('What is the gateway hostname?', suspended)).clarifyProject, true);
+  assert.equal((await ask('Where did we leave off?', suspended)).projectId, comet);
+  assert.deepEqual(await ids('Who owns that one?', { ...hints, recent: [north] }), [owner]);
+  assert.deepEqual(await ids('Who is responsible for this project?', { ...hints, recent: [north] }), [owner]);
+  assert.deepEqual(await ids('What is its gateway hostname?', { ...hints, recent: [privateId] }), []);
+  await link(other, comet, 'part_of', 'unlink');
+  assert.deepEqual(await ids('What is its gateway hostname?'), []);
+  await status(north, 'archived');
+  assert.deepEqual(await ids('Who owns the first project?'), []);
+  await status(north, 'active');
+  save('Project · North Star', 'Another team.');
+  assert.equal((await ask('Resume North Star')).clarifyProject, true);
+});
+
 test('resume a named project after a long gap, prioritizing its current next step and decision', async t => {
   const { store, work, personal, save, link, status } = fixture(t);
   const past = days => Date.now() - days * 86_400_000;
@@ -216,7 +258,10 @@ test('local MCP full context is grant-bound, audited, bounded and strips editor 
   assert.equal(resumed.projectId, named);
   assert.equal(resumed.results[0].version, undefined);
   assert.deepEqual((await readHistory(store, work)).events[0].matches, [named]);
+  const session = { first: named, active: true, recent: [named] };
   for (const invalid of [{}, { ids: [member] }, { ...input, limit: 4 }, { ...input, limit: 0 },
+    { ...input, session, forPrompt: true }, { session, query: 'resume project' },
+    { session: { ...session, recent: Array(9).fill(named) }, forPrompt: true, query: 'resume project' },
     { ...exact, projectName: 'Atlas' }, { projectName: 'A'.repeat(61) }, { projectName: '' }, { projectName: 'a/b' },
     { ...input, ids: [member] }, { projectId, ids: [] }, { projectId, ids: [member, member] },
     { query: 'Trailhead', projectId: 'invalid' }, { ...input, profileId: work }]) {
