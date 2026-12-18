@@ -215,6 +215,14 @@ test('a new agent can claim only its authenticated profile approval with the ori
   assert.equal(call.status, 200);
   assert.ok(call.data.result.tools.some(tool => tool.name === 'search_memory'));
   assert.ok(!call.data.result.tools.some(tool => tool.name === 'remember'));
+  const lookup = await request('/mcp', { method: 'POST', token: 'mz_' + user.id + '.' + id + '.' + proof,
+    body: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: {
+      name: 'search_memory', arguments: { query: 'example', includeAccess: true, limit: 1 },
+    } } });
+  assert.equal(lookup.data.result.structuredContent.profile.id, work);
+  assert.deepEqual(lookup.data.result.structuredContent.access, {
+    permission: 'read', autoSave: false, files: false, expiresAt: issued.expiresAt,
+  });
   const receipt = [...rows.values()].find(row => row.id?.startsWith('agent-setup#'));
   receipt.expiresAt = 0;
   assert.equal((await poll({ id, proof })).status, 202);

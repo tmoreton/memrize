@@ -16,7 +16,7 @@ Sync is one-way. An upstream deletion leaves existing copies intact. A manual fi
 ## Keep checking after the browser closes
 
 1. Sync the file once in the dashboard. Expand **Keep syncing after closing this dialog**, select the linked file and copy the command. The helper can update only an existing link. It cannot create a new file or change the repository, branch or provider.
-2. In **Agent connections**, create a dedicated **Read, add and edit** connection. Download a bearer connection or use **Background service · automatic renewal** for a hosted installation. Enable the connection under **Files → Access & retention**. This grants access across the profile, so choose a separate profile if needed.
+2. In **Agent connections**, create a dedicated **Look up, save and edit memories** connection. Download a bearer connection or use **Background service · automatic renewal** for a hosted installation. Enable the connection under **Files → Access & retention**. This grants access across the profile, so choose a separate profile if needed.
 3. Keep the connection JSON and provider token in separate private files outside your projects. On macOS and Linux, use files owned by your account with mode 600. The token file contains just the provider token. Omit `--token-file` and its path for public GitHub files.
 4. From the [Memrize source folder](https://memrize.ai/download/memeriz.zip), run the copied command using Node.js 22.13 or newer. Substitute your saved Memrize file ID and private file paths.
 

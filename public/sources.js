@@ -48,7 +48,7 @@ export function sourceDialog({ api, element: el, dialog, field, input, select, b
         files.addEventListener('change', example);
         example();
         background.replaceChildren(el('summary', {}, 'Keep syncing after closing this dialog'),
-          el('div', {}, el('p', { class: 'muted' }, 'Use a dedicated “Read, add and edit” connection with file access. Set both private file paths. For public GitHub files, omit --token-file and its path.'),
+          el('div', {}, el('p', { class: 'muted' }, 'Use a dedicated “Look up, save and edit memories” connection with file access. Set both private file paths. For public GitHub files, omit --token-file and its path.'),
           field('Linked file', files), command,
           el('p', { class: 'muted' }, 'The command checks every 15 minutes while running. Press Ctrl+C to stop.')));
       }

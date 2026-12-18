@@ -256,6 +256,8 @@ dialog::backdrop { background: var(--overlay); }
 #page-title:focus { outline: 0; }
 #setup-page { max-width: 480px; }
 .setup-form, .setup-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.setup-form > p, #dialog-content:has(.prompt-control, .pairing-code) > p, .setup-content > p { line-height: 1.5; }
+.setup-form > .text-button { justify-self: start; }
 .setup-form .dialog-field > select { white-space: nowrap; text-overflow: ellipsis; }
 .setup-form .muted { font-size: 13px; }
 .setup-content .onboarding-options { margin-top: 0; }

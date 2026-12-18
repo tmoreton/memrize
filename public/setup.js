@@ -12,6 +12,17 @@ const pairing = new RegExp('^#pair=(codex|claude)\\.(' + uuid + ')\\.(' + uuid +
 export const agentClientNames = { codex: 'Codex', claude: 'Claude Code', agent: 'AI assistant' };
 export const validSessionMode = ({ client, session }) => client !== 'agent' || session === true;
 
+export function agentPrompt(origin, { direct = true, start = origin + '/app' } = {}) {
+  const install = direct
+    ? 'In Codex or Claude Code, prefer setup for future chats on this computer. A private shell without installation access can use a one-hour session. Run setup yourself. Show me where it works, a clickable link for my usual browser and the matching code. Wait for my approval and finish automatically.'
+    : 'Use the connection options available in my workspace.';
+  return `Connect this agent to ${origin}. Follow ${origin}/agents.md. ${install}
+
+If this host only has site tools, offer tab sharing at ${origin}/chatgpt. Without live access, guide me to Copy for chat at ${start}.
+
+Verify a lookup and report the profile, scope, access, auto-save and expiry. If you can save, offer to test one short preference I supply and read it back. Wait for my words before saving anything.`;
+}
+
 export function agentRequest(fragment) {
   if (!fragment.startsWith('#agent=') || fragment.length > 2200) return null;
   try {
@@ -35,7 +46,7 @@ export function pairingRequest(fragment) {
 export function hostedSetup(client, id, owner, origin) {
   const command = `curl -fsS '${origin}/connect.py' | python3 - ${client} ${owner}.${id}`;
   const agent = client === 'codex' ? 'Codex' : 'Claude Code';
-  const prompt = `Connect ${agent} to memrize.ai on this computer. Run this command in a local terminal:\n\n${command}\n\nShow me the approval code and let me approve it in memrize.ai. Wait for “Verified search_memory”. If this chat cannot write my user settings, give me just the same command to paste into Terminal.`;
+  const prompt = `Pair this existing memrize.ai connection with ${agent} on this computer. Run the installer locally, show me its clickable link and code for my usual browser and wait for verification. If you cannot install here, follow ${origin}/agents.md for temporary access or Copy for chat.\n\n${command}`;
   return { command, prompt };
 }
 
@@ -45,7 +56,7 @@ export function privateFilePrompt(client, name, filename) {
     : client === 'claude'
       ? `Configure Claude Code at user scope. In the local script, construct {type: "http", url, headers: {Authorization: "Bearer " + token}} from the file. Invoke claude with the arguments ["mcp", "add-json", "${name}", JSON.stringify(config), "--scope", "user"] using a child process with shell expansion disabled. Reuse an existing matching entry.`
       : `Configure the current MCP client with the file’s url using Streamable HTTP and a bearer token in its private credential settings.`;
-  return `Connect my agent to memrize.ai on this computer using the private file ${filename} that I just downloaded. Look in Downloads or ask me for its location. Read its JSON fields url and token within a local script, keeping the token out of chat, command output and project files. ${config} Verify that the server offers search_memory, and tell me if I need to restart the client.`;
+  return `Connect my agent to memrize.ai on this computer using the private file ${filename} that I just downloaded. Look in Downloads or ask me for its location. Read its JSON fields url and token within a local script, keeping the token out of chat, command output and project files. ${config} Call search_memory with includeAccess=true to verify a lookup. Tell me the profile, where it works, access, auto-save, expiry and whether I need to restart the client.`;
 }
 
 // Keep the prompt visible and selectable when the browser denies clipboard access.
@@ -95,7 +106,7 @@ export function promptControl(value, { label = 'Copy setup prompt', beforeCopy, 
 }
 
 export function chatgptPrompt(origin) {
-  return `Open ${origin}/chatgpt in the ChatGPT desktop app’s built-in browser. Let me sign in and choose the memory profile and access. Then use the memrize_profile site tool to verify my connection. Once verified, report the profile and stop setup. Use the open tab when I ask about my memories. If the shared profile has auto-save enabled, use auto_save_memory for my own clear, standalone facts, preferences and project conventions. Tell me when one is saved or needs review. If this conversation has no browser tools, ask me to open a memory in memrize.ai and choose Copy for chat.`;
+  return `If this chat has site tools, open ${origin}/chatgpt in a supported tab so I can approve a profile and access. Call memrize_profile and search_memory to verify a lookup. Report the profile, access and when sharing ends. If I can save, offer to test one short preference I supply. Follow ${origin}/agents.md and report the actual result. Without site tools, help me open a saved note at ${origin}/app and use Copy for chat.`;
 }
 
 export function projectSetup(owner, profile, origin) {

@@ -25,7 +25,10 @@
 .cloud-prompt { padding-bottom: 16px; }
 .cloud-prompt summary { list-style: none; cursor: pointer; }
 .cloud-prompt summary::-webkit-details-marker { display: none; }
-.questions .prompt-control { padding-block: 10px 16px; }
+.connect-start { border-top: 1px solid var(--edge); padding-block: clamp(30px, 4vw, 54px); }
+.connect-start > div { margin-block: 18px 10px; }
+.connect-start a { text-decoration: underline; text-underline-offset: .18em; }
+.connect-start .access-note { color: var(--muted); font-size: 14px; line-height: 1.5; }
 .cloud-prompt textarea { display: block; width: 100%; min-height: 9rem; margin-top: 8px; padding: 12px; resize: vertical; border: 1px solid var(--edge); border-radius: 8px; background: var(--surface); color: var(--ink); font: 13px/1.5 ui-monospace, monospace; }
 
 .note-scene { isolation: isolate; display: grid; place-items: center; min-width: 0; margin: 0; padding: clamp(20px, 3vw, 44px) clamp(14px, 2.5vw, 36px); }

@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { agentPrompt, chatgptPrompt } from '../public/setup.js';
 import { pages, publicMetadata, siteOrigin } from './public-metadata.js';
 
 const publicRoot = new URL('../public/', import.meta.url);
@@ -74,7 +75,7 @@ export async function servePublicPage(request, response, path, hosted, origin) {
     ].join('\n'));
   }
 
-  const directSetup = !hosted || (hosted.remote && hosted.agentSetup);
+  const directSetup = !hosted || Boolean(hosted.remote && hosted.agentSetup);
   if (path === '/agents.md' || path === '/llms.txt') {
     if (!indexableSite) response.setHeader('X-Robots-Tag', 'noindex');
     if (path === '/llms.txt') {
@@ -90,7 +91,7 @@ export async function servePublicPage(request, response, path, hosted, origin) {
     let instructions = await readFile(new URL('agents.md', publicRoot), 'utf8');
     if (!directSetup) {
       const setup = hosted.remote
-        ? 'In [Agent connections]({{workspaceOrigin}}/app), choose New connection, select the agent and profile, then run the provided setup command on the computer hosting the agent.'
+        ? 'In [Agent connections]({{workspaceOrigin}}/app), choose Connect an agent and select the agent and profile. Have the agent run the provided setup prompt on its own computer.'
         : 'This installation offers [Copy for chat]({{workspaceOrigin}}/app) to share a selected note. Open the note in the workspace and paste the copied text into the receiving chat.';
       instructions = instructions.replace(/<!-- direct setup -->[\s\S]*?<!-- end direct setup -->/u, setup);
     } else {
@@ -135,27 +136,22 @@ export async function servePublicPage(request, response, path, hosted, origin) {
     // deployments keep account approvals and credentials on their own origin.
     const cloud = hosted ? origin : siteOrigin;
     const start = cloud + (hosted && !hosted.publicSignup ? '/app' : '/signup');
-    const shellSetup = directSetup
-      ? 'If I need a new connection, you can use the official installer for my coding agent or a one-hour session in another shell.'
-      : 'Use the connection options available in my workspace.';
-    const prompt = `Please set up my hosted memrize.ai workspace so I can save and recall notes from this chat. Read the setup guide at ${cloud}/agents.md and get started using the tools you have. ${shellSetup}
-
-Show me the approval link and matching code if needed. I’ll sign in and choose my profile and permissions in the browser. Once connected, try a lookup and tell me which profile you reached.
-
-If I’m using ChatGPT desktop with site tools, open ${cloud}/chatgpt. If you can’t connect directly, give me ${start} and help me save my first note and bring it back here with Copy for chat.`;
+    const prompt = agentPrompt(cloud, { direct: directSetup, start });
     markup = markup.replaceAll('{{cloudStartUrl}}', () => start).replace('{{cloudPrompt}}', () => prompt);
   }
+  markup = markup.replace('{{agentPrompt}}', () => file === 'integration-chatgpt.html'
+    ? chatgptPrompt(origin) : agentPrompt(origin, { direct: directSetup }));
   if (file === 'guide-share-memory-claude-code-codex.html') {
     if (directSetup) {
       markup = markup.replace('{{whereToConnect}}', hosted
           ? 'Run setup on each computer that runs an agent. Both computers need access to this workspace’s HTTPS address. You can open the printed approval link in a browser on another device.'
           : 'This workspace listens on loopback. Run both agents on the computer hosting it and open the approval link there. For a handoff between computers, use one HTTPS workspace reachable from both.')
         .replace('{{accountStep}}', hosted?.publicSignup && hosted.emailLinks
-          ? 'Open the sign-in email on this device or your phone. The link takes you to the approval screen. You can also enter the email code in the tab where you started.'
-          : hosted ? 'Sign in with an account on this workspace.' : 'Sign in with the local account from your workspace invitation.');
+          ? 'If asked to sign in, open the email link on this device or your phone, or enter the email code in the original tab.'
+          : hosted ? 'Sign in to this workspace if asked.' : 'If asked to sign in, use your local workspace account.');
     } else {
       const fallback = hosted.remote
-        ? 'This installation starts connections in the dashboard. In <a href="/app">Agent connections</a>, choose <strong>New connection</strong>, select your agent, and copy its setup command to the computer running it. Repeat for the receiver using the same profile.'
+        ? 'This installation starts connections in the dashboard. In <a href="/app">Agent connections</a>, choose <strong>Connect an agent</strong>, select your agent and paste the setup prompt in that chat. Repeat for the receiver using the same profile.'
         : 'Open a note in <a href="/app">your workspace</a>, choose <strong>Copy for chat</strong>, and paste it into the receiving chat. Ask your workspace administrator about enabling remote MCP connections for shared access.';
       markup = markup.replace(/<!-- direct agent setup -->[\s\S]*?<!-- end direct agent setup -->/u, '<p>' + fallback + '</p>');
     }

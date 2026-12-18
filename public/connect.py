@@ -18,16 +18,35 @@ import time
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
-from agent_client import NoRedirect, atomic_write, call, probe_profile, read_json, rpc, save
+from agent_client import NoRedirect, atomic_write, call, read_json, rpc, save
 from urllib.request import Request, build_opener
 import webbrowser
 
 ORIGIN = "MEMERIZ_ORIGIN"
+CLIENTS = {"codex": "Codex", "claude": "Claude Code", "agent": "AI assistant"}
+ACCESS = {"read": "Look up memories", "write": "Look up and save memories", "edit": "Look up, save and edit memories"}
 
 
-def verified_profile(credential, url):
+class NativeUnavailable(RuntimeError):
+    pass
+
+
+def open_browser(link):
     try:
-        return probe_profile({"url": url, "token": credential})
+        if webbrowser.open(link):
+            return
+    except (OSError, webbrowser.Error):
+        pass
+    print("Open the link above in the browser you use for Memrize.", flush=True)
+
+
+def lookup(conn):
+    return call(conn, "search_memory", timeout=15, query="memrize setup verification", limit=1, includeAccess=True)
+
+
+def paired_lookup(credential, url):
+    try:
+        return lookup({"url": url, "token": credential})
     except HTTPError as error:
         if error.code in (401, 403):
             return False
@@ -49,7 +68,7 @@ def codex_server(executable, cwd):
             answer = json.loads(line)
             if answer.get("id") == serial and "method" not in answer:
                 if "error" in answer:
-                    raise RuntimeError("Codex could not " + method + ". Check your config permissions and retry in Terminal.")
+                    raise RuntimeError("Codex could not " + method + ". Check settings permissions and continue this request.")
                 return answer["result"]
         raise RuntimeError("Codex closed before it could save or verify the connection.")
     try:
@@ -64,7 +83,11 @@ def codex_server(executable, cwd):
 
 def cli(exe, args, cwd):
     env = dict(os.environ, DISABLE_TELEMETRY="1", DISABLE_ERROR_REPORTING="1")
-    return subprocess.run([exe] + args, cwd=cwd, env=env, capture_output=True, text=True, timeout=50)
+    try:
+        return subprocess.run([exe] + args, cwd=cwd, env=env, capture_output=True, text=True, timeout=50)
+    except subprocess.TimeoutExpired:
+        # The CLI arguments can include a private Authorization header.
+        raise RuntimeError("The agent timed out. Continue the same request.") from None
 
 
 def claude_user_entry(name):
@@ -78,15 +101,19 @@ def claude_user_entry(name):
 def native_client(agent):
     exe = shutil.which(agent)
     if not exe:
-        raise RuntimeError("Install the " + agent + " CLI on this computer and run the command again.")
+        raise NativeUnavailable("The " + agent + " CLI is unavailable on this computer.")
     config_paths = {"codex": Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex"),
                     "claude": Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home())}
     try:
         config_paths[agent].mkdir(mode=0o700, parents=True, exist_ok=True)
         with tempfile.TemporaryFile(dir=config_paths[agent]):
             pass
+        devices = Path.home() / ".memrize" / "devices"
+        devices.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=devices):
+            pass
     except OSError:
-        raise RuntimeError("Your chat cannot write the agent settings. Paste the same setup command directly into Terminal.") from None
+        raise NativeUnavailable("This chat cannot write the agent settings.") from None
     return exe
 
 
@@ -99,38 +126,39 @@ def current_entry(agent, exe, name, cwd):
     return current
 
 
-def connect(agent, owner, connection, cwd):
+def connect(agent, owner, connection, cwd, browser):
     exe = native_client(agent)
     name = "memory-" + connection.replace("-", "")[:16]
     url = ORIGIN + "/mcp/device"
     current = current_entry(agent, exe, name, cwd)
-    if current and current.get("url") not in (ORIGIN + "/mcp", url):
+    if current is not None and current.get("url") not in (ORIGIN + "/mcp", url):
         raise RuntimeError("An unrelated server already uses this name. Its settings were preserved.")
     headers = (current or {}).get("http_headers" if agent == "codex" else "headers") or {}
     prefix = "mzd_" + owner + "." + connection + "."
     existing = headers.get("Authorization", "").removeprefix("Bearer ")
     credential = existing
-    profile = verified_profile(existing, url) if existing.startswith(prefix) else None
-    if not profile:
+    result = paired_lookup(existing, url) if existing.startswith(prefix) else None
+    if not result:
         secret = secrets.token_urlsafe(32)
         credential = prefix + secret
         digest = hashlib.sha256(secret.encode()).hexdigest()
         deadline = int(time.time() + 300)
         link = "%s/connect#pair=%s.%s.%s.%s.%d" % (ORIGIN, agent, owner, connection, digest, deadline)
         fingerprint = digest[:8].upper()
-        print("Approve " + fingerprint[:4] + "-" + fingerprint[4:] + " in memrize.ai. If your browser doesn’t open, visit:\n" + link, flush=True)
-        webbrowser.open(link)
+        print(scope(agent, False) + ". Match " + fingerprint[:4] + "-" + fingerprint[4:] + " in your usual browser.\n" + link, flush=True)
+        if browser:
+            open_browser(link)
         while time.time() < deadline:
-            profile = verified_profile(credential, url)
-            if profile:
+            result = paired_lookup(credential, url)
+            if result:
                 break
             time.sleep(3)
         else:
             raise RuntimeError("Approval expired. Run the same command to try again.")
     install_native(agent, exe, name, url, credential, current, cwd)
     devices = Path.home() / ".memrize" / "devices"
-    save(devices / (connection + ".json"), {"url": url, "token": credential, "profile": profile["id"], "client": agent})
-    print("Connected. Verified search_memory. Open a new agent chat to use memrize.ai.")
+    save(devices / (connection + ".json"), {"url": url, "token": credential, "profile": result["profile"]["id"], "client": agent})
+    report_access(result, agent, name)
 
 
 def install_native(agent, exe, name, url, credential, current, cwd):
@@ -157,16 +185,22 @@ def install_native(agent, exe, name, url, credential, current, cwd):
             if cli(exe, ["mcp", "add-json", name, json.dumps(replacement), "--scope", "user"], cwd).returncode:
                 if current:
                     cli(exe, ["mcp", "add-json", name, json.dumps(current), "--scope", "user"], cwd)
-                raise RuntimeError("Claude could not save the connection. Run the command from your terminal.")
+                raise RuntimeError("Claude Code could not save the connection. Check settings permissions and continue this request.")
     if agent == "codex":
         with codex_server(exe, cwd) as rpc:
             results = rpc("mcpServerStatus/list", {"serverName": name})
             if not any(s.get("name") == name and any("search_memory" in k for k in s.get("tools", {})) for s in results["data"]):
                 raise RuntimeError("Settings saved. Restart Codex and check its memrize.ai tools.")
+            installed = rpc("config/read", {})["config"].get("mcp_servers", {}).get(name)
     else:
         result = cli(exe, ["mcp", "get", name], cwd)
         if result.returncode or "Connected" not in result.stdout:
             raise RuntimeError("Settings saved. Restart Claude Code and check its memrize.ai tools.")
+        installed = claude_user_entry(name)
+    headers = (installed or {}).get("http_headers" if agent == "codex" else "headers") or {}
+    if not installed or installed.get("url") != url or headers.get("Authorization") != "Bearer " + credential:
+        raise RuntimeError("The agent settings changed. Check the connection and retry this request.")
+    return installed
 
 
 def validate_request(profile, account):
@@ -182,7 +216,8 @@ def approval_url(state, options, session):
     fingerprint = hashlib.sha256((("mem_" if local else "") + proof).encode()).hexdigest()
     request = dict(options, id=state["id"], hash=fingerprint, deadline=state["deadline"], session=session)
     link = ORIGIN + "/connect#agent=" + quote(json.dumps(request, separators=(",", ":")), safe="")
-    print("Open this link in your browser and match code " + fingerprint[:8].upper() + ":\n" + link, flush=True)
+    print(scope(options["client"], session) + (" · 1 hour" if session else " · 30 days") + " · " + ACCESS[options["access"]])
+    print("Open in your usual browser and match code " + fingerprint[:8].upper() + "\n" + link, flush=True)
     return link
 
 
@@ -200,6 +235,7 @@ def claim(state, account):
         raise
     if not owner:
         return None
+    state["owner"] = owner
     return "mem_" + state["proof"] if urlsplit(ORIGIN).scheme == "http" else "mz_" + owner + "." + state["id"] + "." + state["proof"]
 
 
@@ -216,23 +252,22 @@ def connect_options(agent, profile, access, account):
     return options
 
 
-def setup_command(options, session=False, resume=None):
-    args = [options["client"], "--access", options["access"]]
+def setup_command(devices, options, resume):
+    # Continue with the exact installer the agent checked, even after its download is removed.
+    source = Path(__file__).read_bytes()
+    helper = devices / ("connect-" + hashlib.sha256(source).hexdigest()[:16] + ".py")
+    atomic_write(helper, source)
+    args = ["python3", "-I", str(helper), options["client"], "--access", options["access"]]
     for key in ("profile", "account"):
         if key in options:
             args.extend(["--" + key, options[key]])
-    if session:
-        args.extend(["--session", "--begin"])
-    if resume:
-        args.extend(["--resume", resume])
-    return ("""(p=$(mktemp) && trap 'rm -f "$p"' EXIT && curl -fsS """ + shlex.quote(ORIGIN + "/connect.py") +
-            ' -o "$p" && python3 -I "$p" ' + shlex.join(args) + ')')
+    return shlex.join(args + ["--resume", resume])
 
 
-def setup_agent(options, cwd, begin, resume=None):
+def setup_agent(options, cwd, args):
+    begin, resume = args.begin, args.resume
     exe = native_client(options["client"])
     devices = Path.home() / ".memrize" / "devices"
-    devices.mkdir(mode=0o700, parents=True, exist_ok=True)
     identity = [ORIGIN, options["client"], options.get("profile"), options["access"], options.get("account")]
     cache = devices / ("setup-" + hashlib.sha256(json.dumps(identity).encode()).hexdigest() + ".json")
     path = None
@@ -248,14 +283,14 @@ def setup_agent(options, cwd, begin, resume=None):
             previous = read_json(previous_path, {})
             if previous.get("workspace") != ORIGIN or previous.get("options") != options:
                 previous = {}
-        if previous.get("token"):
+        if previous.get("token") and not previous.get("replacedBy"):
             try:
                 access = verified_access(previous, options)
             except HTTPError as error:
                 if error.code not in (401, 403):
                     raise
             else:
-                if access[1] == options["access"]:
+                if access["access"]["permission"] == options["access"]:
                     activate_agent(options, exe, cwd, previous, access)
                     return
         elif previous_path == cache and not begin and previous.get("proof") and previous["deadline"] > time.time() * 1000:
@@ -265,9 +300,10 @@ def setup_agent(options, cwd, begin, resume=None):
         state = dict(new_request(), workspace=ORIGIN, options=options)
         path = devices / ("request-" + state["id"] + ".json")
         save(path, state)
+        command = setup_command(devices, options, state["id"])
         if begin:
             approval_url(state, options, False)
-        print("To finish this request after approval, run:\n" + setup_command(options, resume=state["id"]), flush=True)
+        print("Agent continuation for this request (add --wait to wait for approval)\n" + command, flush=True)
         if begin:
             return
     with path.with_suffix(".lock").open("a") as lock:
@@ -278,8 +314,11 @@ def setup_agent(options, cwd, begin, resume=None):
             save(path, state)
         if state.get("workspace") != ORIGIN or state.get("options") != options:
             raise RuntimeError("This approval belongs to a different setup. Use its original continuation command or start setup again.")
+        if state.get("replacedBy"):
+            print("This request approved " + state["permission"] + " access.")
+            raise RuntimeError("This connection was upgraded. Check the current connection in your agent.")
         if not state.get("token"):
-            if not finish_approval(path, state, options, False, wait=not resume):
+            if not finish_approval(path, state, options, False, wait=not resume or args.wait, browser=not args.no_browser):
                 if state["deadline"] > time.time() * 1000:
                     raise RuntimeError("Approve the matching browser request, then rerun this continuation command.")
                 raise RuntimeError("Approval expired. Start setup again with --begin.")
@@ -289,26 +328,87 @@ def setup_agent(options, cwd, begin, resume=None):
             if error.code in (401, 403):
                 raise RuntimeError("This connection expired or was revoked. Start setup again with --begin.") from None
             raise
-        activate_agent(options, exe, cwd, state, access)
-        if options.get("account") and not state.get("installed"):
-            save(cache, {"approvedRequest": state["id"]})
-            state["installed"] = True
-            save(path, state)
+        if args.test_preference:
+            if not state.get("installed"):
+                raise RuntimeError("Finish connecting before testing a preference.")
+            return test_preference(state, access)
+        with (devices / "install.lock").open("a") as install_lock:
+            fcntl.flock(install_lock, fcntl.LOCK_EX)
+            if read_json(path, {}).get("replacedBy"):
+                raise RuntimeError("This connection was upgraded. Check the current connection in your agent.")
+            name, installed = activate_agent(options, exe, cwd, state, access)
+            if not state.get("installed"):
+                state.update(installed=True, permission=access["access"]["permission"])
+                save(path, state)
+                if options.get("account"):
+                    save(cache, {"approvedRequest": state["id"]})
+                if state.get("owner"):
+                    promote_agent(devices, state, access["profile"]["id"], name, installed, exe, cwd)
 
 
 def activate_agent(options, exe, cwd, state, access):
-    profile, permission = access
     name = "memory-" + state["id"].replace("-", "")[:16]
     url = ORIGIN + "/mcp"
     current = current_entry(options["client"], exe, name, cwd)
-    if current and current.get("url") != url:
+    headers = (current or {}).get("http_headers" if options["client"] == "codex" else "headers") or {}
+    if current is not None and (current.get("url") != url or headers.get("Authorization") != "Bearer " + state["token"]):
         raise RuntimeError("An unrelated server already uses this name. Its settings were preserved.")
-    install_native(options["client"], exe, name, url, state["token"], current, cwd)
-    print("Connected. Verified search_memory in " + profile + " (" + permission + " access).")
+    installed = install_native(options["client"], exe, name, url, state["token"], current, cwd)
+    report_access(access, options["client"], name)
     if options.get("account"):
         print("Connected account: " + options["account"])
-    explain_permission(permission, options, "--begin")
-    print("MCP server: " + name + ". Use this exact server for this profile and account. Open a fresh chat if needed.")
+    explain_permission(access["access"]["permission"], options, "--begin")
+    return name, installed
+
+
+def promote_agent(devices, state, profile, name, installed, exe, cwd):
+    # Only retire an unchanged entry we installed for this exact account, profile and client,
+    # after both the real search and the new native client's health check succeeded.
+    agent = state["options"]["client"]
+    identity = json.dumps([ORIGIN, state["owner"], profile, agent])
+    index = devices / ("active-" + hashlib.sha256(identity.encode()).hexdigest() + ".json")
+    previous = read_json(index, {})
+    ranks = list(ACCESS)
+    permission = state["permission"]
+    if previous and ranks.index(previous["permission"]) > ranks.index(permission):
+        return
+
+    def fingerprint(entry):
+        return entry and hashlib.sha256(json.dumps(entry, sort_keys=True).encode()).hexdigest()
+
+    if previous and previous["permission"] != permission:
+        old = previous["name"]
+        if fingerprint(current_entry(agent, exe, old, cwd)) == previous["signature"]:
+            args = ["mcp", "remove", old] + (["--scope", "user"] if agent == "claude" else [])
+            if cli(exe, args, cwd).returncode == 0:
+                path = devices / ("request-" + previous["id"] + ".json")
+                prior = read_json(path, {})
+                if prior:
+                    save(path, dict(prior, replacedBy=name))
+                print("Upgraded the local connection. The earlier grant can be revoked in Agent connections.")
+            else:
+                print("The earlier connection is still installed. Use " + name + " for the new access.")
+        else:
+            print("The earlier settings changed and were preserved.")
+    save(index, {"id": state["id"], "name": name, "permission": permission, "signature": fingerprint(installed)})
+
+
+def scope(client, session):
+    return "This chat only" if session else CLIENTS[client] + " across chats on this computer"
+
+
+def report_access(result, client, name=None):
+    access = result["access"]
+    permission = access["permission"]
+    expiry = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(access["expiresAt"] / 1000))
+    print("Connected. Verified search_memory in " + result["profile"]["name"] + " (" + permission + " access).")
+    print(ORIGIN + " · " + scope(client, not name) + " · expires " + expiry)
+    print(ACCESS[permission] + (" · Auto-save on" if access["autoSave"] else " · Auto-save off") +
+          (" · Files and conversations on" if access["files"] else " · Files and conversations off"))
+    if name:
+        print("MCP server: " + name + ". Open a fresh chat if this one cannot load its tools.")
+    if permission != "read":
+        print("Optional — ask for one short preference to save and read back. Wait for the user's own words.")
 
 
 def explain_permission(permission, options, flags):
@@ -316,7 +416,7 @@ def explain_permission(permission, options, flags):
         print("You approved " + permission + " access. To request " + options["access"] + " access, start setup again with " + flags + ".")
 
 
-def finish_approval(path, state, options, session, wait):
+def finish_approval(path, state, options, session, wait, browser=True):
     opened = False
     while time.time() * 1000 < state["deadline"]:
         try:
@@ -336,7 +436,8 @@ def finish_approval(path, state, options, session, wait):
             link = approval_url(state, options, session)
             if not wait:
                 return False
-            webbrowser.open(link)
+            if browser:
+                open_browser(link)
             opened = True
         time.sleep(3)
     return False
@@ -344,18 +445,74 @@ def finish_approval(path, state, options, session, wait):
 
 def verified_access(state, options):
     conn = {"token": state["token"], "url": ORIGIN + "/mcp"}
-    profile = probe_profile(conn)["name"]
+    result = lookup(conn)
+    profile = result["profile"]["name"]
     if options.get("profile") and profile.lower() != options["profile"].lower():
         raise RuntimeError("The approved profile does not match the requested name. Check your account and run setup again.")
     available = {tool["name"] for tool in rpc(conn, "tools/list", timeout=10)["tools"]}
     permission = "edit" if "edit_memory" in available else "write" if "remember" in available else "read"
-    ranks = ["read", "write", "edit"]
+    if ("search_memory" not in available or result["access"]["permission"] != permission or
+            result["access"]["autoSave"] != ("auto_save_memory" in available)):
+        raise RuntimeError("The available tools changed during setup. Retry this request.")
+    ranks = list(ACCESS)
     if ranks.index(permission) > ranks.index(options["access"]):
         raise RuntimeError("The approved permissions exceed the request. Review access and run setup again.")
-    return profile, permission
+    return result
 
 
-def start_session(options, begin):
+def test_preference(state, result):
+    access = result["access"]
+    if access["permission"] == "read":
+        print("Skipped. This connection can only look up memories.")
+        return
+    statement = sys.stdin.read(162).removesuffix("\n")
+    if not statement.strip() or len(statement) > 160 or not statement.isprintable():
+        print("Skipped. Supply one short preference on a single line.")
+        return
+    conn = {"token": state["token"], "url": ORIGIN + "/mcp"}
+    request_id = str(uuid4())
+    try:
+        if access["autoSave"]:
+            outcome = call(conn, "auto_save_memory", timeout=30, statement=statement, requestId=request_id)
+        else:
+            outcome = call(conn, "remember", timeout=30, body=statement, title="My preference",
+                           kind="Preference", deduplicate=True, requestId=request_id)
+    except (OSError, ValueError, RuntimeError):
+        # Recover a lost acknowledgement without replaying a write.
+        try:
+            outcome = call(conn, "get_save_status", timeout=15, requestId=request_id)
+        except (OSError, ValueError, RuntimeError):
+            raise RuntimeError("Save unconfirmed. Check the workspace before retrying.") from None
+    status = outcome.get("status")
+    if status not in ("saved", "duplicate"):
+        print({"skipped": "Skipped. No preference was saved.",
+               "conflict": "Needs review. Another memory differs.",
+               "pending": "Needs review. Waiting for the Organizer."}.get(status, "Save unconfirmed. Check the workspace before retrying."))
+        return
+    label = "Saved" if status == "saved" else "Already saved"
+    memory_id = outcome.get("id") or outcome["memory"]["id"]
+    try:
+        memory = call(conn, "get_memory", id=memory_id, timeout=15)["memory"]
+    except (OSError, ValueError, RuntimeError):
+        raise RuntimeError(label + ". Recall could not be verified.") from None
+    if memory["id"] != memory_id or memory["body"].strip() != statement.strip():
+        print(label + ". Needs review. The recalled wording differs.")
+    else:
+        print(label + " and recalled in " + result["profile"]["name"] + ".")
+
+
+def finish_session(path, state, args):
+    options = state["options"]
+    if not state.get("token") and not finish_approval(path, state, options, True, args.wait, not args.no_browser):
+        raise RuntimeError("Finish approval first. If the link expired, start a new session.")
+    result = verified_access(state, options)
+    state["ready"] = True
+    save(path, state)
+    report_access(result, options["client"])
+    explain_permission(result["access"]["permission"], options, "--session --begin")
+
+
+def start_session(options, args):
     directory = Path(tempfile.mkdtemp(prefix="memrize-session-", dir="/tmp"))
     helper = directory / "connect.py"
     state = dict(new_request(), options=options)
@@ -363,15 +520,12 @@ def start_session(options, begin):
     path = directory / "state.json"
     save(path, state)
     prefix = "python3 -I " + shlex.quote(str(helper))
-    if begin:
+    if args.begin:
         approval_url(state, options, True)
-    elif finish_approval(path, state, options, True, wait=True):
-        profile, permission = verified_access(state, options)
-        state["ready"] = True
-        save(path, state)
-        print("Connected. Verified search_memory in " + profile + " (" + permission + " access).")
-        explain_permission(permission, options, "--session --begin")
-    print("After approval, verify this session in the same chat:\n" + prefix + " finish")
+    print("Agent continuation for this session (add --wait to wait for approval)\n" + prefix + " finish", flush=True)
+    if not args.begin:
+        args.wait = True
+        finish_session(path, state, args)
     print("List available MCP tools: " + prefix + " tools")
     print("Call one: " + prefix + " call TOOL_NAME (pass one JSON arguments object on stdin).")
     print("Close this session: " + prefix + " close")
@@ -379,7 +533,9 @@ def start_session(options, begin):
 
 def session_action(argv):
     parser = argparse.ArgumentParser(description="Use this one-hour memrize.ai session.")
-    parser.add_argument("action", choices=("finish", "tools", "call", "close"))
+    parser.add_argument("action", choices=("finish", "tools", "call", "close", "test-preference"))
+    parser.add_argument("--wait", action="store_true")
+    parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("tool", nargs="?")
     args = parser.parse_args(argv)
     if (args.tool is not None) != (args.action == "call"):
@@ -400,16 +556,11 @@ def session_action(argv):
     if not state.get("options"):
         raise RuntimeError("This session is unavailable. Start another with --session --begin.")
     if args.action == "finish":
-        if not state.get("token") and not finish_approval(path, state, state["options"], True, wait=False):
-            raise RuntimeError("Finish approval first. If the link expired, start a new session.")
-        profile, permission = verified_access(state, state["options"])
-        state["ready"] = True
-        save(path, state)
-        print("Connected. Verified search_memory in " + profile + " (" + permission + " access). Use this session in the current chat.")
-        explain_permission(permission, state["options"], "--session --begin")
-        return
+        return finish_session(path, state, args)
     if not state.get("ready"):
         raise RuntimeError("Run the printed finish command after approval.")
+    if args.action == "test-preference":
+        return test_preference(state, verified_access(state, state["options"]))
     conn = {"url": ORIGIN + "/mcp", "token": state["token"]}
     # Recheck current server permissions for every call, including expiry and revocation.
     tools = rpc(conn, "tools/list", timeout=15)["tools"]
@@ -433,7 +584,7 @@ def session_action(argv):
 
 if __name__ == "__main__":
     os.umask(0o077)
-    if sys.argv[1:2] in (["finish"], ["tools"], ["call"], ["close"]):
+    if sys.argv[1:2] in (["finish"], ["tools"], ["call"], ["close"], ["test-preference"]):
         try:
             session_action(sys.argv[1:])
         except (ValueError, OSError, RuntimeError, KeyError) as error:
@@ -447,8 +598,13 @@ if __name__ == "__main__":
     parser.add_argument("--access", choices=["read", "write", "edit"], default="read")
     parser.add_argument("--begin", action="store_true", help="Print the approval URL and resume command, then exit")
     parser.add_argument("--resume", metavar="REQUEST_ID", help="Finish the specific native approval printed by --begin")
+    parser.add_argument("--wait", action="store_true", help="Keep polling the same approval when resuming")
+    parser.add_argument("--no-browser", action="store_true", help="Print the link without opening the system browser")
+    parser.add_argument("--test-preference", action="store_true", help="Save and recall one user-supplied preference from stdin on an installed request")
     parser.add_argument("--session", action="store_true", help="Use a one-hour private helper without changing native settings")
     args = parser.parse_args()
+    if args.test_preference and not args.resume:
+        parser.error("Use --test-preference with the installed request’s --resume command.")
     if args.agent == "agent" and not args.session:
         parser.error("Use agent --session --begin to connect this shell for one hour.")
     try:
@@ -464,21 +620,21 @@ if __name__ == "__main__":
             if args.connection:
                 if not re.fullmatch(uuid + r"\." + uuid, args.connection) or args.profile or args.account or args.access != "read" or args.begin or args.session or args.resume:
                     parser.error("Use the existing connection reference alone or omit it for a new connection.")
-                connect(args.agent, *args.connection.split("."), work)
+                connect(args.agent, *args.connection.split("."), work, not args.no_browser)
             else:
                 profile = args.profile.strip() if args.profile else None
                 account = args.account.strip().lower() if args.account else None
                 validate_request(profile, account)
                 options = connect_options(args.agent, profile, args.access, account)
                 if args.session:
-                    start_session(options, args.begin)
+                    start_session(options, args)
                 else:
                     try:
-                        setup_agent(options, work, args.begin, args.resume)
-                    except (PermissionError, RuntimeError) as error:
-                        if isinstance(error, PermissionError) or "cannot write" in str(error) or str(error).startswith("Install the "):
-                            raise RuntimeError("Native settings are unavailable here. Start a one-hour session in this chat:\n" +
-                                               setup_command(options, session=True)) from None
-                        raise
-    except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+                        setup_agent(options, work, args)
+                    except NativeUnavailable as error:
+                        if args.resume:
+                            raise
+                        print(str(error) + " Offering a one-hour session without changing settings.")
+                        start_session(options, args)
+    except (ValueError, OSError, RuntimeError, KeyError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

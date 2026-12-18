@@ -1,12 +1,20 @@
-# Connect your agents
+# Connect an agent
 
-Two agents connected to the same memrize.ai account and profile can read the same saved note across computers. [Try a handoff](https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent) or [copy the setup prompt for one agent](https://memrize.ai/#single-agent) into your chat. The [agent instructions](https://memrize.ai/agents.md) cover coding agents, temporary shell sessions, ChatGPT site tools, remote MCP clients and text-only chats. The dashboard also offers **Agent connections → New connection**.
+1. Choose [Connect an agent](https://memrize.ai/connect) or **Agent connections → Connect an agent** in your workspace. Copy the setup prompt and send it in your usual chat. The same prompt works in Codex and Claude Code.
+2. Open your agent’s link in the browser where you use Memrize. If the default browser opens the wrong account, use the link in another browser. Match the eight characters shown in chat. Check the workspace address, account, profile, access and auto-save setting. Choose **Approve connection** once.
+3. Return to the agent. Check the verified profile, where it works, what it can do and the expiration time. If your host paused, say **Continue setup**. Open a fresh chat only if the host needs to reload tools.
+
+A local installation of Codex or Claude Code with writable settings can use the connection across chats and projects on that computer for 30 days. A shell that can only write temporary files can connect for one hour. For [tab sharing or a text snapshot](#chatgpt-desktop-and-text-only-chats), follow the prompt’s alternative for that host. The host may ask for permission to run the installer or use a tool.
+
+**Look up memories** lets the agent read every memory in the profile. **Look up and save memories** adds new notes. **Look up, save and edit memories** also allows updates. Clear **Auto-save useful memories** before approving if you want saves only on request. File and conversation access starts off. Manage settings and revoke connections in **Agent connections**.
+
+**Optional save and recall.** Give the agent one short preference you actually want to keep, such as your preferred editor, and ask it to save and read it back. It should tell you whether it saved, found a duplicate, skipped or needs review. A conflict or a pending Organizer review does not confirm a save. Check that the recalled wording matches. A successful lookup needs no test note.
 
 A connection can retrieve older memories that are already saved in the approved profile. To bring earlier chats into that profile, [review and import history](history.md). For ongoing transfers from specific projects on your computer, [set up continuous sync](history-sync.md).
 
 ## Verify the cloud installer
 
-The SHA-256 checksum of `https://memrize.ai/connect.py` is `cc843066676adfc81cc4c4847314ebc0e2df56ea2de4437f5707053368f8d292`. Save the download to a file and run `shasum -a 256 FILE` on macOS or `sha256sum FILE` on Linux. Compare the entire digest before running the file. Each self-hosted installer contains its workspace address, so this checksum applies only to the public cloud.
+The SHA-256 checksum of `https://memrize.ai/connect.py` is `02c0d054b9a718f462dac086f38baf185d5b20c2d0e557b68d1ce733954651b9`. Save the download to a file and run `shasum -a 256 FILE` on macOS or `sha256sum FILE` on Linux. Compare the entire digest before running the file. Each self-hosted installer contains its workspace address, so this checksum applies only to the public cloud.
 
 You can also review the [installer source](../public/connect.py), the [MCP client it includes](../public/agent_client.py) and the [code that assembles the download](../src/agent-scripts.js).
 
@@ -14,28 +22,22 @@ You can also review the [installer source](../public/connect.py), the [MCP clien
 
 For a project handoff with messages, files and linked decisions, see [Files and conversation capture](capture.md). Each participating connection needs separate approval for that profile’s files and conversations.
 
-Ask the agent with your decision to follow the [agent setup guide](https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent) and prepare a handoff. On macOS or Linux with curl and Python 3.9+, a Codex sender can begin setup with the following command. A persistent connection uses the installed CLI and its user settings.
+Connect both agents to the same account and profile. Give the sender permission to save if the decision is new. Lookup access is enough for the receiver. Each agent uses its own grant. [Try a handoff](https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent).
 
-```sh
-(
-  setup_file=$(mktemp) || exit 1
-  trap 'rm -f "$setup_file"' EXIT
-  curl -fsS 'https://memrize.ai/connect.py' -o "$setup_file" &&
-    python3 -I "$setup_file" codex --profile 'Work' --access write --begin
-)
-```
+<details>
+<summary>How the agent runs setup</summary>
 
-Run setup on the machine that runs each agent. If sign-in is required, open the email link on either device or enter the email code in the original tab. Match the code shown by the agent to the one on the approval screen, then confirm the account, profile and permission. You can create the requested profile there. The agent finishes by running the continuation command from that request and using the MCP server named in the result.
+The [agent instructions](https://memrize.ai/agents.md) use curl, Python 3.9+ and the installed agent CLI on macOS or Linux. The agent downloads and verifies the installer, then runs it on its own computer. For example, a sender can use `python3 -I "$setup_file" codex --profile Work --access write --begin`. A Claude Code receiver uses `claude --profile Work --access read --begin` as the arguments. Leave out the profile to choose it in the browser.
 
-New connections with add or edit access have **Auto-save useful memories** selected by default, including one-hour sessions. Clear it before approval to skip automatic saves of facts and preferences. Reusing a connection keeps its saved setting.
+The agent shows the link and code, then immediately runs the printed continuation with `--wait`. This opens the system browser where available. Add `--no-browser` for link-only use. Without `--begin`, the installer waits by default. If sign-in is required, open the email link or enter the email code in the original tab. Keep sign-in codes in the browser. Approval links expire after 15 minutes.
 
-On a shared computer, add `--account you@example.com` to select the account. An existing connection for that address can be reused when its permissions match. Without an address, a new setup asks for approval again. If you previously approved read-only access and now want to save a note, run setup with `--access write --begin` and choose **Read and add**.
+Resume the exact request after interruptions. The private continuation runs the checked installer again and verifies a real `search_memory` lookup and the available tools. It can retry a failed installation without another approval. An explicit `--account you@example.com` allows reuse with matching options. A new request without an account always needs approval. For an upgrade, request the higher access in the same profile. The installer checks the new grant and native client before retiring an unchanged local entry it installed. Revoke an earlier grant separately in **Agent connections**.
 
-For a receiving Claude Code client, use `claude --profile 'Work' --access read --begin` in place of the Codex arguments. To send the other way, give Claude Code write access and Codex read access. Choose the same account and profile on both machines.
+For one hour in the current chat use `--session` or `agent --session` for a generic shell. The agent runs the temporary helper’s `finish --wait`, then `tools` and `call TOOL_NAME` with JSON on standard input. Run `close` to remove the private local helper and credential. The workspace grant still expires one hour after approval.
 
-For a persistent connection, reopen the agent after verification to load its native tools. You can select an earlier conversation with `codex resume` or `claude --resume`. To inspect configured servers, use `codex mcp list` or `claude mcp list`. [Codex MCP documentation](https://developers.openai.com/codex/mcp/) · [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp)
+[Codex MCP documentation](https://developers.openai.com/codex/mcp/) · [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp)
 
-For a one-time transfer in the current chat, add `--session` before `--begin`. This also works when the shell can write a private temporary directory and reach the workspace but cannot change user settings. After approval, run the printed helper’s `finish` command. Run `tools` to list its MCP tools, then `call TOOL_NAME` with one JSON object on standard input. For example, the source can call `remember` with the selected note and then `prepare_handoff` with the returned ID. The receiver uses its own helper to call `get_memory` with that ID. Run each helper’s `close` command after use. A chat with neither MCP nor an outbound shell can receive a note through **Copy for chat**.
+</details>
 
 1. In the source chat, select a saved note or a passage from the current conversation or a file. For an existing note, use `search_memory` to identify it. For new material, ask the agent to save the chosen text with `remember` and `deduplicate: true`.
 2. Ask the source agent to call `prepare_handoff` with the saved ID and give you the destination prompt. Paste it into the agent that will resume the work.
@@ -45,17 +47,17 @@ To make an independent copy in another memrize.ai workspace or profile, authoriz
 
 ## Local workspace
 
-Keep `npm start` running. The default MCP endpoint is `http://127.0.0.1:4317/mcp`. Choose **Save file & copy prompt** and paste the prompt into an agent on the same computer. The downloaded JSON file contains the token. **Manual setup** shows the endpoint and authorization header for clients that accept those settings directly.
+Keep `npm start` running. Use **Connect an agent** on the computer running Memrize. A loopback approval link only works there. For other MCP clients, the default local endpoint is `http://127.0.0.1:4317/mcp`.
 
 ## ChatGPT desktop and text-only chats
 
-In **ChatGPT desktop**, the setup prompt opens [ChatGPT setup](https://memrize.ai/chatgpt) in the built-in browser. Sign in there, choose a profile and select **Share in this tab**. Ask “Which memrize.ai profile is connected?” and then ask about a saved note. **Read only** enables search and recall. **Read and propose changes** also lets ChatGPT draft a new note or an edit. Review it in the tab and choose **Save memory** to apply it. Sharing ends when you stop it, reload, or close the tab. This works in ChatGPT desktop modes that support [site tools](https://help.openai.com/en/articles/20001423-using-site-tools-in-the-chatgpt-desktop-app).
+In **ChatGPT desktop**, the setup prompt opens [ChatGPT setup](https://memrize.ai/chatgpt) in the built-in browser. Sign in there, choose a profile and select **Share in this tab**. Ask “Which memrize.ai profile is connected?” and then ask about a saved note. **Look up memories** enables search and recall. **Look up and propose changes** also lets ChatGPT draft a new note or an edit. Review it in the tab and choose **Save memory** to apply it. Sharing ends when you stop it, reload, or close the tab. This works in ChatGPT desktop modes that support [site tools](https://help.openai.com/en/articles/20001423-using-site-tools-in-the-chatgpt-desktop-app).
 
 In a **text-only chat**, open a memory in your workspace, choose **Copy for chat**, and paste it into the conversation. This shares a copy of that one note. For a larger snapshot, use the profile’s Markdown export.
 
 ## Connect a background service
 
-For an unattended service that can store a secret securely, choose **Agent connections → New connection → Background service · automatic renewal** in your hosted workspace. Give each installation its own connection. Select one profile and the least access it needs. Save the private connection file and import it into the service’s secret settings. Keep the file out of chats, logs and repositories. If it is lost or exposed, revoke the connection and create a new one.
+For an unattended service that can store a secret securely, choose **Agent connections → Connect an agent → Other setup options → Background service · automatic renewal** in your hosted workspace. Give each installation its own connection. Select one profile and the least access it needs. Save the private connection file and import it into the service’s secret settings. Keep the file out of chats, logs and repositories. If it is lost or exposed, revoke the connection and create a new one.
 
 To move an existing **Other MCP client** connection to a compatible service, choose **Manage → Enable renewal** on its row. This requires an active, unpaired connection. Import the new file before the original bearer expires. Renewal preserves the connection ID, profile, permissions and auto-save preference. The original bearer retains its original deadline. Temporary chat sessions, project approvals, OAuth sign-ins and paired devices cannot be upgraded this way.
 
@@ -68,15 +70,11 @@ The service uses the [OAuth 2.0 client credentials grant](https://www.rfc-editor
 
 **Manage → Revoke** ends the installation’s access, including any cached access tokens and the original bearer. An expired or revoked connection cannot be renewed. Changing profiles or increasing permissions requires a new approval.
 
-## Connect Codex or Claude Code from the dashboard
-
-1. Open **Agent connections → New connection**, choose **Codex** or **Claude Code**, then select the profile and permissions. **Read and add** with auto-save is the default for new connections.
-2. Choose **Create connection**. Open **Other setup options → Copy terminal command** and paste it into Terminal on the computer that runs your agent. Use Python 3.9+, curl, and the Codex or Claude Code CLI. To use chat, choose **Copy setup prompt**. Both use the same command.
-3. Match the code in Terminal to the one on memrize.ai, then choose **Approve connection**. If needed, sign in on the memrize.ai page first. Wait for **Verified search_memory** in Terminal and open a new chat. **Read only** offers search and get, **Read and add** includes `remember`, and **Read, add and edit** includes version-checked `edit_memory`.
+## Existing devices and manual setup
 
 Choose **Manage → Set up** on an existing active connection to install it on this computer, including one previously configured with OAuth. The command contains public identifiers. The installer generates a private device token locally and the dashboard approves its fingerprint for that connection. Revoking the connection removes access for all paired devices. Connections expire 30 days after creation.
 
-For another bearer-token client, choose **Other MCP client**. **Save file & copy prompt** downloads private credentials and copies setup instructions for that computer. Alternatively, use **Manual setup** to configure Streamable HTTP and the bearer token in the client's private credential settings. Verify `search_memory` and the returned profile before saving anything.
+For another bearer-token client, choose **Connect an agent → Other setup options → Other MCP client**. **Save file & copy prompt** downloads private credentials and copies setup instructions for that computer. Alternatively, use **Manual setup** to configure Streamable HTTP and the bearer token in the client's private credential settings. Verify `search_memory` and the returned profile before saving anything.
 
 ### Existing desktop helper
 
@@ -106,13 +104,13 @@ For a short answer, `get_context` returns up to three full notes in one request.
 
 For `remember` or `auto_save_memory`, generate a fresh `requestId` per intended save (UUID or 64 lowercase hex digits). If the response is lost, call `get_save_status` with that ID on the same connection. It returns the original operation and outcome. `pending` confirms submission to the Organizer only. `unknown` means the outcome is unconfirmed. Avoid automatic resubmission. A repeated request with the same ID cannot create a second note, and changing the inputs under that ID is rejected. Always read the current note before relying on it.
 
-With **Read, add and edit**, a user can authorize `link_memories` with `from`, `to` and `type`. Choose `related_to` or `contradicts` for a symmetric link. For `part_of`, `depends_on` and `decided_because`, the relationship reads from the first note to the second. For example, a release decision depends on an approval checklist. Confirm replacements explicitly and call `supersede_memory` with `previousId` and `replacementId`. Remove links or change a note's status in the dashboard.
+With **Look up, save and edit memories**, a user can authorize `link_memories` with `from`, `to` and `type`. Choose `related_to` or `contradicts` for a symmetric link. For `part_of`, `depends_on` and `decided_because`, the relationship reads from the first note to the second. For example, a release decision depends on an approval checklist. Confirm replacements explicitly and call `supersede_memory` with `previousId` and `replacementId`. Remove links or change a note's status in the dashboard.
 
 Refresh the client's tool list or start a new session after upgrading. For existing Git project hooks, repeat project setup to refresh the installed helper and cached tools. Older hooks still receive the updated search results.
 
 ## Extract one memory from a long source
 
-With **Read and add** or **Read, add and edit**, call `ingest_memory` once per approved source. A writable connection can do this even with automatic capture off. Keep credentials and private details out of the input. The body can contain up to 65,536 UTF-16 units and the encoded MCP request must fit 256 KiB.
+With **Look up and save memories** or **Look up, save and edit memories**, call `ingest_memory` once per approved source. A writable connection can do this even with automatic capture off. Keep credentials and private details out of the input. The body can contain up to 65,536 UTF-16 units and the encoded MCP request must fit 256 KiB.
 
 ```json
 {
@@ -140,11 +138,9 @@ Use a unique, stable `requestId` for each source on this connection. A response 
 
 ## Share a Git project between Codex and Claude Code
 
-On the first workspace screen, choose **Coding project**. Open **Other setup options → Copy terminal command** and paste it into Terminal on the computer where you use Codex or Claude Code. Setup uses the current Git checkout. If you open Terminal outside a checkout, drag in your project folder or enter its path when prompted. For another project, open **Agent connections → New connection → Coding project**. Local and hosted workspaces support macOS and Linux with Git, curl, Python 3.9+, and a current Codex or Claude Code CLI.
+For automatic recall in one checkout, choose **Connect an agent → Other setup options → Coding project**. Select the profile and paste the project prompt into a local agent in that checkout. If the agent cannot install user hooks, the project installer is also available under **Other setup options → Copy terminal command**. Run it in the checkout or enter the project path when prompted. Local and hosted workspaces support macOS and Linux with Git, curl, Python 3.9+ and a current Codex or Claude Code CLI.
 
-To run setup through chat, open the checkout in a local agent that can write user settings and paste the setup prompt. In a restricted coding chat, use the Terminal command on your computer.
-
-The installer detects installed agents. Match their codes on the approval screen, choose one profile, and set each agent to read, add, edit, or disconnected. Both start with **Read and add** and **Auto-save useful memories** selected. You can turn off capture or choose read-only access before approving. After approval, choose **Test memory** and copy the question into a fresh chat. The dashboard confirms when that agent finds the sample. To test a handoff, grant Claude Code **Read and add** and Codex **Read only**. Save a note through Claude Code, then ask Codex to find it. Start fresh chats. In Codex, use `/hooks` to review and trust the memrize.ai hook.
+The installer detects installed agents. Match their codes on the approval screen, choose one profile, and set each agent to read, add, edit, or disconnected. Both start with **Look up and save memories** and **Auto-save useful memories** selected. You can turn off capture or choose read-only access before approving. After approval, choose **Test memory** and copy the question into a fresh chat. The dashboard confirms when that agent finds the sample. To test a handoff, grant Claude Code **Look up and save memories** and Codex **Look up memories**. Save a note through Claude Code, then ask Codex to find it. Start fresh chats. In Codex, use `/hooks` to review and trust the memrize.ai hook.
 
 Each agent uses its own approved MCP connection. **SessionStart** provides tool guidance. **UserPromptSubmit** checks the current checkout and searches again on each eligible prompt. It supplies up to three bounded excerpts, including a confirmed reason, prerequisite or conflict when relevant. A loose association alone does not add a note. Archived notes stay out of recall. Superseded notes appear only for history questions.
 
@@ -169,7 +165,7 @@ To resume days later, call `get_context` with `{"projectName":"Atlas"}`. It retu
 
 If you enable the [memory organizer](history-sync.md#memory-organizer) on this profile, automatic captures can return `pending` while they wait in the inbox. Only report a completed save when the tool returns `saved`. Explicit saves through `remember` stay immediate. Review pending changes and archive recent additions in **Organize**.
 
-In ChatGPT Work, **Read and auto-save useful memories** is preselected. Choose a profile and select **Share in this tab** to start, or choose a different access level first. Keep the tab open. Capture happens when ChatGPT calls the site tool, so it can miss a statement. The tab shows each new save with **Undo auto-save**, or offers to review a conflict. Text-only chats support pasted snapshots.
+In ChatGPT Work, **Look up and auto-save memories** is preselected. Choose a profile and select **Share in this tab** to start, or choose a different access level first. Keep the tab open. Capture happens when ChatGPT calls the site tool, so it can miss a statement. The tab shows each new save with **Undo auto-save**, or offers to review a conflict. Text-only chats support pasted snapshots.
 
 Each local checkout has its own binding in `~/.memrize/projects`. Subdirectories share it. Link other clones and worktrees explicitly. Repeating setup verifies and reuses the existing grants. Select a different profile in the dashboard and run its setup when you want to relink. Existing manual MCP connections keep their own scopes. Removing a binding stops automatic recall in that checkout. Revoke its project connections from the dashboard to invalidate credentials. To uninstall hooks, remove the memrize.ai command from the user’s Codex `hooks.json` and Claude Code `settings.json`.
 

@@ -92,6 +92,8 @@ async function openWorkspace(user) {
   app.page = data.agentSetupPending && (!app.hosted || app.remote) ? 'setup' : 'memories';
   const target = sessionStorage.getItem('memrize-open-memory');
   sessionStorage.removeItem('memrize-open-memory');
+  const connect = sessionStorage.getItem('memrize-connect');
+  sessionStorage.removeItem('memrize-connect');
   const [targetProfile, targetMemory] = (target || '').split('.');
   if (targetMemory && app.profiles.some(p => p.id === targetProfile)) {
     app.profileId = targetProfile;
@@ -115,6 +117,7 @@ async function openWorkspace(user) {
     $('#page-title').focus();
   } else await refreshList();
   if (targetMemory && targetProfile === app.profileId) await loadMemory(targetMemory);
+  else if (connect && (app.directSetup || app.remote) && app.page !== 'setup' && !sessionStorage.getItem('memeriz-pair')) agents.create();
   else await agents.checkPairing();
 }
 
@@ -153,9 +156,9 @@ function showPage() {
   const pages = {
     memories: [currentProfile()?.name ?? 'Profiles', 'Memories and skills shared with your agents.', 'New memory'],
     connections: ['Agent connections', helperOnly ? 'Share one profile with Codex or Claude Code.'
-      : 'Test recall or manage what each agent can access.', helperOnly ? 'Manage access' : 'New connection'],
+      : 'Test recall or manage what each agent can access.', helperOnly ? 'Manage access' : 'Connect an agent'],
     teams: ['Teams', 'Share selected work and review activity.'],
-    setup: ['Connect your agent', 'Choose an agent and where it can use your memories.'],
+    setup: ['Connect an agent', 'Choose what to share when you approve.'],
   };
   const [title, description, action] = pages[app.page];
   for (const page of Object.keys(pages)) $('#' + page + '-page').hidden = app.page !== page;
@@ -1332,6 +1335,7 @@ $('#more').addEventListener('click', async () => {
 async function initialize() {
   if (location.pathname === '/connect') {
     // Preserve the request on our origin before any redirect to sign-in.
+    if (!location.hash) sessionStorage.setItem('memrize-connect', '1');
     if (agentRequest(location.hash) || projectRequest(location.hash) || pairingRequest(location.hash)) sessionStorage.setItem('memeriz-pair', location.hash);
     const memory = /^#memory=([a-f0-9-]{36}\.[a-f0-9-]{36})$/u.exec(location.hash);
     if (memory) sessionStorage.setItem('memrize-open-memory', memory[1]);
@@ -1339,7 +1343,7 @@ async function initialize() {
     return;
   }
   try {
-    ({ hosted: app.hosted, desktop: app.desktop, remote: app.remote, skills: app.skills, files: app.files } = await api('/config'));
+    ({ hosted: app.hosted, desktop: app.desktop, remote: app.remote, directSetup: app.directSetup, skills: app.skills, files: app.files } = await api('/config'));
     if (!app.hosted && invitation) {
       const { email } = await api('/invitations/lookup', 'POST', { token: invitation });
       $('#auth-email').value = email;

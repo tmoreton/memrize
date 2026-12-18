@@ -213,7 +213,7 @@ Open the printed workspace URL and sign in using the temporary password in your 
 
 ## Connect Codex or Claude Code to your AWS workspace
 
-Follow the [agent guide](agents.md#connect-codex-or-claude-code-from-the-dashboard) for the terminal command, connection approval and project hooks.
+Follow the [agent guide](agents.md#connect-an-agent) for browser approval and project hooks.
 
 ## Public pages and analytics
 

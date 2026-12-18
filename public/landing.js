@@ -2,10 +2,8 @@ import { promptControl } from './setup.js';
 
 const fallback = document.getElementById('cloud-prompt-fallback');
 const controls = promptControl(document.getElementById('cloud-setup-prompt').value.trim());
-const actions = fallback.parentElement;
-fallback.replaceWith(controls.querySelector('button'));
+fallback.replaceWith(controls);
 controls.querySelector('textarea').id = 'cloud-setup-prompt';
-actions.after(controls);
 
 const examples = document.getElementById('recall-examples');
 const panels = [...examples.querySelectorAll('.scenario')];

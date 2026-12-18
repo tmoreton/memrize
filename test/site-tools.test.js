@@ -30,8 +30,9 @@ test('ChatGPT reads only the shared profile, stages changes for review, and stop
   const captures = [];
   async function connect(allowDrafts, autoSave = false) {
     const tools = new Map(), controller = new AbortController();
-    await registerMemoryTools({ registerTool(def) { tools.set(def.name, def.execute); } },
+    const lookup = await registerMemoryTools({ registerTool(def) { tools.set(def.name, def.execute); } },
       { workspace: origin, profile: work, allowDrafts, autoSave, api, onCapture: outcome => captures.push(outcome), review: draft => drafts.push(draft), signal: controller.signal });
+    assert.equal(lookup, tools.get('search_memory'));
     return { tools, controller };
   }
   const accessRows = () => api('/profiles/' + work.id + '/agent-access').then(r => r.connections);
@@ -46,7 +47,9 @@ test('ChatGPT reads only the shared profile, stages changes for review, and stop
   assert.equal(onboarding.profiles.find(p => p.id === personal.id).chatgptSharedAt, undefined);
   assert.equal((await accessRows())[0].id, 'chatgpt');
   assert.deepEqual([...tools.keys()], ['memrize_profile', 'search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context']);
-  assert.equal((await tools.get('memrize_profile')({})).profile, work.name);
+  assert.deepEqual(await tools.get('memrize_profile')({}), {
+    profile: work.name, access: 'Look up memories', scope: 'This tab only, until stopped, reloaded or closed',
+  });
   const search = await tools.get('search_memory')({ query: 'marker' });
   assert.deepEqual(search.results.map(r => r.id), [saved.id]);
   assert.equal((await tools.get('get_memory')({ id: saved.id })).body, note.body);

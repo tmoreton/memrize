@@ -4,7 +4,7 @@ import { registerMemoryTools } from './site-tools.js';
 
 const el = id => document.getElementById(id);
 const context = document.modelContext ?? navigator.modelContext;
-let profiles = [], sharing, selected, pending, capture;
+let profiles = [], sharing, selected, pending, capture, email;
 
 async function api(path, method = 'GET', data) {
   const response = await fetch('/api' + path, { method, credentials: 'same-origin', cache: 'no-store',
@@ -41,7 +41,7 @@ function reset() {
   el('connected').hidden = true;
   el('share').hidden = !profiles.length;
   el('heading').textContent = 'Connect ChatGPT';
-  el('intro').textContent = 'Choose a profile to share in this tab.';
+  el('intro').textContent = [location.host, email].filter(Boolean).join(' · ');
   el('status').textContent = '';
   el('feedback').textContent = '';
   error();
@@ -60,15 +60,23 @@ el('share').addEventListener('submit', async event => {
   if (!profile) return;
   const autoSave = el('access').value === 'auto';
   const allowDrafts = autoSave || el('access').value === 'draft';
+  const access = el('access').selectedOptions[0].textContent;
   const controller = new AbortController();
   sharing = controller;
   try {
-    await registerMemoryTools(context, { workspace: location.origin, profile, allowDrafts, autoSave, api, signal: controller.signal, onCapture: (outcome, statement) => {
-      if (outcome.status === 'pending') el('status').textContent = 'Waiting for the memory organizer in ' + profile.name + '.';
-      if (!['saved', 'conflict'].includes(outcome.status)) return;
+    const search = await registerMemoryTools(context, { workspace: location.origin, profile, allowDrafts, autoSave, api, signal: controller.signal, onCapture: (outcome, statement) => {
+      el('feedback').textContent = ({
+        pending: 'Needs review in the memory organizer.',
+        skipped: 'Skipped. No memory was saved.',
+        duplicate: 'Already saved. No new memory was added.',
+      })[outcome.status] ?? '';
+      if (!['saved', 'conflict'].includes(outcome.status)) {
+        if (capture?.status === 'saved') el('capture-status').textContent = 'Previous save · ' + capture.statement;
+        return;
+      }
       capture = { ...outcome, statement };
       const saved = outcome.status === 'saved';
-      el('capture-status').textContent = saved ? 'Saved to ' + profile.name + ' · ' + statement : 'A saved memory differs. Review it before replacing it.';
+      el('capture-status').textContent = saved ? 'Saved to ' + profile.name + ' · ' + statement : 'Needs review. A saved memory differs.';
       el('undo').hidden = !saved;
       el('review-conflict').hidden = saved;
       el('capture-actions').hidden = false;
@@ -78,13 +86,15 @@ el('share').addEventListener('submit', async event => {
       el('body').value = value.body;
       el('draft').hidden = false;
     } });
+    await search({ query: 'memrize setup verification' });
     controller.signal.throwIfAborted();
     selected = profile;
     el('share').hidden = true;
     el('connected').hidden = false;
     el('heading').textContent = 'ChatGPT connected';
-    el('intro').textContent = [profile.name, autoSave ? 'Auto-save on' : allowDrafts ? 'Review changes' : 'Read only', 'Shared in this tab'].join(' · ');
-    el('status').textContent = 'Keep this tab open.';
+    el('intro').textContent = [profile.name, access, 'This tab only'].join(' · ');
+    el('status').textContent = 'Lookup verified. Sharing ends when you stop, reload or close this tab.' +
+      (allowDrafts ? ' To try a save, give your agent one short preference and ask it to read it back.' : '');
     el('heading').focus();
     error();
   } catch (err) { if (sharing === controller) { reset(); error(err.message); } }
@@ -147,6 +157,7 @@ async function initialize() {
   }
   try {
     el('status').textContent = 'Opening setup…';
+    ({ user: { email } } = await api('/session'));
     ({ profiles } = await api('/profiles'));
     el('profile').replaceChildren(...profiles.map(p => new Option(p.name, p.id)));
     reset();

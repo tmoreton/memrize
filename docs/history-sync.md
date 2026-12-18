@@ -5,7 +5,7 @@ Run this helper on the computer where Claude Code or Codex stores the sessions y
 ## Connect one profile
 
 1. Use Node.js 22.13 or later. From the [Memrize source download](https://memrize.ai/download/memeriz.zip), extract the whole folder and open a terminal there. The helper uses built-in Node modules.
-2. In **Agent connections**, create a dedicated **Read and add** connection for your destination profile. Choose **Background service · automatic renewal** on the hosted site for ongoing use, or download a bearer connection file from **Other MCP client**. Store this private JSON file outside your projects and session folders. Restrict it to your user account. Never paste its contents into a command or chat.
+2. In **Agent connections**, create a dedicated **Look up and save memories** connection for your destination profile. Choose **Background service · automatic renewal** on the hosted site for ongoing use, or download a bearer connection file from **Other MCP client**. Store this private JSON file outside your projects and session folders. Restrict it to your user account. Never paste its contents into a command or chat.
 3. Choose a mode. For any mode except `memories`, enable the connection in **Files → Access & retention**. This grants access to existing files and conversations across the profile. Use a separate profile for private projects.
 
 | Mode | Eligible content |

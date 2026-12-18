@@ -357,6 +357,13 @@ test('public search pages are discoverable on the official host and keep session
   const cloudPrompt = home.body.match(/<textarea id="cloud-setup-prompt"[^>]*>([^<]+)<\/textarea>/u)?.[1];
   assert.ok(cloudPrompt?.includes(official + '/agents.md') && cloudPrompt.includes(official + '/signup'));
   assert.ok(cloudPrompt.includes('one-hour session') && cloudPrompt.includes('Copy for chat'));
+  assert.match(hero, /href="#single-agent">Connect an agent</u);
+  const starter = async path => (await get('/integrations/' + path)).body
+    .match(/<p id="handoff-setup-prompt">([^<]+)<\/p>/u)?.[1];
+  const prompt = await starter('codex');
+  assert.equal(prompt, await starter('claude-code'));
+  assert.ok(prompt.includes(official + '/agents.md') && prompt.includes('clickable link') && prompt.includes('matching code'));
+  assert.doesNotMatch(prompt, /Terminal|curl|python3|--begin|--resume/u);
   assert.match(home.body, /href="https:\/\/github\.com\/tmoreton\/memrize#readme"/u);
   assert.ok(!home.body.includes('local-install') && !home.body.includes('{{cloudPrompt}}'));
   for (const method of ['GET', 'HEAD']) {

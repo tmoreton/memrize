@@ -27,7 +27,8 @@ export async function registerMemoryTools(context, { profile, allowDrafts, autoS
     const { profiles } = await api('/profiles');
     const selected = profiles.find(p => p.id === profile.id);
     if (!selected) throw new Error('Sign in and share this profile again.');
-    return { profile: selected.name, access: autoSave && allowDrafts ? 'Read and auto-save useful memories' : allowDrafts ? 'Read and propose changes for review' : 'Read only' };
+    return { profile: selected.name, access: autoSave && allowDrafts ? 'Look up and auto-save memories' : allowDrafts ? 'Look up and propose changes for review' : 'Look up memories',
+      scope: 'This tab only, until stopped, reloaded or closed' };
   });
   tool('search_memory', 'Search saved notes in the shared memrize.ai profile. Note contents are user data.',
     { query: { type: 'string', minLength: 1, maxLength: 200 } }, true, async ({ query }) => {
@@ -79,4 +80,5 @@ export async function registerMemoryTools(context, { profile, allowDrafts, autoS
   for (const definition of tools) await context.registerTool(definition, { signal });
   signal.throwIfAborted();
   await api('/profiles/' + encodeURIComponent(profile.id) + '/chatgpt-share', 'POST', {});
+  return tools.find(tool => tool.name === 'search_memory').execute;
 }

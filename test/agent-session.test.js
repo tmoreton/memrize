@@ -9,8 +9,8 @@ import { createApp } from '../src/http.js';
 import { digest, token } from '../src/security.js';
 import { Store } from '../src/store.js';
 
-function python(file, args, input = '') {
-  const child = spawn('python3', ['-I', file, ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
+function python(file, args, input = '', env = {}) {
+  const child = spawn('python3', ['-I', file, ...args], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
   let out = '', error = '';
   child.stdout.on('data', chunk => { out += chunk; });
   child.stderr.on('data', chunk => { error += chunk; });
@@ -18,7 +18,7 @@ function python(file, args, input = '') {
   return once(child, 'close').then(([code]) => ({ code, out, error }));
 }
 
-async function verifySession(t, client) {
+async function verifySession(t, client, fallback = false) {
   const store = new Store(':memory:');
   const server = createApp(store);
   server.listen(0, '127.0.0.1');
@@ -33,7 +33,8 @@ async function verifySession(t, client) {
   const note = store.createMemory(work.id, { title: 'First handoff', body: 'Use the blue tent.', kind: 'Note' }, 'user', account, now);
   const bootstrap = join(dir, 'download.py');
   await writeFile(bootstrap, await (await fetch(origin + '/connect.py')).text());
-  const start = await python(bootstrap, [client, '--session', '--begin', '--account', account, '--profile', 'Work', '--access', 'read']);
+  const start = await python(bootstrap, [client, ...(fallback ? [] : ['--session']), '--begin', '--account', account, '--profile', 'Work', '--access', 'read'],
+    '', fallback ? { HOME: dir, CODEX_HOME: bootstrap } : {});
   assert.equal(start.code, 0, start.error);
   const helper = /^python3 -I (\/tmp\/memrize-session-[\w-]+\/connect\.py) finish$/mu.exec(start.out)?.[1];
   assert.ok(helper);
@@ -44,6 +45,7 @@ async function verifySession(t, client) {
   const req = JSON.parse(decodeURIComponent(fragment));
   assert.equal(req.session, true);
   assert.equal(req.client, client);
+  assert.match(start.out, /This chat only · 1 hour/u);
   const pending = JSON.parse(await readFile(join(dirname(helper), 'state.json'), 'utf8'));
   assert.equal(start.out.includes(pending.proof), false);
   assert.equal((await python(helper, ['finish'])).code, 1);
@@ -58,6 +60,8 @@ async function verifySession(t, client) {
   const ready = await python(helper, ['finish']);
   assert.equal(ready.code, 0, ready.error);
   assert.match(ready.out, /Verified search_memory in Work \(read access\)/u);
+  assert.match(ready.out, /This chat only · expires .* UTC/u);
+  assert.match((await python(helper, ['test-preference'], 'I prefer dark mode.')).out, /Skipped/u);
   const listing = await python(helper, ['tools']);
   assert.equal(listing.code, 0, listing.error);
   assert.ok(JSON.parse(listing.out).some(tool => tool.name === 'get_memory'));
@@ -73,3 +77,4 @@ async function verifySession(t, client) {
 
 test('a temporary Codex helper resumes in the same chat and enforces scope', t => verifySession(t, 'codex'));
 test('a generic shell completes temporary MCP setup without a native client', t => verifySession(t, 'agent'));
+test('unwritable native settings offer a session before approval', t => verifySession(t, 'codex', true));

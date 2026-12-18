@@ -21,9 +21,9 @@
         <p>Memrize is an open-source <a href="/integrations/mcp">MCP server</a> for shared project memory. See which agent opened a note, keep clients separate and replace old decisions without losing their history.</p>
         <div class="hero-actions" id="demo">
           <a class="button primary" id="try-demo" href="/guides/share-memory-claude-code-codex#demo">Watch the handoff <span aria-hidden="true">→</span></a>
-          <a class="button secondary" href="/guides/share-memory-claude-code-codex#start-in-your-agent">Connect your agents</a>
+          <a class="button secondary" href="#single-agent">Connect an agent</a>
         </div>
-        <p class="access-note">No signup for the demo. <a href="/guides/run-ai-memory-locally">Run locally</a> · <a href="/guides/agent-data-access">Check permissions</a></p>
+        <p class="access-note"><a href="/guides/share-memory-claude-code-codex#start-in-your-agent">Try a handoff</a> · <a href="/guides/run-ai-memory-locally">Run locally</a> · <a href="/guides/agent-data-access">Check permissions</a></p>
       </div>
       <figure class="note-scene" aria-label="Results of the two-profile handoff test">
         <div class="note-sheet">
@@ -75,12 +75,24 @@
         </div>
         <div class="demo-actions">
           <button class="button primary" type="button" id="demo-next"></button>
-          <a class="button primary" id="demo-connect" href="/guides/share-memory-claude-code-codex#start-in-your-agent" hidden>Connect your own agents <span aria-hidden="true">→</span></a>
+          <a class="button primary" id="demo-connect" href="#single-agent" hidden>Connect an agent <span aria-hidden="true">→</span></a>
           <a id="demo-benchmark" href="/guides/memory-benchmark" hidden>See benchmark results</a>
         </div>
         <p id="demo-disclosure">This simulation runs in your browser with sample notes. It never calls an agent or changes a workspace.</p>
       </div>
     </dialog>
+
+    <section class="public-wrap connect-start" id="single-agent" aria-labelledby="connect-title">
+      <h2 class="section-title" id="connect-title">Connect an agent</h2>
+      <p class="section-intro">Paste one prompt into your agent. Open its link in the browser you use for <a href="{{cloudStartUrl}}">your workspace</a>. Match the code, choose a profile and approve. Your agent will check access.</p>
+      <div data-nosnippet>
+        <details class="cloud-prompt" id="cloud-prompt-fallback">
+          <summary class="button secondary">View and copy setup prompt</summary>
+          <textarea id="cloud-setup-prompt" readonly spellcheck="false" aria-label="Cloud setup prompt">{{cloudPrompt}}</textarea>
+        </details>
+      </div>
+      <p class="access-note">Codex and Claude Code can connect across chats. For <a href="/integrations/chatgpt">tab access or Copy for chat</a>, the same prompt will guide you.</p>
+    </section>
 
     <section class="example-band" aria-labelledby="examples-title">
       <div class="public-wrap">
@@ -139,7 +151,7 @@
         <h2 class="section-title" id="questions-title">Common questions</h2>
         <details open>
           <summary>What can a connected agent access?</summary>
-          <p>Give the sender <strong>Read and add</strong> access to save a decision. Give the receiver <strong>Read only</strong> access to the same profile. Each can read every note there. Access to files and conversations is off by default. To share a single snapshot instead, open a note and choose <strong>Copy for chat</strong>.</p>
+          <p>Give the sender <strong>Look up and save memories</strong> access to save a decision. Choose <strong>Look up memories</strong> for the receiver. Each can read every note in the selected profile. Access to files and conversations is off by default. To share a single snapshot, open a note and choose <strong>Copy for chat</strong>.</p>
         </details>
         <details>
           <summary>Can I pick up a chat on another computer?</summary>
@@ -152,16 +164,6 @@
         <details>
           <summary>How does ChatGPT read a saved note?</summary>
           <p>In <a href="/integrations/chatgpt">ChatGPT desktop with site tools</a>, approve a profile and keep its sharing tab open for a live lookup. In a text-only chat, use <strong>Copy for chat</strong> to paste a snapshot. <a href="/guides/share-project-brief-chatgpt-claude-code-codex">See both ChatGPT workflows</a></p>
-        </details>
-        <details>
-          <summary>Can I connect just one agent?</summary>
-          <p>Yes. Paste the setup prompt into your agent, then sign in to <a href="{{cloudStartUrl}}">your hosted workspace</a> and approve its access.</p>
-          <div id="single-agent" data-nosnippet>
-            <details class="cloud-prompt" id="cloud-prompt-fallback">
-              <summary class="button secondary">View and copy setup prompt</summary>
-              <textarea id="cloud-setup-prompt" readonly spellcheck="false" aria-label="Cloud setup prompt">{{cloudPrompt}}</textarea>
-            </details>
-          </div>
         </details>
       </section>
       <section class="starting-points" aria-labelledby="guides-title">

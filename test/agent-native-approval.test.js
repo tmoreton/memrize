@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
+import { organizer } from '../src/consolidation.js';
 import { createApp } from '../src/http.js';
 import { digest, token } from '../src/security.js';
 import { Store } from '../src/store.js';
@@ -27,24 +28,32 @@ async function nativeSetup(t) {
   await writeFile(bootstrap, await (await fetch(origin + '/connect.py')).text());
   // The application and MCP requests are real. Only the native settings writer is replaced.
   await writeFile(join(dir, 'claude'), `#!/usr/bin/env python3
-import json, pathlib, sys
+import json, os, pathlib, sys
 path = pathlib.Path.home() / ".claude.json"
 settings = json.loads(path.read_text()) if path.exists() else {"mcpServers":{}}
 command, name = sys.argv[2:4]
 if command == "add-json":
+    if name in settings["mcpServers"]:
+        sys.exit(1)
     settings["mcpServers"][name] = json.loads(sys.argv[4])
     path.write_text(json.dumps(settings))
+elif command == "remove":
+    del settings["mcpServers"][name]
+    path.write_text(json.dumps(settings))
 elif command == "get" and name in settings["mcpServers"]:
+    if os.environ.get("FAIL_VERIFY"):
+        sys.exit(1)
     print("Connected")
 else:
     sys.exit(1)
 `, { mode: 0o700 });
   const options = ['claude', '--profile', 'Work', '--access', 'write'];
-  async function run(args, onApproval) {
-    const child = spawn('python3', ['-I', bootstrap, ...options, ...args], {
-      env: { ...process.env, HOME: dir, CLAUDE_CONFIG_DIR: dir, PATH: dir + ':' + process.env.PATH, BROWSER: '/usr/bin/true %s' },
-      stdio: ['ignore', 'pipe', 'pipe'],
+  async function run(args, onApproval, { input = '', env = {}, file = bootstrap } = {}) {
+    const child = spawn('python3', ['-I', file, ...options, ...args], {
+      env: { ...process.env, HOME: dir, CLAUDE_CONFIG_DIR: dir, PATH: dir + ':' + process.env.PATH, BROWSER: '/usr/bin/true %s', ...env },
+      stdio: ['pipe', 'pipe', 'pipe'],
     });
+    child.stdin.end(input);
     const done = once(child, 'close');
     let output = '', error = '', request;
     child.stderr.setEncoding('utf8').on('data', data => { error += data; });
@@ -94,8 +103,91 @@ else:
     await writeFile(join(devices, 'setup-' + hash + '.json'), JSON.stringify({ id, token: credential, proof, deadline }), { mode: 0o600 });
     if (proof) await rm(path);
   }
-  return { run, approve, account, installed, legacyCache, store };
+  return { run, approve, account, installed, legacyCache, store, dir, origin };
 }
+
+test('the agent can wait on one request and verify access and an optional preference without copying credentials', async t => {
+  const { run, approve, account, store, dir, origin } = await nativeSetup(t);
+  const user = account('wait@example.test');
+  const { request, output } = await run(['--begin']);
+  assert.ok(output.includes('across chats on this computer · 30 days'));
+  assert.ok(output.includes(request.hash.slice(0, 8).toUpperCase()));
+  const file = output.match(/^python3 -I (.+\.py) claude /mu)?.[1];
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  const resume = ['--resume', request.id];
+  const opener = join(dir, 'browser');
+  await writeFile(opener, `#!/usr/bin/env python3
+import pathlib, sys
+pathlib.Path.home().joinpath("opened").write_text(sys.argv[1])
+`, { mode: 0o700 });
+  const result = await run([...resume, '--wait'], async matching => {
+    assert.deepEqual(matching, request);
+    await approve(request, user, 'write');
+  }, { env: { BROWSER: opener + ' %s' }, file });
+  assert.equal(result.code, 0, result.error);
+  assert.equal(await readFile(join(dir, 'opened'), 'utf8'), output.split('\n').find(line => line.startsWith(origin)));
+  assert.match(result.output, /Look up and save memories · Auto-save on/u);
+  assert.match(result.output, /expires .+ UTC/u);
+  assert.doesNotMatch(result.output, /mem_[\w-]{43}/u);
+  assert.equal(store.grants(user.id).length, 1);
+  assert.ok(store.grants(user.id)[0].lastSearchAt);
+  const memories = () => store.listMemories(user.profile.id, { limit: 10, offset: 0 }).items;
+  assert.equal(memories().length, 0);
+  for (const [input, expected] of [
+    ['I prefer dark mode.', 'Saved and recalled in Work'],
+    ['I prefer dark mode.', 'Already saved and recalled'],
+    ['I prefer light mode.', 'Needs review'],
+    ['Maybe some other time.', 'Skipped'],
+  ]) {
+    const trial = await run([...resume, '--test-preference'], null, { input });
+    assert.equal(trial.code, 0, trial.error);
+    assert.ok(trial.output.startsWith(expected));
+    assert.ok(!trial.output.includes(input));
+  }
+  assert.equal(memories().length, 1);
+  assert.equal(store.grants(user.id)[0].lastLookupId, memories()[0].id);
+  await organizer(store, user.profile.id, { action: 'settings', enabled: true, model: false, retentionDays: 7 });
+  const pending = await run([...resume, '--test-preference'], null, { input: 'I prefer Python.' });
+  assert.match(pending.output, /^Needs review.*Organizer/u);
+  assert.equal(memories().length, 1);
+});
+
+test('only retire an unchanged installation after a verified native upgrade, even on retry', async t => {
+  const { run, approve, account, installed, dir } = await nativeSetup(t);
+  const user = account('upgrade@example.test');
+  const config = join(dir, '.claude.json');
+  const read = async () => JSON.parse(await readFile(config, 'utf8'));
+  const unrelated = { type: 'http', url: 'https://other.example.test' };
+  await writeFile(config, JSON.stringify({ mcpServers: { unrelated }, custom: true }));
+  const first = (await run(['--begin'])).request;
+  await approve(first, user, 'read');
+  const resume = request => ['--resume', request.id];
+  assert.equal((await run(resume(first))).code, 0);
+  assert.match((await run([...resume(first), '--test-preference'], null, { input: 'I prefer dark mode.' })).output, /Skipped/u);
+  const second = (await run(['--begin'])).request;
+  await approve(second, user, 'write', false);
+  assert.equal((await run(resume(second), null, { env: { FAIL_VERIFY: '1' } })).code, 1);
+  assert.equal((await installed(first)).permission, 'read');
+  const upgraded = await run(resume(second));
+  assert.equal(upgraded.code, 0, upgraded.error);
+  assert.match(upgraded.output, /Auto-save off/u);
+  assert.equal((await installed(second)).permission, 'write');
+  const explicit = await run([...resume(second), '--test-preference'], null, { input: 'I prefer dark mode.' });
+  assert.match(explicit.output, /^Saved and recalled in Work/u);
+  assert.equal((await run(resume(first))).code, 1);
+  assert.equal((await run(resume(second))).code, 0);
+  const settings = await read();
+  assert.equal(settings.custom, true);
+  assert.equal(Object.keys(settings.mcpServers).length, 2);
+  assert.deepEqual(settings.mcpServers.unrelated, unrelated);
+  const name = 'memory-' + second.id.replaceAll('-', '').slice(0, 16);
+  settings.mcpServers[name].headers.extra = 'user-defined';
+  await writeFile(config, JSON.stringify(settings));
+  const third = (await run(['--access', 'edit', '--begin'])).request;
+  await approve(third, user, 'edit');
+  assert.equal((await run(['--access', 'edit', ...resume(third)])).code, 0);
+  assert.deepEqual((await read()).mcpServers[name], settings.mcpServers[name]);
+});
 
 test('direct approvals default auto-save on for writable grants and preserve each choice', async t => {
   const { approve, account, store } = await nativeSetup(t);

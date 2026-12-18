@@ -20,31 +20,23 @@ To try a changed decision, [review two sample sessions](https://memrize.ai/guide
 
 ## Connect an agent
 
-Find Memrize in the [official MCP Registry](https://registry.modelcontextprotocol.io/?q=io.github.tmoreton%2Fmemrize) or [Glama](https://glama.ai/mcp/servers/tmoreton/memrize). Check that the repository is `tmoreton/memrize` and the hosted endpoint is `https://memrize.ai/mcp`.
+1. [Copy the setup prompt](https://memrize.ai/welcome#single-agent) or open **Agent connections → Connect an agent** in your workspace. Send the prompt in your chat.
+2. Open the agent’s link in your usual signed-in browser. Match the code, check the account and profile, choose [access and auto-save](https://memrize.ai/guides/agent-data-access) and approve once.
+3. Return to the agent for a verified lookup, profile, access and expiry. If the host paused, say **Continue setup**. To test saving, give the agent one short preference you want to keep and ask it to read it back.
 
-| Client | Setup |
-| --- | --- |
-| [Claude Code](https://memrize.ai/integrations/claude-code) or [Codex](https://memrize.ai/integrations/codex) | Use the approval flow below. Give each agent its own connection. |
-| [Cursor or VS Code](https://memrize.ai/integrations/cursor-vscode) | Set the URL and a private Authorization header in the editor’s user configuration. |
-| [Other MCP clients](https://memrize.ai/integrations/mcp) | Use Streamable HTTP at `https://memrize.ai/mcp` or `http://127.0.0.1:4317/mcp` for a local workspace. |
+[Codex](https://memrize.ai/integrations/codex) and [Claude Code](https://memrize.ai/integrations/claude-code) prefer a 30-day connection across chats on the agent’s computer. A restricted shell can use a one-hour session. For [ChatGPT desktop or a text-only chat](https://memrize.ai/integrations/chatgpt), share a profile in a supported tab or use **Copy for chat** on one saved note.
 
-For a client using the [registry manifest](server.json), choose **Agent connections → New connection → Other MCP client**. Start with **Read only**, select a profile and create the connection. Supply the full **Authorization** value from **Manual setup** as a private client secret. Keep it out of Git, chat and project files. Ask the client to call `search_memory` and confirm the profile name.
-
-### Set up Claude Code or Codex
-
-1. [Copy the cloud setup prompt](https://memrize.ai/#single-agent) into your agent chat, or open **Agent connections → New connection** in your workspace.
-2. Confirm the account, profile and [permissions](https://memrize.ai/guides/agent-data-access). Each agent can read all notes in its approved profile. Choose **Read only** for recall or **Read and add** to save notes. File access is off by default. Enabling it shares all files and conversations in that profile.
-3. Choose **Test memory** and paste the question into a fresh chat. For a second agent, repeat setup with the same account and profile.
+For [Cursor or VS Code](https://memrize.ai/integrations/cursor-vscode) and [other MCP clients](https://memrize.ai/integrations/mcp), choose **Connect an agent → Other setup options → Other MCP client**. Start with **Look up memories** and select a profile. Use **Manual setup** to supply the Streamable HTTP URL and private Authorization value in the client’s settings. Keep it out of Git, chat and project files. For the [official MCP Registry](https://registry.modelcontextprotocol.io/?q=io.github.tmoreton%2Fmemrize) or [Glama](https://glama.ai/mcp/servers/tmoreton/memrize), check the repository is `tmoreton/memrize` and the hosted endpoint is `https://memrize.ai/mcp` ([manifest](server.json)).
 
 Open **Agent connections → Manage** to change file access or auto-save, check expiration or revoke a connection.
 
 To try a handoff, paste this into Claude Code or Codex.
 
-> Help me hand off a memory using https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent. If setup is needed, use --begin, show me the approval link and finish after I approve. Use a session-only connection if needed. Ask which note to share and give me the handoff prompt.
+> Help me hand off a memory using https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent. If setup is needed, follow https://memrize.ai/agents.md and wait for my approval. Ask which note to share and give me the handoff prompt.
 
 Paste the resulting prompt into the receiving chat. See the [verified handoff](https://memrize.ai/guides/share-memory-claude-code-codex#verified-handoff), [one project brief across three agents](https://memrize.ai/guides/share-project-brief-chatgpt-claude-code-codex) or [other guides](https://memrize.ai/guides).
 
-[Agent setup and permissions](docs/agents.md) · [Terminal handoff](docs/agents.md#start-a-handoff-from-codex-or-claude-code) · [Project hooks](docs/agents.md#share-a-git-project-between-codex-and-claude-code) · [ChatGPT and text-only chats](docs/agents.md#chatgpt-desktop-and-text-only-chats) · [Background services](docs/agents.md#connect-a-background-service)
+[Agent setup and permissions](docs/agents.md) · [Agent handoff](docs/agents.md#start-a-handoff-from-codex-or-claude-code) · [Project hooks](docs/agents.md#share-a-git-project-between-codex-and-claude-code) · [ChatGPT and text-only chats](docs/agents.md#chatgpt-desktop-and-text-only-chats) · [Background services](docs/agents.md#connect-a-background-service)
 
 ## Run with npx
 
@@ -161,7 +153,7 @@ Read the [deployment guide](docs/deployment.md) before provisioning or upgrading
 
 ### Connect Codex or Claude Code to your AWS workspace
 
-Follow the [agent setup guide](docs/agents.md#connect-codex-or-claude-code-from-the-dashboard) to approve a connection or configure per-prompt project recall.
+Follow the [agent setup guide](docs/agents.md#connect-an-agent) to approve a connection or configure per-prompt project recall.
 
 ### Verify and remove a deployment
 

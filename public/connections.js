@@ -1,5 +1,5 @@
-import { $, button, copyField, dateLong, dateShort, dialog, downloadJSON, element, empty, field, input, select } from './ui.js';
-import { agentClientNames, agentRequest, chatgptPrompt, projectSetup, projectRequest, hostedSetup,
+import { $, activeDialog, button, copyField, dateLong, dateShort, dialog, downloadJSON, element, empty, field, input, select } from './ui.js';
+import { agentClientNames, agentPrompt, agentRequest, chatgptPrompt, projectSetup, projectRequest, hostedSetup,
   pairingRequest, privateFilePrompt, promptControl, serverName } from './setup.js';
 
 export function agentConnections({ app, api, files, notice, openConnections, startMemoryTest, changeProfile }) {
@@ -9,7 +9,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     $('#connection-list').replaceChildren();
   }
   function create() {
-    return app.desktop && !app.remote ? manageDesktopAccess() : connectionForm();
+    return app.desktop && !app.remote ? manageDesktopAccess() : connectAgent();
   }
 
   function connectionApproved(connection, title, description) {
@@ -17,7 +17,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
   }
 
   const grantsPath = () => app.remote ? '/remote-connections' : '/connections';
-  const permissions = { read: 'Read only', write: 'Read and add', edit: 'Read, add and edit' };
+  const permissions = { read: 'Look up memories', write: 'Look up and save memories', edit: 'Look up, save and edit memories' };
   const profileOptions = () => app.profiles.map(({ id, name }) => [id, name]);
 
   function accessRow(label, info, connection) {
@@ -93,7 +93,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
         if (!current()) return;
         const connection = profile && { id: 'desktop', profileId: profile.id, label: 'Desktop helper' };
         const last = profile?.lastSearchAt ? 'Last search ' + dateLong.format(profile.lastSearchAt) : 'No recorded search';
-        list.replaceChildren(accessRow('Local MCP', profile ? [profile.name, 'Read only', last].join(' · ') : 'Access off', connection).row,
+        list.replaceChildren(accessRow('Local MCP', profile ? [profile.name, permissions.read, last].join(' · ') : 'Access off', connection).row,
           element('p', { class: 'muted' }, 'After sharing, sign in through the memrize.ai MCP helper in your terminal.'));
         return;
       }
@@ -103,7 +103,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
       const rows = profiles.filter(p => p.chatgptSharedAt).map(p => accessRow('ChatGPT',
         p.name + ' · Last shared ' + dateLong.format(p.chatgptSharedAt), { id: 'chatgpt', label: 'ChatGPT', profileId: p.id }).row);
       for (const grant of grants.connections) if (!grant.revokedAt) rows.push(grantRow(grant));
-      if (!rows.length) rows.push(empty('No agent connections yet', 'Choose New connection to share a profile with an agent.'));
+      if (!rows.length) rows.push(empty('No agent connections yet', 'Choose Connect an agent to share a profile.'));
       if (app.remote && app.desktop) rows.push(element('details', { class: 'setup-details helper-settings' },
         element('summary', {}, 'Desktop helper settings'), element('div', {}, button('Manage existing helper access', manageDesktopAccess))));
       const focused = document.activeElement.closest('.connection-row')?.id;
@@ -138,7 +138,26 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
   }
 
   const agents = [['codex', 'Codex'], ['claude', 'Claude Code'], ['token', 'Other MCP client']];
-  const connectionTypes = [['project', 'Coding project · Codex or Claude Code'], ['chatgpt', 'ChatGPT desktop'], ...agents.map(([id, label]) => [id, id === 'token' ? label : label + ' · device-wide'])];
+
+  function connectAgent(first = false) {
+    if (!app.directSetup) return connectionForm(first);
+    const tab = typeof (document.modelContext ?? navigator.modelContext)?.registerTool === 'function';
+    const controls = [
+      element('p', {}, 'Paste this prompt into your agent. Codex and Claude Code can connect across chats on the computer where they run. Temporary access lasts one hour.'),
+      promptControl(agentPrompt(location.origin)),
+      ...(tab ? [element('a', { href: '/chatgpt', class: 'onboarding-link' }, 'Share in this tab instead')] : []),
+      element('p', { class: 'muted' }, 'Match the code in your usual browser, choose a profile and approve once. Your agent will check the connection.'),
+      element('details', { class: 'setup-details' }, element('summary', {}, 'Other setup options'),
+        element('div', {},
+          ...(!tab ? [element('a', { href: '/chatgpt', class: 'onboarding-link' }, 'ChatGPT desktop · share in one tab')] : []),
+          element('p', {}, 'Text-only chat? Open a saved note and choose Copy for chat. Only the text you paste is shared.'),
+          button('Coding project', () => connectionForm(false, 'project')),
+          button('Other MCP client', () => connectionForm(false, 'token')),
+          ...(app.remote ? [button('Background service', () => connectionForm(false, 'service'))] : []))),
+    ];
+    if (first) $('#setup-page').replaceChildren(element('div', { class: 'setup-form' }, ...controls, button('Skip for now', skipSetup, 'text-button')));
+    else dialog({ title: 'Connect an agent', controls });
+  }
 
   function setupMethods(prompt, ...manualControls) {
     const manual = element('div', { class: 'manual-instructions', hidden: '' }, ...manualControls);
@@ -227,9 +246,10 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
       const profile = app.profiles.find(p => p.id === connection.profileId)?.name ?? 'Profile';
       const code = hash.slice(0, 4).toUpperCase() + '-' + hash.slice(4, 8).toUpperCase();
         dialog({ title: 'Connect ' + agent + '?',
-        description: 'Approve only if this code matches the one in your terminal.',
+        description: 'Match this code in your agent. This adds ' + agent + ' across chats on this computer.',
         controls: [element('strong', { class: 'pairing-code' }, code),
-          element('p', { class: 'muted' }, [connection.label, profile, permissions[connection.permission], 'Expires ' + dateShort.format(connection.expiresAt)].join(' · '))],
+          element('p', {}, [location.host, $('#account-email').textContent, profile, permissions[connection.permission],
+            connection.autoSave ? 'Auto-save on' : 'Auto-save off', 'Expires ' + dateLong.format(connection.expiresAt)].join(' · '))],
         action: 'Approve connection', submit: async () => {
           await api(`/remote-connections/${id}/devices`, 'POST', { hash, deadline });
           connectionApproved(connection, 'Connection approved', 'Return to your agent to finish setup.');
@@ -264,14 +284,14 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     const existing = app.profiles.find(matchesProfile);
     const profiles = profile ? [existing ? [existing.id, existing.name] : ['create', 'Create profile “' + profile + '”']]
       : profileOptions();
-    dialog({ title: 'Connect ' + name + '?', description: 'Signed in as ' + email + '. Match this code with the one in your agent before approving.',
-      controls: [element('strong', { class: 'pairing-code' }, hash.slice(0, 8).toUpperCase()),
+    const scope = session ? 'This chat only · 1 hour' : name + ' across chats on the agent’s computer · 30 days';
+    dialog({ title: 'Connect ' + name + '?', description: location.host + ' · ' + email,
+      controls: [element('div', {}, 'Approve only if this code matches your agent.',
+        element('strong', { class: 'pairing-code' }, hash.slice(0, 8).toUpperCase())),
+        element('strong', {}, scope),
         field('Shared profile', select('profileId', profiles, profile ? profiles[0][0] : app.profileId)),
-        permissionField('Permission', 'permission', 'autoSave', { access }),
-        element('p', { class: 'muted' }, 'This connection can read all notes in the selected profile. ',
-          access === 'read' ? '' : 'Auto-save lets the agent save short facts and preferences. ',
-          'File access is off. ',
-          session ? 'Access lasts one hour.' : 'Access lasts 30 days.')],
+        permissionField('Access', 'permission', 'autoSave', { access }),
+        element('p', { class: 'muted' }, 'Includes every memory in this profile. File and conversation access is off.')],
       extra: account ? [] : [switchButton],
       action: 'Approve connection', submit: async values => {
         let profileId = values.profileId;
@@ -281,10 +301,32 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
         }
         await api('/agent-setup/approve', 'POST', { client, id, hash, deadline, account, requestedProfile: profile, session,
           profileId, permission: values.permission, autoSave: !!values.autoSave });
-        const next = values.permission === 'read'
-          ? 'Paste a handoff prompt to open the saved note, then check the answer against the original.'
-          : 'Ask it to save one project decision and prepare a handoff prompt for your other agent.';
-        dialog({ title: 'Connection approved', description: 'Return to ' + name + ' to finish setup. ' + next });
+        if (app.page === 'setup') openConnections();
+        const status = element('div', { class: 'setup-content', role: 'status' }, 'Waiting for the first lookup…');
+        dialog({ title: 'Access approved', description: 'Return to ' + name + '. If it paused, say “Continue setup”.',
+          controls: [element('strong', {}, scope), status] });
+        // Only a read through this grant verifies the lookup. Another agent may share the profile.
+        let timer;
+        activeDialog.cleanup = () => clearTimeout(timer);
+        async function check(attempt = 0) {
+          try {
+            const { connections } = await api('/profiles/' + profileId + '/agent-access');
+            const grant = connections.find(c => c.id === id);
+            if (grant?.lastSearchAt) {
+              const shared = grant.profileName ?? app.profiles.find(p => p.id === profileId)?.name ?? profile;
+              status.replaceChildren(element('p', {}, 'Lookup verified in ', element('strong', {}, shared)),
+                element('p', {}, [permissions[grant.permission], grant.autoSave ? 'Auto-save on' : 'Auto-save off',
+                  'Expires ' + dateLong.format(grant.expiresAt)].join(' · ')));
+              if (status.isConnected) $('#dialog-description').textContent = 'Return to ' + name + ' for the setup result.';
+              if (grant.permission !== 'read') status.append(element('p', { class: 'muted' },
+                'To try a save, tell your agent one short preference and ask it to read it back.'));
+              return;
+            }
+          } catch { /* The agent also reports the result. */ }
+          if (attempt >= 14) status.textContent = 'Lookup unconfirmed. Check setup in your agent.';
+          else if (status.isConnected) timer = setTimeout(() => check(attempt + 1), 2000);
+        }
+        void check();
       } });
   }
 
@@ -300,10 +342,12 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     return promptSetupControls(prompt, copyField('Terminal command for this project', command, true, 'Copy terminal command'));
   }
 
-  // First run and New connection share the same choices, scope and approval path.
-  function connectionForm(first = false) {
-    const types = app.remote ? [...connectionTypes, ['service', 'Background service · automatic renewal']] : connectionTypes;
-    const picker = select('client', types);
+  // Older hosted workspaces without approval receipts still pair an existing dashboard grant.
+  function connectionForm(first = false, method) {
+    const types = [['project', 'Coding project · Codex or Claude Code'], ['chatgpt', 'ChatGPT desktop'],
+      ...(app.directSetup ? agents.slice(2) : agents)];
+    if (app.remote) types.push(['service', 'Background service · automatic renewal']);
+    const picker = select('client', types, method);
     const profile = select('profileId', profileOptions(), app.profileId);
     const profileField = field('Profile', profile);
     const label = input('label', '', { maxlength: '60', placeholder: 'e.g. Work laptop' });
@@ -313,7 +357,8 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     const permission = permissionField('Permission', 'permission', 'autoSave');
     const hint = element('p', { class: 'muted', 'aria-live': 'polite' });
     const instructions = element('div', { class: 'setup-content' });
-    const fields = [field('Agent', picker), profileField, hint, instructions];
+    const fields = [method ? picker : field('Agent', picker), profileField, hint, instructions];
+    picker.hidden = Boolean(method);
     const byPrompt = () => picker.value === 'project' || picker.value === 'chatgpt';
     const skip = first && button('Skip for now', skipSetup, 'text-button');
     let submit;
@@ -330,7 +375,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
       });
       $('#setup-page').replaceChildren(form);
     } else {
-      dialog({ title: 'New agent connection', controls: fields, action: 'Create connection',
+      dialog({ title: method ? types.find(([key]) => key === method)[1] : 'Connect an agent', controls: fields, action: 'Create connection',
         submit: values => { if (!byPrompt()) return createConnection(values); } });
       submit = $('#dialog-submit');
     }
@@ -401,16 +446,17 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     if (allowDisconnect) choices.push(['off', 'Leave disconnected']);
     const permission = select(name, choices, access ?? 'write');
     const capture = element('input', { name: captureName, type: 'checkbox' });
+    const choice = element('label', { class: 'capture-choice' }, capture, 'Auto-save useful memories from short facts and preferences');
     let preferred = true;
     capture.addEventListener('change', () => { preferred = capture.checked; });
     function updateCapture() {
       capture.disabled = !['write', 'edit'].includes(permission.value);
+      choice.hidden = capture.disabled;
       capture.checked = preferred && !capture.disabled;
     }
     permission.addEventListener('change', updateCapture);
     updateCapture();
-    return element('div', {}, field(label, permission),
-      element('label', { class: 'capture-choice' }, capture, 'Auto-save useful memories'));
+    return element('div', {}, field(label, permission), choice);
   }
 
   async function createConnection({ client, profileId, permission, label, autoSave }) {
@@ -451,5 +497,5 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     } catch (error) { notice(error.message, true); }
     finally { skip.disabled = false; }
   }
-  return { clear, refresh, checkPairing, welcome: () => connectionForm(true), create };
+  return { clear, refresh, checkPairing, welcome: () => connectAgent(true), create };
 }

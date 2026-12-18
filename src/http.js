@@ -626,6 +626,7 @@ export function createApp(defaultStore, { hosted } = {}) {
       }
       if (method === 'GET' && path === '/health') return send(response, 200, { status: 'ok' });
       if (method === 'GET' && path === '/api/config') return send(response, 200, {
+        directSetup: !hosted || Boolean(hosted.remote && hosted.agentSetup),
         files: Boolean(store?.db || store?.fileStorage),
         hosted: Boolean(hosted), skills: Boolean(store?.skills), desktop: Boolean(hosted?.desktopEnabled), remote: Boolean(hosted?.remote),
       });

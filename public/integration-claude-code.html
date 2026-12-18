@@ -32,10 +32,12 @@
       </nav>
       <div class="guide-body">
         <section class="guide-section">
-          <h2 id="connect" tabindex="-1">Choose the account and profile for this project</h2>
-          <p>Start in the Claude Code session that contains the decision. Request <strong>Read and add</strong> to create a note. For an existing note you only want to retrieve, <strong>Read only</strong> is sufficient.</p>
-          <p id="handoff-setup-prompt">Help me connect Claude Code to memrize.ai using {{workspaceOrigin}}/guides/share-memory-claude-code-codex#start-in-your-agent. Ask which account and profile I want, request read and add access, and show me the link and matching code for approval. After setup, ask which decision I want to save.</p>
-          <p>Match the code shown in Claude Code to the one on the approval screen. Check the account, profile and access there. Use the MCP server named by setup for this project. If your installation offers only <strong>Copy for chat</strong>, save the decision in the workspace and paste the note into Claude Code.</p>
+          <h2 id="connect" tabindex="-1">Connect an agent</h2>
+          <p>Paste this prompt into Claude Code. It checks whether it can connect future chats on this computer or use a one-hour session. For a local workspace, use the computer running Memrize.</p>
+          <p id="handoff-setup-prompt">{{agentPrompt}}</p>
+          <p>Open the link in your usual browser. Match the code and confirm the workspace, profile and access. Choose <strong>Look up memories</strong> for recall or <strong>Look up and save memories</strong> to add notes. You can turn off auto-save before you approve.</p>
+          <p>Return to Claude Code for the verified profile and expiry. If setup paused, say “Continue setup”. Open a fresh chat if the tools need reloading. To test saving, give the agent a short preference you actually want to keep and ask it to read it back.</p>
+          <p>Without local setup, try <a href="/integrations/chatgpt">sharing a tab or using Copy for chat</a>. For a handoff, <a href="/guides/share-memory-claude-code-codex#start-in-your-agent">connect the other agent</a> to the same profile.</p>
         </section>
         <section class="guide-section">
           <h2 id="save" tabindex="-1">Save one decision and read it back</h2>
