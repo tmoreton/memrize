@@ -93,3 +93,29 @@ export function contextOutput(editable) {
   return projectOutput.extend({ projectId: id.optional(), resolvedProject: agentJsonText(120).optional(),
     clarifyProject: z.boolean().optional(), results: z.array(note).max(3) });
 }
+
+export const projectListInput = z.strictObject({
+  offset: z.int().nonnegative().default(0), limit: z.int().min(1).max(50).default(30),
+});
+export const briefInput = z.strictObject({ projectId: id, since: z.int().nonnegative().optional() });
+export const projectCreate = z.strictObject({
+  name: text(60).refine(name => projectNamePattern.test(name), 'Choose a valid project name.'),
+  aliases: z.array(text(60).refine(name => projectNamePattern.test(name), 'Choose a valid project name.')).max(5).default([]),
+  description: text(3800),
+}).refine(data => data.aliases.join(', ').length <= 120 &&
+  new Set([data.name, ...data.aliases].map(s => s.toLowerCase())).size === data.aliases.length + 1,
+  'Use distinct names and up to 120 characters of aliases.');
+const projectFields = { name: agentJsonText(120), aliases: z.array(agentJsonText(60)).max(5), count: z.int().nonnegative() };
+export const projectsOutput = z.object({
+  profile: desktopProfile, nextOffset: z.int().nullable(),
+  projects: z.array(z.object({ ...projectFields, id, description: agentJsonText(240), version: z.int().positive() })).max(50),
+});
+const briefNote = z.object({ id, title: agentJsonText(120), version: z.int().positive(), updatedAt: z.int(),
+  status: memoryStatus, source: z.enum(['user', 'agent']), preview: agentJsonText(320),
+  role: z.enum(['decision', 'next', 'conflict', 'note']) });
+export const briefOutput = z.object({
+  profile: desktopProfile, ...projectFields, projectId: id, asOf: z.int(), overview: briefNote,
+  decisions: z.array(briefNote).max(3), nextSteps: z.array(briefNote).max(3), conflicts: z.array(briefNote).max(3),
+  recent: z.array(briefNote).max(3), since: z.int().optional(), changedCount: z.int().nonnegative().optional(),
+  changed: z.array(briefNote).max(5).optional(),
+});

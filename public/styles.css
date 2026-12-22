@@ -876,3 +876,7 @@ dialog::backdrop { background: var(--overlay); }
   .capture-grid { grid-template-columns: minmax(0, 1fr); }
   .capture-provider .capture-choice { min-height: 32px; }
 }
+
+.project-member { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--control-gap); }
+.project-member .discovery-hit span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.project-member .muted { grid-column: 1 / -1; padding-block: 10px; }

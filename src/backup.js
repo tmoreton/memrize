@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { id, memoryInput, memoryStatus, profileInput, relationship, secret } from './contracts.js';
+import { hostedMembership, localMembership, membership, projectPage, currentMembership } from './project-membership.js';
 import { validGraphChanges } from './graph-storage.js';
 import { digest, token } from './security.js';
 import { stableId } from './workspace-records.js';
@@ -80,6 +81,7 @@ async function inventory(store, owner, profile, db) {
 async function exportMemories(store, profile, after) {
   const { items, next } = await store.exportPage(profile, after);
   const rows = items.slice(0, 10);
+  await projectPage(store, profile, { items: rows });
   const memories = await Promise.all(rows.map(async row => {
     const versions = await store.history(profile, row.id);
     check(versions?.[0]?.version === row.version, changed, 409);
@@ -136,8 +138,18 @@ async function restoreLinks(store, profile, items) {
   const snapshots = store.db ? store.metadataRows(profile, ids) : new Map((await store.graphRows(profile, ids)).map(m => [m.id, m]));
   check(snapshots.size === ids.length, 'A relationship refers to a missing memory.');
   const rows = new Map([...snapshots].map(([id, row]) => [id, { ...row, links: [...(row.links ?? [])] }]));
+  const assignments = new Map();
   for (const edge of edges) {
     check(edge.from !== edge.to);
+    if (edge.type === 'part_of') {
+      const member = rows.get(edge.from), project = rows.get(edge.to);
+      const key = edge.from + '#' + edge.to;
+      check(!assignments.has(key) && !await currentMembership(store, profile, member, project));
+      assignments.set(key, membership(member, project));
+      member.status ??= 'active';
+      project.status ??= 'active';
+      continue;
+    }
     for (const endpoint of [edge.from, edge.to]) {
       const row = rows.get(endpoint);
       row.status ??= 'active';
@@ -148,10 +160,12 @@ async function restoreLinks(store, profile, items) {
   const changes = [...rows.values()];
   if (!store.db) {
     check(validGraphChanges(changes, snapshots), conflict, 409);
-    return { hosted: changes.map(row => store.graphWrite(profile, row)) };
+    return { hosted: [...changes.map(row => store.graphWrite(profile, row)),
+      ...[...assignments.values()].flatMap(ref => hostedMembership(store, profile, ref))] };
   }
   return { local() {
     check(validGraphChanges(changes, store.metadataRows(profile, ids)), conflict, 409);
+    for (const ref of assignments.values()) localMembership(store, profile, ref);
     store.writeGraph(profile, changes);
   } };
 }

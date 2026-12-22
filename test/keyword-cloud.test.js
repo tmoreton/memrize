@@ -4,7 +4,9 @@ import test from 'node:test';
 import { CreateTableCommand, DeleteTableCommand, DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { BatchGetCommand, DynamoDBDocumentClient, QueryCommand, SearchVectorsCommand } from '@aws-sdk/lib-dynamodb';
 import { DynamoStore } from '../src/dynamo-store.js';
-import { changeGraph, getContext } from '../src/memory-graph.js';
+import { listProjects, projectBrief } from '../src/projects.js';
+import { projectPage } from '../src/project-membership.js';
+import { changeGraph, getContext, searchNotes } from '../src/memory-graph.js';
 
 // MEMRIZE_FILES_EMULATOR=http://127.0.0.1:5000 node --test test/keyword-cloud.test.js
 const endpoint = process.env.MEMRIZE_FILES_EMULATOR;
@@ -24,6 +26,36 @@ async function fixture(t) {
   });
   return { db, table };
 }
+
+test('hosted membership uses both indexes, validates lifetimes and restores the scoped briefing from current rows',
+  { skip: !endpoint, timeout: 30_000 }, async t => {
+    const { db, table } = await fixture(t);
+    const store = new DynamoStore(db, table, randomUUID(), async text => /overcharge|invoices/iu.test(text) ? [1, 0] : [0, 1]);
+    const now = Date.now();
+    const { id } = await store.createProfile(store.userId, 'Projects', now);
+    const save = (title, body) => store.createMemory(id, { title, body, kind: 'Fact' }, 'user', 'QA', now);
+    const project = await save('Project · Harbor', 'Aliases · Bay ·\nPayments');
+    const projectId = project.id;
+    const change = (from, action) => changeGraph(store, id, from, { action, type: 'part_of', from, to: projectId });
+    for (let i = 0; i < 25; i++) assert.ok((await change((await save('Window ' + i, 'Tuesday')).id, 'link')).ok);
+    const item = await save('Decision · Retries', 'Duplicate invoices blocked');
+    await save('Unrelated', 'Duplicate invoices outside the project');
+    assert.ok((await change(item.id, 'link')).ok);
+    const entry = (await listProjects(store, id)).projects[0];
+    assert.equal(entry.count, 26);
+    assert.deepEqual(entry.aliases, ['Bay']);
+    assert.equal((await getContext(store, id, { projectName: 'Bay' })).projectId, projectId);
+    const parents = async () => (await projectPage(store, id, { items: [{ id: item.id }] }, { parentsOnly: true })).items[0].links;
+    assert.equal((await parents())[0].to, projectId);
+    const query = 'How did the overcharge happen?';
+    assert.deepEqual((await searchNotes(store, id, { projectId, query, limit: 2 })).results.map(row => row.id), [item.id]);
+    const brief = await projectBrief(store, id, { projectId });
+    assert.equal(brief.decisions[0].id, item.id);
+    assert.ok((await change(item.id, 'unlink')).ok);
+    assert.equal(await parents(), undefined);
+    assert.equal((await projectBrief(store, id, { projectId })).count, 25);
+    assert.deepEqual((await searchNotes(store, id, { projectId, query, limit: 2 })).results, []);
+  });
 
 test('hosted session prompts recheck project membership and current values between switches',
   { skip: !endpoint, timeout: 30_000 }, async t => {

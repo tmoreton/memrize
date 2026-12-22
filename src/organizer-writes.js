@@ -1,4 +1,5 @@
 import { FileError } from './file-storage.js';
+import { inlineRow, localMembership, hostedMembership } from './project-membership.js';
 import { validGraphChanges } from './graph-storage.js';
 import { changeGraph } from './memory-graph.js';
 import { forgottenKey, historyId } from './organizer-rules.js';
@@ -11,10 +12,13 @@ export const revision = ({ id, version, createdAt, graphVersion = 0 }) => ({ id,
 export function organizerWrites(store, profile, rows) {
   const index = new Map(rows.map(row => [row.id, row]));
   const added = new Set(), dirty = new Set();
+  const assignments = [];
   const working = {
-    memory: (_, id) => index.get(id),
-    updateGraph(_, changes) {
+    assign: true,
+    memory: (_, id) => inlineRow(index.get(id)),
+    updateGraph(_, changes, auth, assignment) {
       if (changes.some(c => !dirty.has(c.id) && dirty.size >= 20)) return false;
+      if (assignment) assignments.push(assignment.ref);
       for (const change of changes) {
         Object.assign(index.get(change.id), change);
         dirty.add(change.id);
@@ -23,6 +27,8 @@ export function organizerWrites(store, profile, rows) {
     },
   };
   async function link(from, to, type) {
+    if (type === 'part_of' && (from.links?.some(e => e.type === type && e.to === to.id) ||
+        assignments.some(ref => ref.from === from.id && ref.to === to.id))) return false;
     const result = await changeGraph(working, profile, from.id, { action: 'link', from: from.id, to: to.id, type });
     return Boolean(result.ok && !result.unchanged);
   }
@@ -39,7 +45,7 @@ export function organizerWrites(store, profile, rows) {
     added.add(id);
     return row;
   }
-  const updated = () => [...dirty].map(id => index.get(id));
+  const updated = () => [...dirty].map(id => inlineRow(index.get(id)));
   function committed(row) {
     return { ...revision(row), graphVersion: (row.graphVersion ?? 0) + Number(dirty.has(row.id)) };
   }
@@ -56,10 +62,11 @@ export function organizerWrites(store, profile, rows) {
         }
         if (!dirty.size) return;
         if (!validGraphChanges(updated(), store.metadataRows(profile, dirty))) throw stale();
+        for (const ref of assignments) localMembership(store, profile, ref);
         store.writeGraph(profile, updated());
       },
     };
-    const hosted = [];
+    const hosted = assignments.flatMap(ref => hostedMembership(store, profile, ref));
     for (const id of added) {
       const row = index.get(id);
       const prefix = 'LIBRARY#' + profile + '#';

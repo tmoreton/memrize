@@ -172,7 +172,7 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   const personalAgent = await connect(base, personalGrant.token, 'personal');
   t.after(() => Promise.all([laptop.close(), desktop.close(), personalAgent.close()]));
   assert.deepEqual((await laptop.listTools()).tools.map(tool => tool.name).sort(),
-    ['get_context', 'get_memory', 'get_project_context', 'get_related_memories', 'get_skill', 'list_skills', 'prepare_handoff', 'search_memory']);
+    ['get_context', 'get_memory', 'get_project_brief', 'get_project_context', 'get_related_memories', 'get_skill', 'list_projects', 'list_skills', 'prepare_handoff', 'search_memory']);
   const skill = { name: 'workflow', files: [{ path: 'SKILL.md', data: Buffer.from('---\nname: workflow\ndescription: Test a workflow.\n---\nQA workflow').toString('base64') }] };
   const skillPath = '/profiles/' + work.id + '/skills';
   const pin = await api(skillPath, { ...owner, method: 'POST', body: skill });

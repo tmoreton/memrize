@@ -20,14 +20,17 @@ import { agentClientNames, validSessionMode } from '../public/setup.js';
 import { servePublicPage } from './public-pages.js';
 import { siteOrigin } from './public-metadata.js';
 import { importMarkdownNote, markdownNoteInput } from './markdown-import.js';
-import { changeGraph, importGraph, projectContext, relatedMemories } from './memory-graph.js';
+import { listProjects, projectBrief } from './projects.js';
+import { captureId, projectSubject } from './auto-save.js';
+import { projectPage } from './project-membership.js';
+import { changeGraph, importGraph, namedProject, projectContext, relatedMemories, searchNotes } from './memory-graph.js';
 import { EmailLinkError } from './email-links.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { email, password, secret, id, query, kind, profileInput, memoryInput, editInput, grantInput,
   desktopMemory, desktopSearch, desktopProfile, searchInput, remoteConnectionInput,
-  graphAction, graphImport, neighborhood, projectOutput, relatedOutput } from './contracts.js';
+  projectCreate, graphAction, graphImport, neighborhood, projectOutput, relatedOutput } from './contracts.js';
 import { LOCAL_HOST } from './local-config.js';
 import { token, digest, verifyPassword, hashPassword, browserToken, agentToken, sessionCookie,
   SESSION_SECONDS, INVITE_MS, GRANT_MS } from './security.js';
@@ -59,7 +62,7 @@ const assets = new Map([
     'discovery', 'email-link', 'files', 'guide-handoff', 'handoff', 'history-archive', 'history-plan',
     'history-read', 'history-review', 'history-ui', 'landing', 'map-layout', 'map-overview', 'memory-demo', 'memory-graph', 'memory-map',
     'memory-network', 'memory-text', 'review-index', 'setup', 'site-tools', 'skill-bundle', 'sources', 'teams',
-    'organizer', 'profile-overview', 'profiles', 'ui',
+    'organizer', 'profile-overview', 'profiles', 'projects', 'ui',
   ]),
   ...staticFiles('css', 'text/css', [
     'account', 'guides', 'history', 'landing', 'public-site', 'styles', 'teams',
@@ -826,6 +829,35 @@ export function createApp(defaultStore, { hosted } = {}) {
           const change = method === 'PATCH' ? parse(captureChange, await readJson(request)) : undefined;
           return send(response, 200, await ownerCapture(store, user.id, profileId, connectionId, change));
         }
+        if (parts[3] === 'projects' && parts.length === 4 && method === 'POST') {
+          assert(request.headers.origin === origin, 403, 'Create a project from the workspace.');
+          const { name, aliases, description } = parse(projectCreate, await readJson(request));
+          for (const label of [name, ...aliases]) {
+            assert(await namedProject(store, profileId, label) === undefined,
+              409, 'A project already uses this name or alias.');
+          }
+          const projectId = captureId(profileId, { subject: projectSubject(name) });
+          assert(!await store.memory(profileId, projectId), 409, 'This name is already in use. Check archived projects.');
+          const body = (aliases.length ? 'Aliases · ' + aliases.join(', ') + ' ·\n' : '') + description;
+          const memory = await store.createMemory(profileId, { title: 'Project · ' + name, kind: 'Fact', body },
+            'user', user.email, now, projectId);
+          assert(memory, 409, 'This project was just created. Refresh the project list.');
+          await recordActivity(store, profileId, { action: 'memory.created', resourceId: projectId });
+          return send(response, 201, { projectId });
+        }
+        if (parts[3] === 'projects' && method === 'GET' && [4, 5].includes(parts.length)) {
+          const offset = parse(z.coerce.number().int().nonnegative(), url.searchParams.get('offset') ?? 0);
+          if (parts.length === 4) return send(response, 200, await listProjects(store, profileId, { offset }));
+          const projectId = parse(id, parts[4]);
+          if (url.searchParams.has('query')) {
+            const term = parse(query, url.searchParams.get('query'));
+            return send(response, 200, await searchNotes(store, profileId, { projectId, query: term, limit: 20 }));
+          }
+          const since = url.searchParams.has('since') ? parse(z.coerce.number().int().nonnegative(), url.searchParams.get('since')) : undefined;
+          const brief = await projectBrief(store, profileId, { projectId, since, offset }, true);
+          assert(brief, 404, 'This project is unavailable.');
+          return send(response, 200, brief);
+        }
         if (parts.length === 4 && parts[3] === 'overview' && method === 'GET') {
           return send(response, 200, await readOverview(store, profileId));
         }
@@ -1012,11 +1044,11 @@ export function createApp(defaultStore, { hosted } = {}) {
         }
         if (parts[3] === 'graph' && parts.length === 4 && method === 'GET') {
           const cursor = url.searchParams.get('after');
-          return send(response, 200, await store.graphPage(profileId, cursor && parse(id, cursor)));
+          return send(response, 200, await projectPage(store, profileId, await store.graphPage(profileId, cursor && parse(id, cursor))));
         }
         if (parts[3] === 'export' && parts.length === 4 && method === 'GET') {
           const cursor = url.searchParams.get('after');
-          return send(response, 200, await store.exportPage(profileId, cursor && parse(id, cursor)));
+          return send(response, 200, await projectPage(store, profileId, await store.exportPage(profileId, cursor && parse(id, cursor))));
         }
         if (parts[3] === 'connections' && parts.length === 4 && method === 'POST') {
           const input = parse(grantInput, await readJson(request));
@@ -1032,6 +1064,7 @@ export function createApp(defaultStore, { hosted } = {}) {
             const options = queryOptions(url);
             const includeLinks = !siteRead && url.searchParams.get('links') === '1';
             const page = await store.listMemories(profileId, { ...options, includeEditor: true, includeLinks });
+            if (includeLinks) await projectPage(store, profileId, page);
             const found = siteRead && options.query && sampleResult(page.items);
             if (siteRead) await recordResults(store, 'chatgpt', profileId, page.items, found);
             return send(response, 200, page);

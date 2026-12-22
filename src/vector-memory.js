@@ -21,6 +21,7 @@ function projection(...extra) {
   return { ProjectionExpression: Object.keys(names).join(', '), ExpressionAttributeNames: names };
 }
 
+const lifetime = { ProjectionExpression: 'pk, sk, #id, #created', ExpressionAttributeNames: { '#id': 'id', '#created': 'createdAt' } };
 const currentNote = projection();
 const vectorCandidate = projection('embedding');
 
@@ -44,11 +45,11 @@ export function timelineItem(pk, profile, row) {
     kind: row.kind, version: row.version, ...(row.body != null && { kw1: keywordBytes(row), kwVersion: 2 }) };
 }
 
-export async function loadRows(store, profile, keys, { includeEmbedding = false } = {}) {
+export async function loadRows(store, profile, keys, { includeEmbedding = false, lifetimeOnly = false } = {}) {
   const prefix = 'MEMORY#' + profile + '#';
   const unique = [...new Set(keys.filter(sk => typeof sk === 'string' && sk.startsWith(prefix)))];
   const rows = new Map();
-  const fields = includeEmbedding ? vectorCandidate : currentNote;
+  const fields = lifetimeOnly ? lifetime : includeEmbedding ? vectorCandidate : currentNote;
   for (let start = 0; start < unique.length; start += batchSize) {
     let pending = unique.slice(start, start + batchSize).map(sk => store.key(sk));
     let stalls = 0;

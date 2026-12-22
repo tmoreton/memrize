@@ -34,6 +34,10 @@ The [hook](../public/project.py) stores the first project and a bounded history 
 
 For an explicit return, the hook can restore a suspended task. An ordinary detour suspends implicit follow-ups. If a reference is ambiguous, name the project and the subject together. Recovery after a compaction requires the client to keep the same session ID. A new conversation can resume a project by name. See [agent setup and privacy](agents.md) for details.
 
+### What changed since the last briefing
+
+When a resume request resolves to one project, updated hooks can call `get_project_brief` with that project's ID and a previous timestamp. The hook includes a bounded list of citations alongside the ordinary excerpts. The timestamp can carry across sessions for the same checkout, profile and connection. It never selects a project by itself. Browser briefings keep a separate timestamp on each device. These summaries use the current note revisions and memberships, so a removed member drops out.
+
 ## Model answers
 
 We replayed the 108 turns with Qwen3 1.7B in text mode on local Ollama 0.24.0, model digest prefix `8f68893c685c`. The model received the session guidance, hook outputs, requests and its own replies. It could neither see the answer key nor call tools. We used temperature zero, seed 42, thinking disabled and a 32,768-token window. The full session peaked at 16,360 input tokens. The history-limited run kept two prior exchanges and peaked at 646 tokens.

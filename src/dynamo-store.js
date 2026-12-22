@@ -1,3 +1,4 @@
+import { hostedMembership, joinedRows, membership, memberships } from './project-membership.js';
 import { embeddingText } from './mail-recall.js';
 import { profileGuards } from './profiles.js';
 import { projectLookup } from './memory-graph.js';
@@ -6,7 +7,7 @@ import { forgottenKey } from './organizer-rules.js';
 import { keywordMatches, keywordRevision } from './keyword-index.js';
 import { recordReceipt } from './read-history.js';
 import { embeddings, listVectorMemories, loadRows, suggestVectorMemories, timelineItem, timelineKey } from './vector-memory.js';
-import { availableCaptureId, candidate, captureId, newConnectionAutoSave, priorCapture, projectAnchor, projectSubject, retiredCapture } from './auto-save.js';
+import { availableCaptureId, candidate, captureId, newConnectionAutoSave, priorCapture, ownerProject, projectAnchor, projectSubject, retiredCapture } from './auto-save.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { GetCommand, PutCommand, QueryCommand, UpdateCommand, TransactWriteCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
@@ -453,11 +454,12 @@ export class DynamoStore {
         }
         if (project && project !== 'start') {
           const starts = await this.captureCandidates(profileId, projectSubject(entry.projectName));
-          const anchor = starts && projectAnchor(profileId, entry, starts);
+          const anchor = starts && (projectAnchor(profileId, entry, starts) ??
+            (!starts.length && ownerProject(profileId, entry, await this.memory(profileId, named, true))));
           if (!anchor || anchor.id !== named) return finish({ status: 'skipped' });
-          const edge = { from: id, to: anchor.id, type: 'part_of' };
-          Object.assign(put.Put.Item, { graphVersion: 1, links: [edge] });
-          writes.push(this.graphWrite(profileId, { ...anchor, status: anchor.status ?? 'active', links: [...(anchor.links ?? []), edge] }));
+          put.Put.Item.graphVersion = 1;
+          writes.push(...hostedMembership(this, profileId, membership(put.Put.Item, anchor, now)),
+            this.graphWrite(profileId, { ...anchor, status: anchor.status ?? 'active', links: anchor.links ?? [] }));
           // A previously archived start must not be restored under us.
           for (const row of starts) if (row.id !== anchor.id) writes.push({ ConditionCheck: {
             TableName: this.table, Key: this.key(memoryKey(profileId, row.id)), ...revisionCheck(row),
@@ -523,17 +525,18 @@ export class DynamoStore {
     return suggestVectorMemories(this, profileId, id);
   }
 
-  async graphPage(profileId, after) {
+  async graphPage(profileId, after, includeCreated = false) {
     const { Items, LastEvaluatedKey } = await this.client.send(new QueryCommand({
       TableName: this.table, ConsistentRead: true, Limit: graphPageSize,
       KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
       ExpressionAttributeValues: { ':pk': this.pk, ':prefix': memoryPrefix(profileId) },
-      ProjectionExpression: '#id, #title, #kind, #updatedAt, #status, #links, #source, #label, #version',
+      ProjectionExpression: '#id, #title, #kind, #updatedAt, #status, #links, #source, #label, #version' + (includeCreated ? ', #created' : ''),
       ExpressionAttributeNames: { '#id': 'id', '#title': 'title', '#kind': 'kind', '#updatedAt': 'updatedAt',
-        '#status': 'status', '#links': 'links', '#source': 'source', '#label': 'sourceLabel', '#version': 'version' },
+        '#status': 'status', '#links': 'links', '#source': 'source', '#label': 'sourceLabel', '#version': 'version',
+        ...(includeCreated && { '#created': 'createdAt' }) },
       ...(after ? { ExclusiveStartKey: this.key(memoryKey(profileId, after)) } : {}),
     }));
-    return { items: (Items ?? []).map(graphNode), next: LastEvaluatedKey?.sk.slice(memoryPrefix(profileId).length) ?? null };
+    return { items: (Items ?? []).map(row => graphNode(row, includeCreated)), next: LastEvaluatedKey?.sk.slice(memoryPrefix(profileId).length) ?? null };
   }
 
   async exportPage(profileId, after) {
@@ -549,9 +552,17 @@ export class DynamoStore {
 
   async memory(profileId, id, includeEditor = false) { return visibleMemory(await this.read(memoryKey(profileId, id)), includeEditor); }
 
-  async graphRows(profileId, ids) {
+  async memoryLifetimes(profileId, ids) {
+    const rows = await loadRows(this, profileId, ids.map(id => memoryKey(profileId, id)), { lifetimeOnly: true });
+    return new Map([...rows.values()].map(row => [row.id, row]));
+  }
+
+  async graphRows(profileId, ids, vectors) {
     const keys = [...new Set(ids)].map(id => memoryKey(profileId, id));
-    const rows = await loadRows(this, profileId, keys);
+    const rows = await loadRows(this, profileId, keys, { includeEmbedding: Boolean(vectors) });
+    if (vectors) for (const row of rows.values()) {
+      if (row.embedding?.length) vectors.set(row.id, row.embedding);
+    }
     return keys.map(key => visibleMemory(rows.get(key), true)).filter(Boolean);
   }
 
@@ -564,12 +575,13 @@ export class DynamoStore {
         ':next': (row.graphVersion ?? 0) + 1 } } };
   }
 
-  async updateGraph(profileId, changes, auth) {
+  async updateGraph(profileId, changes, auth, assignment) {
     const connection = auth?.connection;
     if (auth && (connection?.permission !== 'edit' || connection.profileId !== profileId)) return false;
     const rows = await this.graphRows(profileId, changes.map(row => row.id));
     if (!validGraphChanges(changes, new Map(rows.map(row => [row.id, row])))) return false;
     const writes = changes.map(row => this.graphWrite(profileId, row));
+    if (assignment) writes.push(...hostedMembership(this, profileId, assignment.ref, assignment.remove));
     if (connection) writes.push(this.connectionCheck(connection));
     return this.transact(writes);
   }
@@ -608,13 +620,14 @@ export class DynamoStore {
       ExpressionAttributeNames: { '#kind': 'kind', '#title': 'title', '#body': 'body' } });
   }
 
-  organizerRows(profileId) {
+  async organizerRows(profileId) {
     const fields = ['id', 'title', 'body', 'kind', 'source', 'sourceLabel', 'createdAt', 'updatedAt',
       'version', 'status', 'links', 'graphVersion'];
-    return this.readPrefix(memoryPrefix(profileId), {
+    const rows = await this.readPrefix(memoryPrefix(profileId), {
       ProjectionExpression: fields.map(f => '#' + f).join(', '),
       ExpressionAttributeNames: Object.fromEntries(fields.map(f => ['#' + f, f])),
     });
+    return joinedRows(rows, await memberships(this, profileId));
   }
 
   async importMapping(profileId, items) {
@@ -676,8 +689,7 @@ export class DynamoStore {
     return null;
   }
 
-  async createMemory(profileId, input, source, sourceLabel, now) {
-    const id = randomUUID();
+  async createMemory(profileId, input, source, sourceLabel, now, id = randomUUID()) {
     const memory = { ...input, id, source, sourceLabel, createdAt: now, updatedAt: now, version: 1 };
     return (await this.transact([this.put(memoryKey(profileId, id), memory)])) ? memory : null;
   }

@@ -266,7 +266,11 @@ test('project approval installs both native hook configurations and scopes actua
   const resume = () => hook('codex', 'Resume Mariner', repo, session);
   const ask = (prompt = follow) => hook('codex', prompt, repo, session);
   const existing = new Set(await readdir(markerDir));
-  assert.match(await resume(), /Mariner/u);
+  const firstBrief = await resume();
+  assert.match(firstBrief, /Mariner/u);
+  assert.match(firstBrief, /"briefing"/u);
+  assert.match(firstBrief, /"nextSteps"/u);
+  assert.doesNotMatch(firstBrief, /"changedCount"/u);
   assert.match(await ask(), /Yolanda/u);
   const sessionFile = join(markerDir, (await readdir(markerDir)).find(name => !existing.has(name)));
   assert.equal((await stat(sessionFile)).mode & 0o077, 0);
@@ -284,6 +288,10 @@ test('project approval installs both native hook configurations and scopes actua
   for (const source of ['compact', 'resume']) {
     const restored = await startEvent(source);
     assert.match(restored, /Publish timetables/u);
+    const brief = JSON.parse(restored.slice(restored.indexOf('{'))).briefing;
+    assert.equal(brief.projectId, anchor.id);
+    assert.equal(brief.nextSteps[0].version, 2);
+    assert.equal(brief.changedCount, source === 'compact' ? 1 : 0);
     assert.doesNotMatch(restored, /Confirm routes|Yolanda/u);
     assert.doesNotMatch(await startEvent(source, 'different'), /Mariner|timetables/u);
   }

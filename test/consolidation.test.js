@@ -1,3 +1,4 @@
+import { projectPage } from '../src/project-membership.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -348,7 +349,7 @@ for (const cloud of [false, true]) test('organizer works across capture, graph, 
   assert.equal(first.lastRun.duplicates, 1);
   assert.equal(first.lastRun.linked, 1);
   assert.equal(first.recent.length, 4);
-  const highlights = mapOverview((await store.graphPage(id)).items);
+  const highlights = mapOverview((await projectPage(store, id, await store.graphPage(id))).items);
   assert.deepEqual(highlights.rows.map(r => r.title).sort(), ['Database · SQLite for Orchard', 'Name · Avery', 'Project · Orchard', 'Theme · dark mode']);
   const project = highlights.rows.find(row => row.title === 'Project · Orchard');
   const decision = highlights.rows.find(row => row.kind === 'Workflow');
@@ -734,7 +735,7 @@ for (const cloud of [false, true]) test('profile analysis is scoped, reversible,
   await assert.rejects(manage(confirm), { status: 409 });
   const second = await overview();
   assert.equal(second.edges[0].confirmed, true);
-  assert.equal((await store.graphPage(id)).items.filter(e => e.links?.length).length, 2);
+  assert.equal((await projectPage(store, id, await store.graphPage(id))).items.filter(e => e.links?.length).length, 2);
   assert.equal(second.edges[0].to, orchard.id);
   await manage({ action: 'dismiss', id: first.entities.find(e => e.provisional).id });
   assert.equal((await overview()).entities.length, 2);

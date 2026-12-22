@@ -102,6 +102,10 @@ Reopen an existing note to verify the update. Both setups expose the workspace o
 
 Choose a profile and select **New memory**. If prompted to connect an agent first, choose **Skip for now**. Use **Copy for chat** to share just one note. Change a memory’s status next to its title. Open **More actions (…)** for links, the graph, version history and recall tests.
 
+Open **Projects → New project** to give a project a name, a description and optional aliases. Choose **Add memories** to attach existing notes. You can group more than 24 notes and search within that project. Titles starting with `Decision ·` or `Next step ·` appear in the corresponding briefing sections. Reopen the briefing to see additions and edits since your last visit.
+
+Try “Resume Project Atlas” in a linked coding agent. [Refresh project setup](docs/agents.md#share-a-git-project-between-codex-and-claude-code) for existing checkouts to enable automatic briefings.
+
 | View | What you can do |
 | --- | --- |
 | Graph | Focus on a topic in **Highlights**. Choose **All items** to pan across notes, files and conversations or open a point to edit or link a note. |

@@ -9,6 +9,7 @@ import { sourceDialog } from './sources.js';
 import { skillRows, skillFromText, skillFromFolder, encodeSkillText, decodeSkillFile } from './skill-bundle.js';
 import { markdownPath, sameCaption, splitSources, titleFromBody } from './memory-text.js';
 import { statuses, memoryGraph, profileExport, planImport, importRelationships } from './memory-graph.js';
+import { openProjects } from './projects.js';
 import { memoryMap } from './memory-map.js';
 import { mapOverview, mapSources } from './map-overview.js';
 import { profileOverview } from './profile-overview.js';
@@ -1298,6 +1299,7 @@ function refreshOrganizer() {
 function organize(focusId) {
   return organizerDialog({ ...tools, dateLong, loadMemory, refresh: refreshOrganizer, focusId });
 }
+$('#projects').addEventListener('click', () => openProjects({ ...tools, loadMemory, refreshList }));
 $('#organizer').addEventListener('click', () => organize());
 $('#review-links').addEventListener('click', () => discover.review());
 $('#memory-health').addEventListener('click', () => discover.review(true));

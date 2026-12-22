@@ -9,6 +9,7 @@ import { Store } from '../src/store.js';
 import { backupRoute } from '../src/backup.js';
 import { createApp } from '../src/http.js';
 import { digest, token } from '../src/security.js';
+import { listProjects } from '../src/projects.js';
 import { changeGraph } from '../src/memory-graph.js';
 import { LocalSkills } from '../src/skills.js';
 import { library, chunkBytes } from '../src/files.js';
@@ -50,6 +51,24 @@ async function fixture(t) {
 const input = title => ({ title, body: title + ' details', kind: 'Workflow' });
 const base64 = text => Buffer.from(text).toString('base64');
 const route = profile => '/profiles/' + profile.id + '/backup';
+
+test('portable backup remaps project membership beyond the ordinary graph limit', async t => {
+  const { api, profile, other, store } = await fixture(t);
+  const project = store.createMemory(profile.id, input('Project · Archive'), 'user', 'Test', 1);
+  for (let i = 0; i < 30; i++) {
+    const member = store.createMemory(profile.id, input('Item ' + i), 'user', 'Test', 2 + i);
+    const edge = { action: 'link', type: 'part_of', from: member.id, to: project.id };
+    assert.ok((await changeGraph(store, profile.id, member.id, edge)).ok);
+  }
+  const archive = await createBackup(api, profile);
+  const preview = await inspectBackup(api, other, archive);
+  assert.equal(preview.counts.links, 30);
+  const target = await preview.restore('Project restore');
+  const { projects } = await listProjects(store, target.id);
+  assert.equal(projects.length, 1);
+  assert.notEqual(projects[0].id, project.id);
+  assert.equal(projects[0].count, 30);
+});
 
 test('portable profile round trip keeps history, statuses, links, file revisions, conversations and skills private', async t => {
   const { api, profile, user, store, other } = await fixture(t);

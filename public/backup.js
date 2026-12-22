@@ -116,7 +116,7 @@ function ledger() {
         for (const edge of page.items) {
           const from = memories.get(edge.from), to = memories.get(edge.to);
           check(from && to && from !== to && !edges.has(edgeKey(edge)));
-          check(++from.degree <= 24 && ++to.degree <= 24);
+          if (edge.type !== 'part_of') check(++from.degree <= 24 && ++to.degree <= 24);
           edges.add(edgeKey(edge));
           counts.links++;
         }

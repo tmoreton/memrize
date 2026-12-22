@@ -17,9 +17,10 @@ export function graphLinks(links = []) {
   return links.map(({ from, to, type }) => ({ from, to, type }));
 }
 
-export function graphNode(row) {
+export function graphNode(row, includeCreated = false) {
   const { id, title, kind, updatedAt, status = 'active', links } = row;
   return { id, title, kind, status, updatedAt, links: graphLinks(links),
+    ...(includeCreated && { createdAt: row.createdAt }),
     ...(isSyncedHistory(row) && { synced: true }) };
 }
 

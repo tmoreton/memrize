@@ -203,7 +203,7 @@ for (const path of ['/email-wordmark.png', '/recall-receipt.png', '/social-previ
   assert.equal(Buffer.from(await image.arrayBuffer()).subarray(0, 8).toString('hex'), '89504e470d0a1a0a', path);
 }
 for (const path of ['/memory-network.js', '/memory-map.js', '/map-layout.js', '/files.js',
-  '/profiles.js', '/review-index.js', '/discovery.js', '/backup.js', '/sources.js']) {
+  '/profiles.js', '/projects.js', '/review-index.js', '/discovery.js', '/backup.js', '/sources.js']) {
   assert.match((await check(path, 200)).headers.get('content-type'), /^text\/javascript\b/u, path);
 }
 assert.match((await check('/analytics.js', 200)).headers.get('content-type'), /^text\/javascript\b/u);

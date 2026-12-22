@@ -354,7 +354,7 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   assert.equal((await request(devicePath, { ...approve, body: { ...approve.body, deadline: 1 } })).status, 410);
   assert.equal((await request(devicePath, approve)).status, 204);
   assert.equal((await request(devicePath, approve)).status, 204);
-  assert.deepEqual((await deviceTools(deviceKey)).data.result.tools.map(t => t.name), ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', 'get_context']);
+  assert.deepEqual((await deviceTools(deviceKey)).data.result.tools.map(t => t.name), ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', 'get_context', 'list_projects', 'get_project_brief']);
   assert.equal((await deviceTools(deviceKey.replace(user.id, other.id))).status, 403);
   const personalConnection = await add('Home Claude', personal);
   assert.notEqual(workConnection.key, personalConnection.key);
@@ -391,7 +391,7 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   });
   assert.equal(lookup.status, 200);
   assert.equal(lookup.data.result.structuredContent.profile.id, tokenGrant.data.connection.profileId);
-  assert.deepEqual(tokenTools.data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', 'get_context', 'auto_save_memory', 'remember', 'ingest_memory', 'get_save_status', 'edit_memory', 'link_memories', 'supersede_memory']);
+  assert.deepEqual(tokenTools.data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', 'get_context', 'list_projects', 'get_project_brief', 'auto_save_memory', 'remember', 'ingest_memory', 'get_save_status', 'edit_memory', 'link_memories', 'supersede_memory']);
   assert.equal((await call(`mz_${user.id}.${workConnection.key}`)).status, 403);
   assert.equal((await call(tokenGrant.data.key.replace(user.id, other.id))).status, 403);
   assert.equal((await request(`${path}/${tokenGrant.data.connection.id}`, { browser, method: 'DELETE' })).status, 204);
@@ -421,7 +421,7 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   assert.match(initialize.data.result.instructions, /read-only/u);
   assert.doesNotMatch(initialize.data.result.instructions, /remember|edit_memory|search_workspace/u);
   const tools = await rpc(workConnection.key, 'tools/list', {});
-  assert.deepEqual(tools.data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', 'get_context']);
+  assert.deepEqual(tools.data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', 'get_context', 'list_projects', 'get_project_brief']);
   const search = key => rpc(key, 'tools/call', { name: 'search_memory', arguments: { query: 'example' } });
   assert.deepEqual((await search(workConnection.key)).data.result.structuredContent.results,
     [{ id: workNote, title: 'Work example', kind: 'Note', preview: 'Example note' }]);
@@ -610,7 +610,7 @@ test('confidential service grants exchange a distinct secret for scoped, indepen
   assert.equal(first.data.refresh_token, undefined);
   assert.deepEqual(first.data.connection, { profileId: work, id, permission: 'read', autoSave: false, expiresAt: connection.expiresAt });
   assert.equal((await exchange(access.replace('mza_', 'mzc_'))).status, 401);
-  assert.deepEqual((await tools(access)).data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', 'get_context']);
+  assert.deepEqual((await tools(access)).data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', 'get_context', 'list_projects', 'get_project_brief']);
   const lookup = memoryId => request('/mcp', { method: 'POST', token: access, body: {
     jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_memory', arguments: { id: memoryId } } } });
   assert.equal((await lookup(workNote)).data.result.structuredContent.memory.id, workNote);

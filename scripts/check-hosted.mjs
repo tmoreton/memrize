@@ -116,7 +116,8 @@ try {
   }
   const seededAt = Date.now();
   const config = await api('/config');
-  const readerTools = ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', 'get_context', ...(config.skills ? ['list_skills', 'get_skill'] : [])];
+  const readerTools = ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', 'get_context',
+    'list_projects', 'get_project_brief', ...(config.skills ? ['list_skills', 'get_skill'] : [])];
   assert.deepEqual((await reader.listTools()).tools.map(t => t.name).sort(), readerTools.sort());
   const input = { title: 'My dogs name is Jack', body: 'Initial content.', kind: 'Fact' };
   const added = await writer.callTool({ name: 'remember', arguments: input });
@@ -402,6 +403,29 @@ try {
   indexTestNotes.delete(manual.id);
   assert.deepEqual(await browserCapture(importedInput.body), { status: 'duplicate', id: imported.id });
   console.log('Verified auto-save after manual save, import, subject-changing edit and delete through the hosted API and MCP.');
+  {
+    const { projectId } = await api(path + '/projects', 'POST',
+      { name: 'Harbor', aliases: ['Seaport'], description: 'QA shipping plans' });
+    cleanup.push(() => api(path + '/memories/' + projectId, 'DELETE'));
+    const { memory } = await api(path + '/memories', 'POST',
+      { title: 'Decision · Shipping', kind: 'Fact', body: 'OPS-355 ships from Dover.' });
+    cleanup.push(() => api(path + '/memories/' + memory.id, 'DELETE'));
+    await api(path + '/memories/' + memory.id + '/related', 'POST',
+      { action: 'link', type: 'part_of', from: memory.id, to: projectId });
+    const readProject = async (name, args) => (await writer.callTool({ name, arguments: args })).structuredContent;
+    assert.equal((await readProject('list_projects', {})).projects.find(p => p.id === projectId)?.count, 1);
+    assert.equal((await readProject('get_context', { projectName: 'Seaport' })).projectId, projectId);
+    const brief = await readProject('get_project_brief', { projectId });
+    assert.equal(brief.decisions[0].id, memory.id);
+    assert.equal((await readProject('search_memory', { projectId, query: 'OPS-355' })).results[0].id, memory.id);
+    await api(path + '/memories/' + memory.id, 'PATCH',
+      { title: memory.title, kind: memory.kind, version: memory.version, body: 'OPS-355 ships from Hull.' });
+    const update = await api(path + '/projects/' + projectId + '?since=' + brief.asOf);
+    assert.equal(update.changedCount, 1);
+    assert.equal(update.changed[0].version, memory.version + 1);
+    assert.ok((await other.callTool({ name: 'get_project_brief', arguments: { projectId } })).isError);
+    console.log('Verified project membership, alias resolution, scoped search, briefing revisions and profile isolation.');
+  }
   console.log('Live Cognito login, cross-agent question recall, profile isolation, sample verification, edit attribution, grouped project approval, idempotent decision capture, package-manager recall, export and revocation passed.');
 } finally {
   try {

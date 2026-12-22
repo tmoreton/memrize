@@ -110,6 +110,15 @@ export function priorCapture(entry, rows, stableId, inspect) {
   return duplicate;
 }
 
+// An owner-created project has the same canonical ID as its named capture.
+// An alias is useful for reading but cannot silently redirect a write.
+export function ownerProject(profile, entry, row) {
+  if (row?.source !== 'user' || !['active', 'pinned'].includes(row.status ?? 'active')) return null;
+  const name = entry.projectName;
+  return row.id === captureId(profile, { subject: projectSubject(name) }) &&
+    row.title.toLowerCase() === 'project · ' + name.toLowerCase() ? row : null;
+}
+
 // A matching name alone cannot authorize a graph change. Only the canonical
 // start can own new members, and a second current start makes it ambiguous.
 export function projectAnchor(profileId, entry, rows) {
@@ -121,8 +130,16 @@ export function projectAnchor(profileId, entry, rows) {
     const start = candidate(row.body);
     if (start?.subject !== subject) continue;
     if (row.id !== id || start.projectType !== 'start' || row.title !== start.input.title ||
-        !['active', 'pinned'].includes(row.status ?? 'active') || row.links?.length >= 24) return null;
+        !['active', 'pinned'].includes(row.status ?? 'active')) return null;
     anchor = row;
   }
   return anchor;
 }
+
+export const projectAliases = row => {
+  // Keep these names portable across JSON and profile backup. Only an explicit
+  // header on an owner-created project can name it. Aliases never authorize saves.
+  if (row.source !== 'user' || !row.title.startsWith('Project · ')) return [];
+  const names = /^Aliases · ([^\n·]{1,120}) ·/u.exec(row.body ?? row.preview ?? '')?.[1].split(', ') ?? [];
+  return names.length <= 5 && names.every(name => projectNamePattern.test(name)) ? names : [];
+};

@@ -1,5 +1,7 @@
+import { records } from './file-storage.js';
+import { joinedRows, localMembership, membership } from './project-membership.js';
 import { migrateLocalNotes } from './local-migration.js';
-import { availableCaptureId, candidate, captureId, newConnectionAutoSave, priorCapture, projectAnchor, projectSubject } from './auto-save.js';
+import { availableCaptureId, candidate, captureId, newConnectionAutoSave, priorCapture, ownerProject, projectAnchor, projectSubject } from './auto-save.js';
 import { projectLookup } from './memory-graph.js';
 import { sameRevision, trashEntry } from './trash.js';
 import { forgottenKey } from './organizer-rules.js';
@@ -351,7 +353,7 @@ export class Store {
     }
   }
 
-  updateGraph(profileId, changes, auth) {
+  updateGraph(profileId, changes, auth, assignment) {
     return this.transaction(() => {
       if (auth) {
         const grant = auth.hash && this.grant(auth.hash, Date.now());
@@ -359,6 +361,7 @@ export class Store {
       }
       const rows = this.metadataRows(profileId, changes.map(row => row.id));
       if (!validGraphChanges(changes, rows)) return false;
+      if (assignment) localMembership(this, profileId, assignment.ref, assignment.remove);
       this.writeGraph(profileId, changes);
       return true;
     });
@@ -373,11 +376,11 @@ export class Store {
     return this.inTransaction ? save() : this.transaction(save);
   }
 
-  graphPage(profileId, after) {
-    const rows = this.db.prepare(`SELECT id, title, kind, updated_at AS updatedAt, graph,
+  graphPage(profileId, after, includeCreated = false) {
+    const rows = this.db.prepare(`SELECT id, title, kind, created_at AS createdAt, updated_at AS updatedAt, graph,
       source, source_label AS sourceLabel, version FROM memories
       WHERE profile_id = ? AND id > ? ORDER BY id LIMIT ?`).all(profileId, after || '', graphPageSize + 1);
-    const items = rows.slice(0, graphPageSize).map(row => graphNode(readMemory(row, true)));
+    const items = rows.slice(0, graphPageSize).map(row => graphNode(readMemory(row, true), includeCreated));
     return { items, next: rows.length > items.length ? items.at(-1).id : null };
   }
 
@@ -389,8 +392,9 @@ export class Store {
   }
 
   organizerRows(profileId) {
-    return this.db.prepare(`SELECT ${memoryColumns} FROM memories m WHERE m.profile_id = ?`)
+    const rows = this.db.prepare(`SELECT ${memoryColumns} FROM memories m WHERE m.profile_id = ?`)
       .all(profileId).map(row => readMemory(row, true, true));
+    return joinedRows(rows, records(this, profileId).list('members#'));
   }
 
   editAgentMemory(hash, id, input) {
@@ -527,19 +531,20 @@ export class Store {
         if (entry.projectType === 'start') {
           if (named !== undefined || id !== primary) return finish({ status: 'skipped' });
         } else {
-          const start = projectAnchor(profileId, entry, starts);
+          const start = projectAnchor(profileId, entry, starts) ??
+            (!starts.length && named && ownerProject(profileId, entry, this.memory(profileId, named, true)));
           if (!start || named !== start.id) return finish({ status: 'skipped' });
           anchor = this.metadataRows(profileId, [start.id]).get(start.id);
-          if (!anchor || anchor.links?.length >= 24) return finish({ status: 'skipped' });
+          if (!anchor) return finish({ status: 'skipped' });
         }
       }
       const receipt = randomUUID();
-      this.createMemory(profileId, entry.input, 'agent', label, Date.now(), id);
+      const member = this.createMemory(profileId, entry.input, 'agent', label, Date.now(), id);
       if (anchor) {
-        const edge = { from: id, to: anchor.id, type: 'part_of' };
+        localMembership(this, profileId, membership(member, anchor));
         this.writeGraph(profileId, [
-          { ...anchor, status: anchor.status ?? 'active', links: [...(anchor.links ?? []), edge] },
-          { id, status: 'active', links: [edge] },
+          { ...anchor, status: anchor.status ?? 'active', links: anchor.links ?? [] },
+          { id, status: 'active', links: [] },
         ]);
       }
       this.db.prepare('UPDATE memories SET auto_receipt = ? WHERE id = ?').run(receipt, id);

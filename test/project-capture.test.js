@@ -3,6 +3,7 @@ import test from 'node:test';
 import { candidate, captureId } from '../src/auto-save.js';
 import { DynamoStore } from '../src/dynamo-store.js';
 import { saveRequest } from '../src/save-receipts.js';
+import { projectMembers } from '../src/memory-graph.js';
 import { Store } from '../src/store.js';
 
 const start = 'We are starting Project Atlas.';
@@ -42,16 +43,18 @@ test('project checkpoints atomically link to the pinned project without editing 
   assert.deepEqual(save(decision), { status: 'duplicate', id: first.id });
   assert.deepEqual(save(start), { status: 'duplicate', id: root.id });
   const links = [first, second].map(({ id }) => ({ type: 'part_of', from: id, to: root.id }));
-  assert.deepEqual(store.memory(work, root.id, true), { ...original, status: 'pinned', links, graphVersion: 3 });
+  const members = await projectMembers(store, work, root.id);
+  assert.deepEqual(store.memory(work, root.id, true), { ...original, status: 'pinned', graphVersion: 3 });
+  assert.deepEqual(new Set(members.get(root.id).links), new Set(links));
   for (const edge of links) {
-    const member = store.memory(work, edge.from, true);
+    const member = members.get(edge.from);
     assert.deepEqual(member.links, [edge]);
     assert.equal(member.graphVersion, 1);
     assert.equal(member.version, 1);
   }
   assert.ok(store.undoCapture(work, first.id, first.receipt));
-  assert.deepEqual(store.memory(work, root.id, true).links, links.slice(1));
-  assert.equal(store.memory(work, root.id, true).graphVersion, 4);
+  assert.deepEqual((await projectMembers(store, work, root.id)).get(root.id).links, links.slice(1));
+  assert.equal(store.memory(work, root.id, true).graphVersion, 3);
 });
 
 test('automatic project writes require a current edit grant and one matching start in this profile', async t => {
@@ -86,7 +89,7 @@ test('automatic project writes require a current edit grant and one matching sta
   assert.equal(store.memory(work, root.id, true).links, undefined);
 });
 
-test('archived, renamed or full anchors cannot collect new orphan checkpoints', t => {
+test('archived or renamed anchors reject captures and active projects grow past the graph limit', async t => {
   const { store, work, save } = local(t);
   const root = save(start);
   const status = status => store.updateGraph(work, [{ ...store.memory(work, root.id, true), status, links: [] }]);
@@ -100,9 +103,10 @@ test('archived, renamed or full anchors cannot collect new orphan checkpoints', 
   assert.deepEqual(save(decision), { status: 'skipped' });
   rename('Project · Atlas');
   for (let i = 1; i <= 24; i++) assert.equal(save('For Project Atlas, we chose option ' + i + '.').status, 'saved');
-  assert.deepEqual(save(next), { status: 'skipped' });
-  assert.equal(store.organizerRows(work).length, 25);
-  assert.equal(store.memory(work, root.id, true).links.length, 24);
+  assert.equal(save(next).status, 'saved');
+  assert.equal(store.organizerRows(work).length, 26);
+  assert.equal((await projectMembers(store, work, root.id)).size, 26);
+  assert.equal(store.memory(work, root.id, true).links, undefined);
 });
 
 test('hosted project writes guard both revisions, current access and receipt in one transaction', async () => {
@@ -150,10 +154,12 @@ test('hosted project writes guard both revisions, current access and receipt in 
   assert.equal(check.ExpressionAttributeValues[':e'], 'edit');
   const member = writes[keys.indexOf('MEMORY#work#' + saved.id)].Put.Item;
   const update = writes[keys.indexOf(sk)].Update;
-  assert.deepEqual(member.links, [{ type: 'part_of', from: saved.id, to: id }]);
+  const ref = writes[keys.indexOf('LIBRARY#work#members#' + id + '#' + saved.id)].Put.Item;
+  assert.deepEqual([ref.from, ref.to, ref.memberCreated, ref.projectCreated], [saved.id, id, member.createdAt, 2]);
+  assert.equal(member.links, undefined);
   assert.equal(member.graphVersion, 1);
   assert.deepEqual(update.ExpressionAttributeValues, { ':v': 1, ':g': 3, ':created': 2,
-    ':links': member.links, ':next': 4, ':status': 'pinned' });
+    ':links': [], ':next': 4, ':status': 'pinned' });
   assert.equal(writes[keys.indexOf('KEYWORD_REV#work')].Put.ExpressionAttributeValues[':expected'], 'initial');
   assert.equal(writes[keys.findIndex(key => key.startsWith('LIBRARY#work#save#'))].Put.Item.id, saved.id);
   assert.ok(keys.includes('BLOCKED#work'));

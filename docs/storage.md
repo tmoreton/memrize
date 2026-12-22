@@ -41,13 +41,21 @@ A warm runtime can reuse the index for five minutes after checking the current r
 
 For deletion, recovery and agent access while archived, see [Profiles and Trash](profiles.md).
 
+## Projects
+
+A project is a note in the selected profile. The dashboard stores its description and optional aliases in the project note, so they travel with exports and backups. Existing named project notes and confirmed `part_of` links remain readable. A project filter limits the current request. A connection keeps its approved profile permissions.
+
+New memberships use two small records in the existing profile library, one keyed by project and the other by member. Membership changes check both endpoints in the same transaction. Reads verify both IDs and creation times, so deleting a note hides its memberships and reusing its ID for a later note cannot inherit them. The index holds IDs and timestamps only. New memberships do not consume any of the 24 ordinary link slots. The Projects view pages through the members of large projects.
+
+A scoped question ranks the selected project and its confirmed direct members. Hosted search can use one Titan query embedding against stored vectors in that set. Reads scale with project size. Exact record lookups skip the model. SQLite and hosted searches without embeddings use keyword ranking. Briefings group current notes by title and status without a model call or a background job. The dashboard saves only the last briefing timestamp per project in local browser storage.
+
 ## Links, status and upgrades
 
 **Review links** and [Memory health](health.md) scan the profile in pages and compare memories across pages. They suggest duplicate text, possible conflicts, past dates and related notes. Approvals check the current revisions. Dismissals stay in this browser and suggestions can return after the underlying details change. Memory health also shows recent agent opens and search results.
 
 The dashboard graph reads up to 150 memory records per page from the selected profile, using only IDs, titles, types, statuses, update times and links. SQLite omits the note text and revision history from this query. DynamoDB projects these fields from the current rows. The initial graph requests up to four pages. If more remain, it also includes the latest 16 summaries so recent writes stay visible. **Load more** expands that range. Text search uses the normal recall results. The graph draws an edge only when both displayed endpoints have matching links.
 
-Existing notes start active with no links. SQLite adds a metadata column on startup. DynamoDB stores the new fields on existing memory items when needed. No separate graph database or backfill is required. Each link is stored at both ends in the same profile. A conditional transaction checks the content and graph revisions before updating both notes. Graph edits leave the text, edit history, timestamps and embedding intact. Deleting a note removes its links from neighbors.
+Existing notes start active with no links. SQLite adds a metadata column on startup. DynamoDB stores the new fields on existing memory items when needed. No separate graph database or backfill is required. Each ordinary link is stored at both ends in the same profile. A conditional transaction checks the content and graph revisions before updating both notes. Graph edits leave the text, edit history, timestamps and embedding intact. Deleting a note removes its links from neighbors.
 
 Opening a note or reviewing a save can suggest up to five links using similar notes and recent entries. Hosted suggestions reuse the note's embedding. Shared terms and recognized facts or preferences with different values help identify candidates. These rules can miss conflicts. Suggestions have no effect on status or recall until accepted.
 
