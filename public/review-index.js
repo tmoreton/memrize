@@ -78,14 +78,17 @@ export function reviewIndex(dismissed = new Set()) {
 
 export function usageSummary(notes, events) {
   const current = [...notes.values()].filter(note => note.current);
-  const opened = new Map(), returned = new Map();
+  const opened = new Map(), returned = new Map(), inContext = new Map();
   const count = (map, id) => map.set(id, (map.get(id) ?? 0) + 1);
   for (const event of events) {
     if (event.memoryId) count(opened, event.memoryId);
-    else for (const id of event.matches) count(returned, id);
+    else for (const id of event.matches) {
+      count(returned, id);
+      if (event.delivery === 'context') count(inContext, id);
+    }
   }
   const used = current.filter(row => opened.has(row.id) || returned.has(row.id));
   used.sort((a, b) => (opened.get(b.id) ?? 0) - (opened.get(a.id) ?? 0) || (returned.get(b.id) ?? 0) - (returned.get(a.id) ?? 0));
-  return { current, opened, returned, used, unopened: current.filter(row => !opened.has(row.id)),
+  return { current, opened, returned, inContext, used, unopened: current.filter(row => !opened.has(row.id)),
     unseen: current.filter(row => !opened.has(row.id) && !returned.has(row.id)) };
 }

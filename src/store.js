@@ -8,7 +8,7 @@ import { recordReceipt } from './read-history.js';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, lexicalMinimum, searchTerms, rankMemories } from './workspace-records.js';
+import { cjk, decisionId, DEFAULT_PROFILES, summarizeMemory, snapshot, priorVersions, lexicalMinimum, searchTerms, rankMemories } from './workspace-records.js';
 import { keywordSignatures, signatureGroups, titleSignature } from './keyword-signatures.js';
 import { detachNeighbor, graphFields, graphNode, graphPageSize, neighborIds, validGraphChanges } from './graph-storage.js';
 
@@ -158,6 +158,17 @@ export class Store {
         CROSS JOIN json_each(memory_signatures(m.title, m.body)) k
         WHERE NOT EXISTS (SELECT 1 FROM memory_keywords WHERE memory_id = m.id);
     `);
+    // Backfill the extra character pairs only once, without touching note
+    // bodies, timestamps, history or the signatures of Latin-only notes.
+    if (!this.db.prepare('PRAGMA user_version').get().user_version) {
+      this.db.function('has_cjk', text => Number(cjk.test(text)));
+      this.db.exec(`
+        INSERT OR IGNORE INTO memory_keywords SELECT m.profile_id, k.value, m.id FROM memories m
+          CROSS JOIN json_each(memory_signatures(m.title, m.body)) k
+          WHERE has_cjk(m.title) OR has_cjk(m.body);
+        PRAGMA user_version = 1;
+      `);
+    }
   }
 
   transaction(body) {
@@ -461,10 +472,10 @@ export class Store {
     });
   }
 
-  recordRead(connectionId, profileId, memoryId, sampleId, matches) {
+  recordRead(connectionId, profileId, memoryId, sampleId, matches, details) {
     const now = Date.now();
     if (!this.db.prepare('SELECT id FROM profiles WHERE id = ? AND archived_at IS NULL').get(profileId)) return false;
-    const receipt = () => recordReceipt(this, profileId, connectionId, memoryId, sampleId, matches, now);
+    const receipt = () => recordReceipt(this, profileId, connectionId, memoryId, sampleId, matches, now, details);
     if (connectionId === 'chatgpt') {
       if (!memoryId && !sampleId) return Boolean(matches && this.chatgptShare(profileId)) && receipt();
       const update = memoryId ? 'last_lookup = ?, last_memory = ?' : 'sample_search = ?, sample_id = ?';

@@ -41,7 +41,7 @@ export function timelineKey(profile, row) {
 
 export function timelineItem(pk, profile, row) {
   return { pk, sk: timelineKey(profile, row), memoryKey: 'MEMORY#' + profile + '#' + row.id,
-    kind: row.kind, version: row.version, ...(row.body != null && { kw1: keywordBytes(row) }) };
+    kind: row.kind, version: row.version, ...(row.body != null && { kw1: keywordBytes(row), kwVersion: 2 }) };
 }
 
 export async function loadRows(store, profile, keys, { includeEmbedding = false } = {}) {

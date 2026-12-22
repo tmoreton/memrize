@@ -32,6 +32,7 @@ Run `node --test test/NAME.test.js` with a test name below. Use `npm test` for t
 | Files and conversations | `public/files.js`, `src/files.js`, `src/file-tools.js` | `files`, `file-tools`, `backup` |
 | History and sync | `public/history-*.js`, `scripts/history-sync.mjs`, `src/history-import.js` | `history-ui`, `history-privacy`, `history-sync` |
 | Routing and installer downloads | `src/http.js`, `src/gateway.js`, `src/agent-scripts.js` | `gateway`, `end-to-end` |
+| AWS self-hosting | `scripts/deploy.sh`, `scripts/check-public.mjs`, `docs/deployment.md` | `deploy-aws`, `gateway` |
 
 ## Before handing off
 

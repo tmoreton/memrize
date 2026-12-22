@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { agentScript } from '../src/agent-scripts.js';
 const origin = new URL(process.argv[2]).origin;
+const privateSignup = process.argv.includes('--private');
+const dashboard = process.argv.includes('--dashboard');
+const start = privateSignup ? '/app' : '/signup';
 async function check(path, status, method = 'GET') {
   const response = await fetch(origin + path, { method, redirect: 'manual', signal: AbortSignal.timeout(15000) });
   assert.equal(response.status, status, method + ' ' + path);
@@ -11,11 +14,12 @@ const home = await (await check('/', 200)).text();
 const publicPages = new Map([['/', home]]);
 function headerLayout(markup) {
   const header = markup.match(/<header class="site-header">[\s\S]*?<\/header>/u)?.[0];
-  assert.ok(header?.includes('href="/signup"') && header.includes('href="/app"'), 'Public navigation needs workspace access');
+  assert.ok(header?.includes('href="' + start + '"') && header.includes('href="/app"'), 'Public navigation needs workspace access');
+  if (privateSignup) assert.ok(!header.includes('href="/signup"'));
   return header.replace(/ aria-current="(?:page|location)"/gu, '');
 }
 const expectedHeader = headerLayout(home);
-assert.match(home, /Create free workspace/u);
+assert.match(home, privateSignup ? /Open workspace/u : /Create free workspace/u);
 assert.match(home, /href="\/guides"/u);
 assert.match(home, /href="\/integrations"/u);
 assert.match(home, /href="\/agents\.md"/u);
@@ -26,9 +30,9 @@ assert.ok(home.includes('src="/memory-demo.js"'));
 assert.match((await check('/memory-demo.js', 200)).headers.get('content-type'), /^text\/javascript\b/u);
 assert.match(home, /<link rel="icon" href="\/favicon.ico"/u);
 const prompt = home.match(/<textarea id="cloud-setup-prompt"[^>]*>([^<]+)<\/textarea>/u)?.[1];
-assert.ok(prompt?.includes(origin + '/agents.md') && prompt.includes(origin + '/chatgpt') && prompt.includes(origin + '/signup'));
-assert.ok(prompt.includes('one-hour session') && prompt.includes('Copy for chat'));
-assert.ok(home.includes('href="' + origin + '/signup"') && home.includes('https://github.com/tmoreton/memrize#readme'));
+assert.ok(prompt?.includes(origin + '/agents.md') && prompt.includes(origin + '/chatgpt') && prompt.includes(origin + start));
+assert.ok(prompt.includes(dashboard ? 'connection options available' : 'one-hour session') && prompt.includes('Copy for chat'));
+assert.ok(home.includes('href="' + origin + start + '"') && home.includes('https://github.com/tmoreton/memrize#readme'));
 const icon = await check('/favicon.ico', 200);
 assert.equal(icon.headers.get('content-type'), 'image/vnd.microsoft.icon');
 const ico = Buffer.from(await icon.arrayBuffer());
@@ -112,8 +116,9 @@ for (const path of ['/guides/missing', '/integrations/missing']) {
 const instructions = await check('/agents.md', 200);
 assert.match(instructions.headers.get('content-type'), /^text\/markdown/u);
 const agentText = await instructions.text();
-assert.ok(agentText.includes(origin + '/connect.py') && agentText.includes('prepare_handoff') && !agentText.includes('{{'));
-assert.ok(agentText.includes('agent --session') && agentText.includes('Other MCP client'));
+assert.ok(agentText.includes('prepare_handoff') && !agentText.includes('{{'));
+if (dashboard) assert.ok(agentText.includes('[Agent connections](' + origin + '/app)'));
+else assert.ok(agentText.includes(origin + '/connect.py') && agentText.includes('agent --session') && agentText.includes('Other MCP client'));
 const directory = await check('/llms.txt', 200);
 assert.match(directory.headers.get('content-type'), /^text\/plain/u);
 const machineIndex = await directory.text();
@@ -163,9 +168,14 @@ assert.ok(projectInstaller.includes('ORIGIN = ' + JSON.stringify(origin)) && pro
 assert.match(await (await check('/chatgpt', 200)).text(), /Share in this tab/u);
 for (const path of ['/chatgpt.js', '/site-tools.js', '/handoff.js', '/memory-text.js', '/memory-graph.js', '/skill-bundle.js', '/app.js', '/ui.js', '/connections.js', '/history-ui.js', '/styles.css', '/history.css', '/landing.css', '/guides.css', '/guide-handoff.js', '/landing.js', '/setup.js', '/account.css', '/account.js', '/account-client.js', '/email-link.js']) await check(path, 200);
 for (const path of ['/login', '/signup', '/verify-email', '/forgot-password', '/reset-password']) {
+  if (privateSignup && path === '/signup') {
+    await check(path, 404);
+    continue;
+  }
   const page = await check(path, 200);
   const html = await page.text();
   assert.match(html, /id="account-form"/u);
+  if (privateSignup && path === '/login') assert.match(html, /data-signup="false"/u);
   assert.doesNotMatch(html, /analytics\.js|googletagmanager/u);
   assert.match(page.headers.get('x-robots-tag'), /\bnoindex\b/iu);
 }

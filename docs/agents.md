@@ -45,6 +45,10 @@ For one hour in the current chat use `--session` or `agent --session` for a gene
 2. Ask the source agent to call `prepare_handoff` with the saved ID and give you the destination prompt. Paste it into the agent that will resume the work.
 3. The receiving agent opens that ID with `get_memory` on its connection to the same workspace and profile. Ask it to quote the decision or tell you the next step. Your conversations stay in their original apps.
 
+An older handoff still opens the original note. When it is superseded, `get_memory` can return a separate `replacement` with the newer ID and status. The service checks both ends of each confirmed link within the profile, up to eight replacements. The receiver should open `replacement.id` before acting. If a link is missing, ambiguous, archived or beyond the limit, check the decision with its owner. A replacement pointer alone never counts as opening the new note.
+
+Use `search_memory` with `projectId` to rank only the project note and its confirmed direct members. An invalid project produces no results. An empty keyword search such as `ticket OPS-451` may include a separate `suggestion` when exactly one note contains the identifier but lacks the label. This hint stays out of automatic prompt context.
+
 To make an independent copy in another memrize.ai workspace or profile, authorize a source read connection and a destination write connection. Have the agent read the selected source ID, save its title, kind and text with `remember` on the destination, and verify the new ID with `get_memory` there.
 
 ## Local workspace

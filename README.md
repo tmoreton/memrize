@@ -2,7 +2,7 @@
 
 Memrize is an **open-source memory MCP server for Claude Code and Codex**. Save a project decision in one agent, open it in another and verify which connection read the note. Each project can have its own profile. Run locally or use the hosted workspace.
 
-**[Try the 30-second demo](https://memrize.ai/welcome#demo)** · **[Open a cloud workspace](https://memrize.ai/signup)** · **[npx](#run-with-npx)** · **[Docker](#run-with-docker)** · **[Node.js](#run-locally)** · **[Develop](#development)**
+**[Try the 30-second demo](https://memrize.ai/welcome#demo)** · **[Open a cloud workspace](https://memrize.ai/signup)** · **[Deploy on AWS](#deploy-to-your-aws-account)** · **[npx](#run-with-npx)** · **[Docker](#run-with-docker)** · **[Node.js](#run-locally)** · **[Develop](#development)**
 
 ## What did the next agent read?
 
@@ -148,7 +148,15 @@ Run `node scripts/benchmark-queries.mjs` for a separate SQLite check with 24 ans
 
 ## Deploy to your AWS account
 
-Read the [deployment guide](docs/deployment.md) before provisioning or upgrading. AWS usage charges apply. See [storage and costs](docs/storage.md) and [account usage](docs/usage.md).
+For a new invitation-only workspace, open [AWS CloudShell in Ohio](https://us-east-2.console.aws.amazon.com/cloudshell/home?region=us-east-2) in the account you want to use. With Node.js 22.13+ installed, paste this command.
+
+```sh
+git clone --depth 1 https://github.com/tmoreton/memrize.git && cd memrize && npm run deploy:aws
+```
+
+Already in a checkout? Run `npm run deploy:aws`. Review the AWS account, region and stack, enter the first administrator email and type `deploy`. The installer tests the code, creates the resources, verifies that public signup is closed and sends a Cognito invitation. Open the printed workspace link to sign in. AWS provides the HTTPS address. No domain or separate mail service is needed.
+
+AWS charges apply. Preview without making changes with `npm run deploy:aws -- --plan`. See [requirements, retries and updates](docs/deployment.md#private-quick-start), [public enrollment](docs/deployment.md#standard-deployment), [storage and costs](docs/storage.md) and [account usage](docs/usage.md).
 
 - <a name="regional-domain-with-existing-agent-connections"></a>[Regional domain with existing connections](docs/deployment.md#regional-domain-with-existing-agent-connections) · <a name="redirect-http-on-the-regional-domain"></a>[HTTP redirects](docs/deployment.md#redirect-http-on-the-regional-domain)
 - <a name="optional-custom-domain-and-private-enrollment"></a>[Custom domain and private enrollment](docs/deployment.md#optional-custom-domain-and-private-enrollment) · <a name="1-create-the-aws-resources"></a>[Create resources](docs/deployment.md#1-create-the-aws-resources) · <a name="2-publish-the-release"></a>[Publish a release](docs/deployment.md#2-publish-the-release) · <a name="3-invite-your-first-administrator"></a>[Invite the first administrator](docs/deployment.md#3-invite-your-first-administrator)

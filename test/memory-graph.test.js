@@ -6,7 +6,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { createApp } from '../src/http.js';
 import { Store } from '../src/store.js';
 import { digest, token } from '../src/security.js';
-import { changeGraph, projectContext, relatedMemories } from '../src/memory-graph.js';
+import { changeGraph, projectContext, relatedMemories, replacementFor, searchNotes } from '../src/memory-graph.js';
 import { importRelationships, planImport, profileExport } from '../public/memory-graph.js';
 
 function fixture(t) {
@@ -117,8 +117,54 @@ test('dashboard import remaps duplicate notes and restores links, flags and chai
   assert.equal((await api(personal, path)).status, 'active');
 });
 
+test('a replacement requires reciprocal links in the same profile and a current endpoint', async () => {
+  const previous = { id: 'a', status: 'superseded', links: [{ type: 'supersedes', from: 'b', to: 'a' }] };
+  const next = { id: 'b', links: [] };
+  const rows = new Map([['a', previous]]);
+  const store = { graphRows: (profile, ids) => {
+    assert.equal(profile, 'work');
+    return ids.map(id => rows.get(id));
+  } };
+  const open = () => replacementFor(store, 'work', 'a');
+  assert.equal(await open(), undefined);
+  rows.set('b', next);
+  assert.equal(await open(), undefined);
+  next.links.push(previous.links[0]);
+  next.status = 'conflicting';
+  assert.deepEqual(await open(), { id: 'b', status: 'conflicting' });
+  next.status = 'superseded';
+  const cycle = { type: 'supersedes', from: 'a', to: 'b' };
+  next.links.push(cycle);
+  previous.links.push(cycle);
+  assert.equal(await open(), undefined);
+});
+
+test('partial suggestions need a single literal name and cannot cross a project boundary', async t => {
+  const { store, work, save, link, status, context } = fixture(t);
+  const project = save('Project · Harbor', 'Harbor');
+  const other = save('Project · Summit', 'Summit');
+  const note = save('Design', 'Find copperleaf at the workshop.');
+  const query = 'agenda copperleaf';
+  const search = projectId => searchNotes(store, work, { query, projectId, limit: 1 });
+  const suggestion = { results: [], suggestion: { id: note, unmatched: 'agenda' } };
+  assert.deepEqual(await search(), suggestion);
+  assert.deepEqual((await context(query)).results, []);
+  assert.deepEqual(await searchNotes(store, work, { query: 'Harbor copperleaf', limit: 1 }), { results: [] });
+  assert.deepEqual(await searchNotes(store, work, { query: 'agenda copper', limit: 1 }), { results: [] });
+  assert.ok((await link(note, project, 'part_of')).ok);
+  assert.deepEqual(await search(), { results: [] });
+  assert.deepEqual(await search(other), { results: [] });
+  assert.deepEqual(await search(project), suggestion);
+  const second = save('Another', 'Another copperleaf item.');
+  assert.ok((await link(second, project, 'part_of')).ok);
+  assert.deepEqual(await search(project), { results: [] });
+  await status(second, 'archived');
+  await status(note, 'archived');
+  assert.deepEqual(await search(project), { results: [] });
+});
+
 test('MCP graph tools enforce edit-only linking, profile boundaries and revocation', async t => {
-  const { session, store, work, personal, owner, save } = fixture(t);
+  const { session, store, work, personal, owner, save, status, link } = fixture(t);
   const server = createApp(store).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => server.close());
@@ -153,7 +199,29 @@ test('MCP graph tools enforce edit-only linking, profile boundaries and revocati
   assert.ok(!JSON.stringify(graph).includes(session));
   assert.ok(!JSON.stringify(graph).includes(owner.email));
   assert.ok((await reader.call('get_related_memories', { id: secret })).isError);
-  assert.equal((await reader.call('get_memory', { id: old })).structuredContent.memory.status, 'superseded');
+  const openOld = async () => (await reader.call('get_memory', { id: old })).structuredContent;
+  const first = await openOld();
+  assert.equal(first.memory.status, 'superseded');
+  assert.equal(first.memory.body, 'Use AgentCore.');
+  assert.deepEqual(first.replacement, { id: current, status: 'active' });
+  assert.ok(!JSON.stringify(first).includes('DynamoDB'));
+  const latest = save('New backend', 'Use SQLite.');
+  assert.ok((await link(latest, current, 'supersedes')).ok);
+  assert.deepEqual((await openOld()).replacement, { id: latest, status: 'active' });
+  assert.ok((await status(latest, 'archived')).ok);
+  assert.equal((await openOld()).replacement, undefined);
+  const project = save('Project · Lake', 'Lake');
+  const outside = save('Operating costs', 'Operating costs elsewhere.');
+  assert.ok((await link(reason, project, 'part_of')).ok);
+  const scoped = async projectId => (await reader.call('search_memory',
+    { projectId, query: 'Operating costs', limit: 1 })).structuredContent.results;
+  assert.deepEqual((await scoped(project)).map(m => m.id), [reason]);
+  assert.deepEqual(await scoped(secret), []);
+  assert.deepEqual((await scoped(outside)).map(m => m.id), [outside]);
+  const related = await reader.call('search_memory', { projectId: project, query: 'notes operating' });
+  assert.deepEqual(related.structuredContent.suggestion, { id: reason, unmatched: 'notes' });
+  reader.revoke();
+  await assert.rejects(openOld(), { code: 401 });
   editor.revoke();
   await assert.rejects(editor.call('link_memories', input), { code: 401 });
 });

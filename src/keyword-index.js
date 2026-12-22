@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { QueryCommand } from '@aws-sdk/lib-dynamodb';
-import { lexicalMinimum } from './workspace-records.js';
+import { infixTerm, lexicalMinimum } from './workspace-records.js';
 import { keywordSignatures, signatureGroups, titleSignature } from './keyword-signatures.js';
 
 // DynamoDB's existing kw1 timeline format keeps the low 16 bits only.
@@ -69,20 +69,25 @@ function matches(index, query, terms) {
 // On cold start read the compact timeline. Derive missing legacy signatures
 // in memory, without rewriting old notes or invoking the embedding model.
 export async function keywordMatches(store, profile, query, terms, loaded, load) {
+  // Older timeline rows lack character pairs. Derive them only for a
+  // query that needs them. A prefix-only cache cannot answer that query.
+  const infix = terms.some(infixTerm);
   const scope = JSON.stringify([store.table, store.pk, profile]);
   if (!clients.has(store.client)) clients.set(store.client, new Map());
   const cache = clients.get(store.client);
   const readRevision = async () => (await store.read(marker(profile)))?.revision;
   const revision = await readRevision();
   const prior = cache.get(scope);
-  if (prior && prior.revision === revision && prior.expires > Date.now()) return matches(prior.index, query, terms);
+  if (prior && prior.revision === revision && prior.expires > Date.now() && (!infix || prior.hasPairs)) {
+    return matches(prior.index, query, terms);
+  }
   cache.delete(scope);
 
   const prefix = 'TIMELINE#' + profile + '#';
   const memory = 'MEMORY#' + profile + '#';
   const index = new Map(), selected = new Set(), legacyHits = new Map();
   const unseen = new Set(loaded.keys());
-  let cursor, size = 0, spilled = false;
+  let cursor, size = 0, spilled = false, hasPairs = true;
   function flush() {
     for (const key of matches(index, query, terms)) selected.add(key);
     index.clear();
@@ -102,16 +107,17 @@ export async function keywordMatches(store, profile, query, terms, loaded, load)
       TableName: store.table, ConsistentRead: true, ExclusiveStartKey: cursor,
       KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
       ExpressionAttributeValues: { ':pk': store.pk, ':prefix': prefix },
-      ProjectionExpression: 'pk, sk, memoryKey, kw1',
+      ProjectionExpression: 'pk, sk, memoryKey, kw1, kwVersion',
     }));
     const legacy = new Set();
     for (const ref of page.Items ?? []) {
       if (ref.pk !== store.pk || !ref.sk?.startsWith(prefix) || !ref.memoryKey?.startsWith(memory)) continue;
       const bytes = ref.kw1;
-      if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length % 2) {
+      if ((infix && ref.kwVersion !== 2) || !(bytes instanceof Uint8Array) || !bytes.length || bytes.length % 2) {
         legacy.add(ref.memoryKey);
         continue;
       }
+      if (ref.kwVersion !== 2) hasPairs = false;
       insert(ref.memoryKey, bytes);
     }
     // Derive legacy entries a batch at a time. Retain only lexical hits,
@@ -139,7 +145,7 @@ export async function keywordMatches(store, profile, query, terms, loaded, load)
   if (!size || unseen.size || revision !== await readRevision()) return null;
   for (const [key, row] of legacyHits) loaded.set(key, row);
   if (!spilled) {
-    save(cache, scope, { revision, index, size, expires: Date.now() + maxAge });
+    save(cache, scope, { revision, index, size, hasPairs, expires: Date.now() + maxAge });
     return matches(index, query, terms);
   }
   flush();

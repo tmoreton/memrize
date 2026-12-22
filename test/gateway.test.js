@@ -524,3 +524,34 @@ test('regional domain serves its own setup and discovery while existing clients 
   assert.equal(www.headers.location, regional + '/app?next=example');
   assert.equal((await at('unknown.test', '/health')).statusCode, 403);
 });
+
+test('the private AWS installer verifies the generated address, dashboard setup and closed signup', async t => {
+  const workspace = hostedAuthentication({
+    origin, domain, clientId: 'browser', userPoolId: 'us-west-2_fixture', desktopClientId: 'desktop', remoteClientId: 'remote',
+  });
+  const privateGateway = createGatewayHandler({
+    apiId, apiDomain, hosted: { ...workspace, publicSignup: false, user: async () => null },
+  });
+  const visited = new Set();
+  t.mock.method(globalThis, 'fetch', async (url, { method = 'GET', headers, body } = {}) => {
+    assert.equal(new URL(url).origin, origin);
+    const path = new URL(url).pathname;
+    visited.add(path);
+    // The source ZIP is added by the Lambda packager, outside of the checkout.
+    if (path === '/download/memeriz.zip') return new Response(Buffer.from('504b0304', 'hex'));
+    const values = Object.fromEntries(new Headers(headers));
+    if (body) values['content-type'] = 'application/x-www-form-urlencoded';
+    const result = await privateGateway(event(path, { method, headers: values,
+      body: body && Buffer.from(String(body)).toString('base64') }));
+    const bytes = Buffer.from(result.body ?? '', result.isBase64Encoded ? 'base64' : 'utf8');
+    return new Response(bytes, { status: result.statusCode, headers: result.headers });
+  });
+  const args = process.argv;
+  try {
+    process.argv = [process.execPath, 'scripts/check-public.mjs', origin, '--dashboard', '--private'];
+    await import('../scripts/check-public.mjs?private');
+  } finally {
+    process.argv = args;
+  }
+  for (const path of ['/signup', '/app', '/api/profiles', '/mcp', '/health', '/connect.py']) assert.ok(visited.has(path));
+});

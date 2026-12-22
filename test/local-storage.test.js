@@ -73,6 +73,19 @@ function workspace(t) {
 const markdown = 'Use pnpm.\n\n## Custom heading\n```sh\ntrue\n```\n> a quote\n👩‍💻';
 const input = { title: '工具', body: markdown, kind: 'Workflow' };
 
+test('older keyword tables gain character pairs without editing notes on reopen', t => {
+  const { store, work, now, reopen } = workspace(t);
+  const row = store.createMemory(work.id, { ...input, body: '明日は京都に行く' }, 'user', 'QA', now);
+  store.db.exec('PRAGMA user_version = 0; DELETE FROM memory_keywords;');
+  store.db.prepare('INSERT INTO memory_keywords VALUES (?, ?, ?)').run(work.id, 0, row.id);
+  const search = db => db.listMemories(work.id, { query: '京都', limit: 1, offset: 0 }).items.map(m => m.id);
+  assert.deepEqual(search(store), []);
+  const updated = reopen();
+  assert.deepEqual(search(updated), [row.id]);
+  assert.deepEqual(updated.memory(work.id, row.id), row);
+  assert.deepEqual(search(reopen()), [row.id]);
+});
+
 test('SQLite alone stores Markdown, revisions and current recall, with profile and grant checks', async t => {
   const { store, path, owner, work, personal, now, reopen } = workspace(t);
   const original = store.createMemory(work.id, input, 'user', owner.email, now);

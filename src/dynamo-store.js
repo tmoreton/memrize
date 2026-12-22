@@ -579,9 +579,9 @@ export class DynamoStore {
     return row && [snapshot(row, row.editor), ...(row.history ?? [])];
   }
 
-  async recordRead(connectionId, profileId, memoryId, sampleId, matches) {
+  async recordRead(connectionId, profileId, memoryId, sampleId, matches, details) {
     const now = Date.now();
-    const receipt = () => recordReceipt(this, profileId, connectionId, memoryId, sampleId, matches, now);
+    const receipt = () => recordReceipt(this, profileId, connectionId, memoryId, sampleId, matches, now, details);
     if (connectionId === 'chatgpt') {
       if (!memoryId && !sampleId) return Boolean(matches && (await this.profile(this.userId, profileId, true))?.chatgptShare) && receipt();
       try {

@@ -154,6 +154,23 @@ export async function relatedMemories(store, profile, id) {
   return { status: row.status ?? 'active', links, suggestions: proposed };
 }
 
+// A handoff always opens its original ID. Only offer a pointer if both ends
+// of every replacement still agree in this profile. Bound reads on corrupt
+// graphs and long chains, and never report an intermediate note as current.
+export async function replacementFor(store, profile, id) {
+  let row = (await rowsById(store, profile, [id])).get(id);
+  const seen = new Set([id]);
+  while (row?.status === 'superseded' && seen.size <= 8) {
+    const edges = (row.links ?? []).filter(edge => edge.type === 'supersedes' && edge.to === row.id);
+    if (edges.length !== 1 || seen.has(edges[0].from)) return;
+    const [edge] = edges;
+    seen.add(edge.from);
+    row = (await rowsById(store, profile, [edge.from])).get(edge.from);
+    if (!row?.links?.some(other => sameEdge(edge, other))) return;
+    if (active(row)) return { id: row.id, status: row.status ?? 'active' };
+  }
+}
+
 const projectEligible = row => ['active', 'pinned'].includes(row.status ?? 'active');
 
 // The caller picks a saved note as the project anchor. Read only that note
@@ -170,6 +187,31 @@ async function projectMembers(store, profile, projectId, ids) {
     if (member?.links?.some(other => sameEdge(other, edge))) members.set(member.id, member);
   }
   return members;
+}
+
+// A label followed by one distinctive name can be a useful lead when the
+// label is missing. Never treat a project name or arbitrary subject as noise.
+// Only explicit searches can offer leads, never automatic prompt context.
+const labelledLookup = /^(notes?|reference|tickets?|issues?|roadmap|agenda|plans?|tracking)\s+(#\d{3,}|[\p{L}\p{N}][\p{L}\p{N}._-]{3,})$/u;
+export async function searchNotes(store, profile, { query, limit, projectId }) {
+  const scope = projectId ? await projectMembers(store, profile, projectId) : null;
+  const ranked = text => rankMemories([...scope.values()], searchTerms(text), text);
+  const results = scope
+    ? ranked(query).slice(0, limit).map(({ lastEditor, autoReceipt, ...row }) => summarizeMemory(row))
+    : (await store.listMemories(profile, { query, limit, offset: 0 })).items;
+  const hint = !results.length && labelledLookup.exec(query);
+  if (!hint) return { results };
+  const [, unmatched, name] = hint;
+  const candidates = scope ? ranked(name) : (await store.listMemories(profile,
+    { query: name, offset: 0, limit: 2, embedQuery: () => null })).items;
+  if (candidates.length !== 1) return { results };
+  const id = candidates[0].id;
+  const row = (scope ?? await rowsById(store, profile, [id])).get(id);
+  if (!row || !projectEligible(row) || (!scope && row.links?.some(edge => edge.type === 'part_of'))) return { results };
+  // A prefix or semantic neighbor is insufficient for a partial match.
+  const phrase = ' ' + words(name).join(' ') + ' ';
+  if (![row.title, row.body].some(text => (' ' + words(text).join(' ') + ' ').includes(phrase))) return { results };
+  return { results, suggestion: { id, unmatched } };
 }
 
 const titleKey = title => title.normalize('NFC').trim().replace(/ +/gu, ' ').toLowerCase();

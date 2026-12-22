@@ -140,28 +140,33 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
           }, 'text-button'));
           panel.append(el('strong', { class: 'health-heading' }, 'Recent agent use'));
           if (history) {
-            const searches = history.events.filter(row => !row.memoryId).length;
+            const opens = history.events.filter(row => row.memoryId).length;
+            const contexts = history.events.filter(row => row.delivery === 'context').length;
             const oldest = history.events.at(-1);
-            panel.append(hint(oldest ? count(history.events.length - searches, 'open') + ' · ' + count(searches, 'result list') + ' since ' + dateLong(oldest.at)
+            panel.append(hint(oldest ? count(opens, 'open') + ' · ' + count(contexts, 'context request') + ' · ' +
+              count(history.events.length - opens - contexts, 'result list') + ' since ' + dateLong(oldest.at)
               : 'No agent activity recorded for this profile yet.'));
             categories(sections.slice(activityStart));
             panel.append(el('details', { class: 'detail-help' }, el('summary', {}, 'How activity is counted'),
-              hint('Counts cover the last ' + history.limit + ' recorded requests. Earlier reads may be missing. A result shows a preview. An open fetches the full memory.')));
+              hint('Counts cover the last ' + history.limit + ' recorded requests. Previews show snippets. Context includes full notes. An open fetches one note by ID. Older result lists may include both previews and full notes.')));
           } else panel.append(hint('Could not load recent agent activity.'));
           panel.closest('dialog').scrollTop = 0;
         }
         function activity(event) {
           const label = labels.get(event.connectionId) ?? 'Connection ' + event.connectionId.slice(0, 8);
           const stamp = label + ' · ' + dateLong(event.at);
+          const revision = id => event.versions?.[id] ? ' · revision ' + event.versions[id] : '';
           if (event.memoryId) {
             const row = notes.get(event.memoryId);
-            return row ? open(row, stamp + ' · Opened') : hint(stamp + ' · Opened a removed memory');
+            return row ? open(row, stamp + ' · Opened' + revision(row.id)) : hint(stamp + ' · Opened a removed memory');
           }
+          const kind = event.delivery === 'context' ? 'full note in context' : event.delivery === 'preview' ? 'preview' : 'memory result';
           const list = el('details', { class: 'review-pair' },
-            el('summary', {}, stamp + ' · ' + count(event.matches.length, 'memory result')));
+            el('summary', {}, stamp + ' · ' + count(event.matches.length, kind,
+              event.delivery === 'context' ? 'full notes in context' : kind + 's')));
           for (const id of event.matches) {
             const row = notes.get(id);
-            list.append(row ? open(row) : hint('Removed memory'));
+            list.append(row ? open(row, 'Returned' + revision(id) + ' · Current text') : hint('Removed memory'));
           }
           return list;
         }
@@ -209,7 +214,7 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
           if (health) panel.append(button('Back to memory health', summary, 'text-button'));
           panel.append(el('strong', {}, rows.length ? label + ' · ' + rows.length : 'Nothing left to review.'),
             hint('Checked ' + count(examined, 'memory', 'memories') + ' in this profile.'));
-          if (key === 'activity') panel.append(hint('Open a result list to see the matching memories. Previews show their current text.'));
+          if (key === 'activity') panel.append(hint('Revisions identify what the agent received. Open a note to see its current text.'));
           const suggestions = ['all', 'duplicate', 'conflict', 'expired', 'temporary', 'related'].includes(key);
           if (suggestions) {
             if (rows.length) panel.append(hint(key === 'temporary'
@@ -226,7 +231,8 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
             if (suggestions) panel.append(pair(row, key, start));
             else if (key === 'activity') panel.append(activity(row));
             else panel.append(open(row, key === 'flagged' ? 'Flagged conflict' :
-              count(usage.opened.get(row.id) ?? 0, 'open') + ' · ' + count(usage.returned.get(row.id) ?? 0, 'result')));
+              count(usage.opened.get(row.id) ?? 0, 'open') + ' · ' + (usage.inContext.get(row.id) ?? 0) + ' in context · ' +
+              count((usage.returned.get(row.id) ?? 0) - (usage.inContext.get(row.id) ?? 0), 'other result')));
           }
           if (end < rows.length) panel.append(button('Next', () => show(key, end)));
           panel.closest('dialog').scrollTop = 0;

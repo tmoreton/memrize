@@ -4,9 +4,10 @@ For routine **memrize.ai** application releases, use [GitHub Actions](#release-m
 
 Run commands from the project root. Choose the procedure for your installation before running the deploy script.
 
-- **Public signup** · The [standard script](#standard-deployment) sets `PublicSignup=true` and returns an AWS address. A domain is optional.
+- **Private quick start** · [Run the installer](#private-quick-start) for an invitation-only workspace with an AWS address.
+- **Public signup** · The [standard script](#standard-deployment) sets `PublicSignup=true` for a new stack. A domain is optional.
 - **Existing connections on an AWS address** · [Add a regional domain](#regional-domain-with-existing-agent-connections) while keeping the original endpoint active.
-- **Invitation only** · Use the [custom domain procedure](#optional-custom-domain-and-private-enrollment) to manage the stack parameters directly.
+- **Private custom domain** · Use the [custom domain procedure](#optional-custom-domain-and-private-enrollment) to manage the stack parameters directly.
 
 For a stack already running the AgentCore publisher, [migrate its existing memories](storage.md#upgrading-an-agentcore-installation) before deploying this release.
 
@@ -67,9 +68,26 @@ To compare models before enabling one, run `node scripts/benchmark-profile.mjs M
 
 For [Amazon Ergo 1.0](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html), the benchmark supports `us.amazon.ergo-1.0`. This inference profile can route synthetic requests across US Regions. The benchmark uses the same request and response handling as the organizer. Use `MEMORY_CONSOLIDATION_WORKER=1 node scripts/benchmark-profile.mjs --challenge us.amazon.ergo-1.0` to test one larger synthetic profile with the nightly timeout. This makes one billable request. Check `sentenceLabels` for labels that repeat a whole source sentence.
 
+## Private quick start
+
+[Open AWS CloudShell in Ohio](https://us-east-2.console.aws.amazon.com/cloudshell/home?region=us-east-2) and use the [one-line checkout command](../README.md#deploy-to-your-aws-account), or work in an existing checkout on macOS or Linux. CloudShell uses the signed-in console identity. For a local terminal, sign in with AWS CLI v2 and select the intended `AWS_PROFILE`. Use Node.js 22.13+, npm, Git, Python 3 and zip. Check `node --version` before starting. [CloudShell software](https://docs.aws.amazon.com/cloudshell/latest/userguide/vm-specs.html)
+
+The deploying role needs the [standard deployment permissions](#standard-deployment) plus permission to list Cognito group members, create a user and add them to a group. AWS bills the deploying account, including a customer-managed KMS key, Cognito Plus and storage. A private workspace still has a public HTTPS endpoint. Its data requires authentication and public registration is disabled.
+
+1. Optionally run `npm run deploy:aws -- --plan` to check prerequisites, AWS identity, region, stack name and enrollment. This reads stack information without creating resources or sending email. It cannot predict IAM permissions or every service quota.
+2. Run `npm run deploy:aws`. Confirm the displayed account and region. The default stack is `MemrizePrivate` in `AWS_REGION` or `us-east-2` when unset. Set `MEMERIZ_STACK` for a separate installation. Enter the first administrator's email and type `deploy` to proceed. Press Enter at confirmation to cancel.
+3. The installer runs the local tests, packages Lambda, creates the stack, configures MCP callbacks and verifies the site, login, closed signup, unauthenticated API responses and agent downloads. Cognito then emails the administrator a temporary password. Open the printed `/app` link to sign in and replace it.
+4. In **Agent connections**, select **Connect an agent**. Choose a profile and lookup access for a receiving agent. Use a separate connection with save access for a sender. [Try a handoff](agents.md#start-a-handoff-from-codex-or-claude-code).
+
+### Retry or update
+
+Run the same command in the same checkout and region after correcting an error, or from a reviewed newer checkout to update. The installer checks the generated bucket, signup setting, domain settings and `MemrizeSetup=private-v1` stack tag. It refuses to adopt other stacks. Existing administrators skip the invitation step. A new release keeps the original address. To inspect a failed or pending stack, open **CloudFormation → Stacks → Events** in that region. A rollback can leave retained resources. Review [removal and retention](#verify-and-remove-a-deployment) before any cleanup.
+
+If an invitation arrived but the group assignment failed, use only the `admin-add-user-to-group` step under [Invite your first administrator](#3-invite-your-first-administrator). Read `CognitoUserPoolId` from this stack's **Outputs**, use the same email and select this stack's region. Creating another user is unnecessary.
+
 ## Standard deployment
 
-Use macOS, Linux or AWS CloudShell with Node.js 22.13+, npm, AWS CLI v2 and zip. In CloudShell, omit `AWS_PROFILE` to use the signed-in console identity. Set `MEMERIZ_STACK` for a separate installation. AWS usage is billed to the deploying account.
+Use this path for **public enrollment**. Use macOS, Linux or AWS CloudShell with Node.js 22.13+, npm, Git, Python 3, AWS CLI v2 and zip. In CloudShell, omit `AWS_PROFILE` to use the signed-in console identity. Set `MEMERIZ_STACK` for a separate installation. AWS usage is billed to the deploying account.
 
 Run the command with AWS CLI credentials that can provision CloudFormation, Lambda, API Gateway, Cognito, IAM, Bedrock embeddings, DynamoDB, S3, KMS, and CloudWatch Logs.
 

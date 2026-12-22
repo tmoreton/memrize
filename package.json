@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node src/start.js",
     "invite": "node src/invite.js",
+    "deploy:aws": "sh scripts/deploy.sh --private",
     "test": "node --test",
     "skill:install": "node scripts/install-skill.mjs",
     "benchmark": "node scripts/benchmark-memory.mjs"

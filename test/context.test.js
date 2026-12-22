@@ -246,6 +246,9 @@ test('local MCP full context is grant-bound, audited, bounded and strips editor 
   assert.equal(receipt.connectionId, reader.grant.id);
   assert.equal(receipt.sampleId, projectId);
   assert.deepEqual(receipt.matches, [projectId, member]);
+  assert.equal(receipt.delivery, 'context');
+  assert.deepEqual(receipt.versions, { [projectId]: 1, [member]: 1 });
+  assert.equal(receipt.memoryId, undefined);
   assert.deepEqual((await reader.call(input, 'get_project_context')).structuredContent.links, full.links);
   assert.deepEqual((await reader.call({ query: 'Trailhead', project: true })).structuredContent.results, full.results);
   assert.deepEqual((await reader.call({ query: 'Trailhead' })).structuredContent.results, [full.results[0]]);

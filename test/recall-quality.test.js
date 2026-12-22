@@ -86,6 +86,15 @@ test('semantic recall separates paraphrases from adjacent topics with little key
   assert.deepEqual((await hosted([site]).search('Where is the mobile repo?')).rows, []);
 });
 
+test('whole identifiers beat similar ticket numbers even when vectors favor the other note', async () => {
+  const exact = note('exact', 'Queue incident', 0.03, { body: 'See OPS-451 for the retry change.' });
+  const nearby = note('nearby', 'OPS-4510', 0.91);
+  const { search } = hosted([nearby, exact]);
+  assert.deepEqual((await search('OPS-451')).rows, [exact]);
+  assert.deepEqual((await search('OPS-452')).rows, []);
+  assert.deepEqual((await search('OPS-4510')).rows, [nearby]);
+});
+
 test('naming a guide in a longer question beats a similar note about the same project', async () => {
   const guide = note('guide', 'Orchard welcome guide', 0.3, { body: 'Use a calm, practical tone.' });
   const website = note('site', 'Orchard website voice', 0.5, { body: 'Use the welcome guide tone.' });

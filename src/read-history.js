@@ -5,7 +5,18 @@ import { sampleResult, summarizeMemory } from './workspace-records.js';
 export function recordGraphResults(store, connection, profile, data) {
   const rows = data.results ?? [...data.links, ...data.suggestions].map(item => item.memory);
   const sample = data.results && sampleResult(rows.map(row => row.preview === undefined ? summarizeMemory(row) : row));
-  return store.recordRead(connection, profile, null, sample, rows.map(row => row.id));
+  return recordResults(store, connection, profile, rows, sample, rows.some(row => row.body !== undefined));
+}
+
+// Only identifiers and revision numbers leave the response builder. A full
+// note included in context is not a direct open for a recall test.
+export function recordResults(store, connection, profile, rows, sample, context = false) {
+  const revisions = rows.filter(row => Number.isSafeInteger(row.version)).map(row => [row.id, row.version]);
+  return store.recordRead(connection, profile, null, sample, rows.map(row => row.id), { revisions, context });
+}
+
+export function recordOpen(store, connection, profile, memory) {
+  return store.recordRead(connection, profile, memory.id, null, null, { revisions: [[memory.id, memory.version]] });
 }
 
 // Separate from file metadata and its generation. A read never contends with
@@ -15,9 +26,13 @@ export const historyLimit = 100;
 
 const slot = sequence => 'read#' + (sequence % historyLimit);
 
-export function recordReceipt(store, profile, connection, memoryId, sampleId, matches, at) {
+export function recordReceipt(store, profile, connection, memoryId, sampleId, matches, at, { revisions = [], context } = {}) {
+  const ids = memoryId ? [memoryId] : [...new Set(matches ?? [])].slice(0, 50);
+  const versions = revisions.filter(([id, v]) => ids.includes(id) && Number.isSafeInteger(v) && v > 0);
   const event = { at, connectionId: connection ?? 'desktop',
-    ...(memoryId ? { memoryId } : { matches: [...new Set(matches ?? [])].slice(0, 50), ...(sampleId && { sampleId }) }) };
+    delivery: memoryId ? 'open' : context ? 'context' : 'preview',
+    ...(versions.length && { versions: Object.fromEntries(versions) }),
+    ...(memoryId ? { memoryId } : { matches: ids, ...(sampleId && { sampleId }) }) };
   if (!store.db) return hostedReceipt(store, profile, event);
   const db = store.db;
   try {

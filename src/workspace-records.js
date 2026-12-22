@@ -44,7 +44,16 @@ export function words(text) {
     .replace(/['’]s\b/gu, '').match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
+// Word boundaries need not be spaces. Keep adjacent characters together
+// for the final check, including combining Hangul syllables.
+export const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+export const singleHan = /^\p{Script=Han}$/u;
+export function infixTerm(term) {
+  return cjk.test(term) && (singleHan.test(term) || Array.from(term.normalize('NFC')).length >= 2);
+}
+
 export function singular(term) {
+  if (term === 'postgres') return term;
   if (term === 'named') return 'name';
   if (term === 'repositories') return 'repository';
   if (/^[a-z]{3,}s$/u.test(term) && !/(ss|us|is)$/u.test(term)) return term.slice(0, -1);
@@ -80,6 +89,9 @@ const properties = new Map([
 ]);
 const memoryAliases = new Map([
   ...aliases, ...properties,
+  ['postgres', ['postgres', 'postgresql']],
+  ['postgresql', ['postgresql', 'postgres']],
+  ['rollback', ['rollback', 'revert', 'undo']],
   ['retained-snapshot', ['snapshot', 'backup']],
 ]);
 // These longer forms share the indexed prefix. Keep ordinary prefix
@@ -135,6 +147,13 @@ export function recallEligible(row, historical) {
 // property into one term so a single synonym cannot count as multiple hits.
 function memoryQuestion(topic) {
   let text = topic
+    .replace(/^(?:the )?user (?:wants|needs) to (?:know about|check on|prepare for a meeting with|plan a trip to)\s+/iu, '')
+    .replace(/\s+[—–-]\s+what (?:should (?:we|i) know(?: about (?:it|them|him|her))?|have we tried before)\??$/iu, '')
+    .replace(/^(?:please )?tell me (?:all )?about\s+/iu, '')
+    .replace(/^what (?:did (?:we|i) decide|should (?:we|i) know|do you know) about\s+/iu, '')
+    .replace(/^why (?:did|do) (?:we|i) (?:choose|pick|select)\s+/iu, '')
+    .replace(/\b(?:works?|working|runs?|running|operates?|operating) without (?:an? )?(?:network|internet)(?: connection)?\b/iu, 'offline')
+    .replace(/\b(?:undo|roll back) (?:a |the )?(?:bad |failed )?(.+? )?(?:rollout|deployment)\b/iu, 'rollback $1')
     .replace(/\bwho (?:reads|will read|should read)\b/iu, 'audience')
     .replace(/\bwho (?:is|are) (?:the )?(?:(?:intended|target) )?readers? (?:of|for)\b/iu, 'audience')
     .replace(/\b(?:gets?|getting) (?:the )?new ([^?!.]+?) started\b/iu, 'onboarding $1')
@@ -155,7 +174,7 @@ function memoryQuestion(topic) {
   if (/\bretention\b/iu.test(text)) {
     text = text.replace(/\b(?:policy|period)\b/iu, ' ');
   }
-  return text;
+  return text.trim() || topic;
 }
 
 function queryTerms(query, memory) {
@@ -275,7 +294,19 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
   const minimumSubject = lexicalMinimum(subjects);
   const question = /^(?:who|what|which|when|where|why|how)\b|\?\s*$/iu.test(query.trim());
   const vocabulary = !subjects.length ? aliases : question ? questionAliases : memoryAliases;
-  const required = terms.filter(term => properties.has(term) || phraseConcept(term) || term === action?.term);
+  // A named subject in a question cannot be substituted with a different
+  // project just because both notes cover the other words in the question.
+  const named = question ? (query.match(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{N}]+/gu) ?? []).flatMap(words).map(singular) : [];
+  const attribute = /^what(?:['’]s| is| are) (?:the )?([\p{L}\p{N}]+) (?:for|of)\b/iu.exec(query)?.[1];
+  const requested = attribute && singular(words(attribute)[0]);
+  const required = terms.filter(term => properties.has(term) || phraseConcept(term) || term === action?.term
+    || term === requested || named.includes(term));
+  const why = /^why\b/iu.test(query);
+  // A partial ticket number or neighboring version is not the requested ID,
+  // even when the embedding is very close. Compare whole contiguous tokens.
+  const identifiers = query.length <= 200 ? (query.match(/[a-z0-9]+(?:[._-][a-z0-9]+)*/giu) ?? [])
+    .filter(value => value.length >= 4 && /[a-z]/iu.test(value) && /[0-9]/u.test(value)) : [];
+  const identifier = identifiers.length === 1 && ' ' + words(identifiers[0]).join(' ') + ' ';
   const now = Date.now();
   function relevance(row) {
     if (!recallEligible(row, historical)) return 0;
@@ -283,6 +314,7 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
     if (mail && intent) return mailScore(mail, intent, terms);
     const titleWords = words(row.title);
     const bodyWords = words(mail && !terms.includes('gmail') ? mail.body : row.body);
+    if (identifier && ![titleWords, bodyWords].some(list => (' ' + list.join(' ') + ' ').includes(identifier))) return 0;
     const title = phraseTerms(titleWords, true).map(singular);
     const body = phraseTerms(bodyWords, true).map(singular);
     let matched = 0;
@@ -295,6 +327,11 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
       const literal = term === 'retained-snapshot' ? 'snapshot' : term;
       if (title.includes(literal)) score = 6;
       else if (body.includes(literal)) score = 5;
+      else if (infixTerm(term)) {
+        const contains = word => word.normalize('NFC').includes(term.normalize('NFC'));
+        if (title.some(contains)) score = 4;
+        else if (body.some(contains)) score = 3;
+      }
       else if (matchesConcept(term, row, title, body)) score = 4;
       else if (variants) {
         // "Keep files in this folder" describes a location, not a duration.
@@ -330,7 +367,9 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
     else if (phrase && (' ' + bodyWords.join(' ') + ' ').includes(phrase)) phraseBonus = 1;
     const text = (matched * 55 + quality * 3) / Math.max(1, terms.length);
     const ageDays = Math.max(0, now - (row.updatedAt ?? 0)) / 86_400_000;
-    return (exactTitle ? 120 : 0) + text + phraseBonus * 3 + cosine * 20 + (row.status === 'pinned' ? 3 : 0) + 1 / (1 + ageDays / 30);
+    const explanation = why && /\b(?:because|so that|in order to|due to)\b/iu.test(row.body);
+    return (exactTitle ? 120 : 0) + text + phraseBonus * 3 + cosine * 20 + (explanation ? 2 : 0)
+      + (row.status === 'pinned' ? 3 : 0) + 1 / (1 + ageDays / 30);
   }
   const matches = rows.map(row => ({ row, score: relevance(row), time: mailContent(row)?.at || row.updatedAt })).filter(item => item.score > 0);
   const ids = new Set(matches.map(item => item.row.id));

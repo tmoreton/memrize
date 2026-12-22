@@ -7,6 +7,12 @@ description: Set up the Memory Workspace dashboard in a user's own AWS account. 
 
 Use the copy of Memory Workspace in the current project. Read the [deployment guide](../../../README.md#deploy-to-your-aws-account) for the exact stack parameters and release commands. Run commands from the project root, alongside `package.json`. For a local-only workspace, follow [Run locally](../../../README.md#run-locally).
 
+## Choose a deployment path
+
+For a new invitation-only workspace on an AWS-generated HTTPS address, use the [private quick start](../../../docs/deployment.md#private-quick-start). Run `npm run deploy:aws -- --plan` to check the account, region and stack first. Review the charges and target with the owner. With authorization, run `npm run deploy:aws` in an interactive terminal. The installer tests and packages the application, provisions the stack, checks closed signup and private API access, and invites the first administrator. Keep the email and invitation private. Use the printed workspace address and the dashboard's **Agent connections** for the first handoff. The installer owns its own private stack and can resume an interrupted release.
+
+Use the steps below for an invitation-only installation on a custom domain. For releases of the existing memrize.ai service, use the [GitHub Actions workflow](../../../docs/deployment.md#release-memrizeai-from-github).
+
 ## Prepare the account
 
 1. Find the caller's AWS account and role with STS `GetCallerIdentity`. Confirm the target if the user hasn't supplied it or if it differs from the active credentials. Use that account consistently for both Regions. Check for a stack with the chosen name before deploying. If one exists, resolve whether this is an update or a separate install.

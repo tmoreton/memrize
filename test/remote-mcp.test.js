@@ -271,9 +271,9 @@ test('hosted context returns current notes only inside the chosen project and gr
     const grant = await request('/api/remote-connections', { method: 'POST', browser: 'fixture=owner',
       body: { profileId: work, label: permission, permission, authentication: 'token' } });
     assert.equal(grant.status, 201);
-    const read = async args => {
+    const read = async (args, name = 'get_context') => {
       const reply = await request('/mcp', { method: 'POST', token: grant.data.key, body: {
-        jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_context', arguments: args },
+        jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args },
       } });
       assert.equal(reply.status, 200);
       assert.equal(reply.data.result.isError, undefined);
@@ -290,6 +290,22 @@ test('hosted context returns current notes only inside the chosen project and gr
       { profile, projectId: workNote, results: [expected], links: [] });
     assert.deepEqual(await read({ projectId: personalNote, query: 'pnpm' }),
       { profile, projectId: personalNote, results: [], links: [] });
+    assert.deepEqual(await read({ projectId: workNote, query: 'pnpm' }, 'search_memory'),
+      { profile, results: [{ id: member, title: 'Decision', preview: 'Use pnpm.', status: 'pinned', kind: 'Note' }] });
+    assert.deepEqual(await read({ projectId: personalNote, query: 'pnpm' }, 'search_memory'), { profile, results: [] });
+    const replaced = { type: 'supersedes', from: member, to: workNote };
+    anchor.status = 'superseded';
+    anchor.links = [edge, replaced];
+    note.links = [edge, replaced];
+    const opened = await read({ id: workNote }, 'get_memory');
+    assert.equal(opened.memory.id, workNote);
+    assert.equal(opened.memory.status, 'superseded');
+    assert.deepEqual(opened.replacement, { id: member, status: 'pinned' });
+    assert.doesNotMatch(JSON.stringify(opened), /pnpm|internal|private|@example/u);
+    anchor.links = [{ ...replaced, from: personalNote }];
+    assert.equal((await read({ id: workNote }, 'get_memory')).replacement, undefined);
+    delete anchor.status;
+    anchor.links = note.links = [edge];
     assert.ok(rows.get(`USER#${user.id}/REMOTE_CONNECTION#${grant.data.connection.id}`).lastSearchAt);
   }
 });

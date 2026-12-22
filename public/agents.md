@@ -72,7 +72,8 @@ For a named task, use `get_context` with `projectName` to resume its decision an
 
 | Task | Shortest path |
 | --- | --- |
-| Read a note | Use `get_memory` with a known `id`. Otherwise call `search_memory` with the question in `query` and choose a matching ID. |
+| Find a note | Call `search_memory` with the question in `query`. Pass a known `projectId` to search only that project and its confirmed members. A separate `suggestion` is a partial match. Check it with `get_memory` and explain which word was unmatched. |
+| Read a note | Use `get_memory` with a known `id`. If superseded, keep the original as history and check `replacement.id` with a separate `get_memory` call. Report a conflict or missing replacement before acting. |
 | Recover project context | Use `get_context` for up to three full notes or `get_project_context` for previews. Include the selected project note's `projectId` to restrict the query to that note and confirmed direct members. Flag conflicts. Use superseded notes for history only. |
 | Save a requested note | Call `remember` with `title`, `body`, `kind` (Note, Preference, Fact or Workflow), `"deduplicate": true` and a new UUID as `requestId`. Reuse the returned note ID. |
 | Extract a note | Use `ingest_memory` with `text`, `source` (type `text` with a title, or `gmail` with message metadata) and one stable `requestId` per source. Exclude secrets. Set `source.assisted` only for approved Gmail analysis with configured Bedrock and set `source.promotional` for promotions. A `review` flag invites human inspection only. `skipped` means no note. Call `get_related_memories` with a saved ID to review link suggestions. |

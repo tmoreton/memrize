@@ -32,7 +32,7 @@ function fixture(count = 1000) {
       stats.fallback++;
       return { Items: [...rows.values()] };
     }
-    assert.equal(input.ProjectionExpression, 'pk, sk, memoryKey, kw1');
+    assert.equal(input.ProjectionExpression, 'pk, sk, memoryKey, kw1, kwVersion');
     assert.ok(input.ConsistentRead);
     stats.pages++;
     const start = input.ExclusiveStartKey?.offset ?? 0;
@@ -40,6 +40,10 @@ function fixture(count = 1000) {
     const Items = page.map(row => {
       const ref = timelineItem(pk, 'work', row);
       if (row.legacy) delete ref.kw1;
+      if (row.prefixOnly) {
+        delete ref.kwVersion;
+        ref.kw1 = keywordBytes({ title: row.title, body: 'Old prefixes' });
+      }
       return ref;
     });
     if (stats.race) stats.revision += 'x';
@@ -66,6 +70,39 @@ test('existing hosted kw1 signatures remain readable without rewriting the index
     'dd155eca60cc89bdc8d9a63bfe1b7fc5be92cf473acdcaaa0ccce3b65d07ecf0');
 });
 
+test('character pairs and conversational queries reach older notes beyond the vector window', async t => {
+  const { note, search, stats } = fixture(100);
+  const db = new Store(':memory:');
+  t.after(() => db.close());
+  const now = Date.now();
+  db.initialInvite('query@example.test', 'invite', now, now + 60000);
+  const owner = db.acceptInvite('invite', 'hash', 'session', now, now + 60000);
+  const [work] = db.profiles(owner.id);
+  const samples = [
+    ['Decision', 'Beacon uses PostgreSQL for transactions.', 'Why did we choose Postgres for Beacon?'],
+    ['Travel', '来週の水曜日に東京の顧客と会う', '東京 水曜日'],
+    ['Meeting', '登记北京展览中心的会议时间', '北京 会议'],
+    ['Conference', '내일은서울에서회의를합니다', '서울 회의'],
+    ['Reference', 'The cobaltwing schedule is on hold.', 'Tell me all about cobaltwing'],
+    ['Rollbacks', 'Revert the Beacon release.', 'How do we undo a failed Beacon rollout?'],
+    ['Weekend', '先週の公園で桜が満開だった', '桜 満開'],
+    ['Person', 'Met with Mirabelle last month.', 'User wants to know about Mirabelle — what should I know?'],
+  ];
+  for (const [i, [title, body]] of samples.entries()) {
+    db.createMemory(work.id, { title, body, kind: 'Fact' }, 'user', 'QA', now);
+    note(101 + i, title, body).prefixOnly = i === 1;
+  }
+  for (const [i, [title, , query]] of samples.entries()) {
+    assert.deepEqual(await search(query), [String(101 + i)], query);
+    assert.deepEqual(db.listMemories(work.id, { query, limit: 5, offset: 0 }).items.map(m => m.title), [title]);
+  }
+  assert.deepEqual(await search('東京 水曜日以外'), []);
+  assert.deepEqual(await search('北京 水曜日'), []);
+  assert.deepEqual(await search('Why did we choose Postgres for Northwind?'), []);
+  assert.equal(stats.pages, 2); // one prefix-only read and one upgrade, then reuse
+  assert.equal(stats.fallback, 0);
+});
+
 test('saturated search reads compact pages once and reloads only candidates, including current status', async () => {
   const { search, stats, note } = fixture();
   const row = note(1000, 'Orchard window');
@@ -79,6 +116,15 @@ test('saturated search reads compact pages once and reloads only candidates, inc
   assert.equal(stats.pages, 2);
   assert.equal(stats.notes, 404);
   assert.equal(stats.fallback, 0);
+});
+
+test('an explanation beats a newer mention, and a missing attribute stays unanswered', async () => {
+  const { note, search } = fixture(100);
+  note(101, 'Kestrel storage', 'Kestrel uses SQLite because the demo must run offline.');
+  note(102, 'Kestrel tests', 'Test the offline demo for Kestrel before publishing.');
+  assert.equal((await search('Why can the Kestrel demo work without a network?'))[0], '101');
+  assert.deepEqual(await search('What is the timeout for the Kestrel demo tests?'), []);
+  assert.deepEqual(await search('Where are the Oriole demo tests?'), []);
 });
 
 test('legacy and new notes match the text ranker on aliases, prefixes, exact titles and accents without vectors', async () => {

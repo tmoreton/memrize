@@ -8,7 +8,7 @@ import { Store } from '../src/store.js';
 import { DynamoStore } from '../src/dynamo-store.js';
 import { createApp } from '../src/http.js';
 import { digest, token, sessionCookie } from '../src/security.js';
-import { attachReceipts, readHistory, historyLimit } from '../src/read-history.js';
+import { attachReceipts, readHistory, historyLimit, recordResults } from '../src/read-history.js';
 import { reviewPage } from '../src/review.js';
 import { reviewIndex, usageSummary } from '../public/review-index.js';
 
@@ -66,6 +66,10 @@ test('the owner sees exact reads after intervening calls, while agents and other
   const { events } = await api('/read-history');
   assert.equal(events.length, 4);
   assert.deepEqual(events[3].matches, [first.id]);
+  assert.equal(events[3].delivery, 'preview');
+  assert.deepEqual(events[3].versions, { [first.id]: 1 });
+  assert.equal(events[0].delivery, 'open');
+  assert.deepEqual(events[0].versions, { [first.id]: 1 });
   assert.ok(events.every(row => row.connectionId === grant.id));
   assert.doesNotMatch(JSON.stringify(events), /Frost|Orchard|Garden|March|health@example|Client/u);
   const index = reviewIndex();
@@ -261,5 +265,14 @@ test('local and hosted history rotate at the same bound and distinguish sample s
     assert.equal(connections[0].openReceipt, 0);
     assert.equal(connections[0].sampleReceipt, ids.length + 1);
     assert.equal(connections[1].sampleReceipt, 0);
+    await recordResults(db, grant.id, work.id, [{ id: ids[1], version: 7, body: 'private fixture' }], null, true);
+    const [event] = (await readHistory(db, work.id)).events;
+    assert.equal(event.delivery, 'context');
+    assert.deepEqual(event.versions, { [ids[1]]: 7 });
+    assert.doesNotMatch(JSON.stringify(event), /private fixture/u);
+    const summary = usageSummary(new Map([[ids[1], { current: true, id: ids[1] }]]), [event]);
+    assert.equal(summary.inContext.get(ids[1]), 1);
+    assert.equal(summary.opened.size, 0);
+    assert.equal(summary.unseen.length, 0);
   }
 });

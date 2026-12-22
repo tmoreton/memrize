@@ -8,7 +8,7 @@ import { manageProfile, profileAction } from './profiles.js';
 import { changeTrash, deletion, listTrash, pruneTrash, removeMemory, trashAction } from './trash.js';
 import { sources, syncSource, syncLinkedSource } from './sources.js';
 import { reviewQueue, reviewInput, approveReview, reviewPage } from './review.js';
-import { readHistory, attachReceipts, recordGraphResults } from './read-history.js';
+import { readHistory, attachReceipts, recordGraphResults, recordOpen, recordResults } from './read-history.js';
 import { backupRoute } from './backup.js';
 import { teamRequest, TeamError, recordActivity } from './teams.js';
 import { serveOcrAsset } from './ocr-assets.js';
@@ -325,14 +325,14 @@ async function serveDesktopApi(request, response, url, hosted) {
   if (operation === 'search') {
     const options = parse(desktopQuery, Object.fromEntries(url.searchParams));
     const page = await store.listMemories(profile.id, { ...options, offset: 0 });
-    assert(await store.recordRead(null, profile.id, null, sampleResult(page.items), page.items.map(row => row.id)), 403, 'The shared profile changed.');
+    assert(await recordResults(store, null, profile.id, page.items, sampleResult(page.items)), 403, 'The shared profile changed.');
     return send(response, 200, desktopSearch.parse({ profile, results: page.items }));
   }
   const memoryPath = /^\/api\/agent\/memories\/([^/]+)$/u.exec(url.pathname);
   assert(memoryPath, 404, 'Route not found.');
   const memory = await store.memory(profile.id, parse(id, memoryPath[1]));
   assert(memory, 404, 'Memory not found in the shared profile.');
-  assert(await store.recordRead(null, profile.id, memory.id), 403, 'The shared profile changed.');
+  assert(await recordOpen(store, null, profile.id, memory), 403, 'The shared profile changed.');
   return send(response, 200, { memory: desktopMemory.parse(memory) });
 }
 
@@ -652,14 +652,14 @@ export function createApp(defaultStore, { hosted } = {}) {
         if (method === 'GET' && parts.length === 3) {
           const options = queryOptions(url);
           const page = await store.listMemories(grant.profileId, options);
-          assertAgentAccess(response, await store.recordRead(grant.id, grant.profileId, null,
-            options.query && sampleResult(page.items), page.items.map(row => row.id)));
+          assertAgentAccess(response, await recordResults(store, grant.id, grant.profileId, page.items,
+            options.query && sampleResult(page.items)));
           return send(response, 200, { ...page, profile: { id: grant.profileId, name: grant.profileName } });
         }
         if (method === 'GET' && parts.length === 4) {
           const memory = await store.memory(grant.profileId, parse(id, parts[3]));
           assert(memory, 404, 'Memory not found.');
-          assertAgentAccess(response, await store.recordRead(grant.id, grant.profileId, memory.id));
+          assertAgentAccess(response, await recordOpen(store, grant.id, grant.profileId, memory));
           return send(response, 200, { memory });
         }
         if (method === 'POST' && parts.length === 3) {
@@ -1033,7 +1033,7 @@ export function createApp(defaultStore, { hosted } = {}) {
             const includeLinks = !siteRead && url.searchParams.get('links') === '1';
             const page = await store.listMemories(profileId, { ...options, includeEditor: true, includeLinks });
             const found = siteRead && options.query && sampleResult(page.items);
-            if (siteRead) await store.recordRead('chatgpt', profileId, null, found, page.items.map(row => row.id));
+            if (siteRead) await recordResults(store, 'chatgpt', profileId, page.items, found);
             return send(response, 200, page);
           }
           if (method === 'POST') {
@@ -1048,7 +1048,7 @@ export function createApp(defaultStore, { hosted } = {}) {
           const memory = await store.memory(profileId, memoryId, true);
           assert(memory, 404, 'Memory not found.');
           if (method === 'GET') {
-            if (siteRead) await store.recordRead('chatgpt', profileId, memoryId);
+            if (siteRead) await recordOpen(store, 'chatgpt', profileId, memory);
             return send(response, 200, { memory });
           }
           if (method === 'PATCH') {
