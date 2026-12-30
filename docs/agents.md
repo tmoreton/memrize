@@ -68,6 +68,16 @@ In **ChatGPT desktop**, the setup prompt opens [ChatGPT setup](https://memrize.a
 
 In a **text-only chat**, open a memory in your workspace, choose **Copy for chat**, and paste it into the conversation. This shares a copy of that one note. For a larger snapshot, use the profile’s Markdown export.
 
+## Connect Kiro Crew
+
+Open [Connect Kiro Crew](https://memrize.ai/connect#kiro-crew) or choose **Agent connections → Connect an agent → Kiro Crew**. Use Kiro Crew 0.17.1 on macOS or Linux. Each private member needs a named store it owns and a separate Memrize profile. Shared Crew and the default store are unsupported.
+
+1. Download the provider ZIP, unzip it and install the `memrize` folder from Crew’s Library. Leave it disabled until you finish linking the profile.
+2. Select a profile and choose **Create read-only connection**. The grant covers all memories in that profile. File access, automatic capture and writes are disabled. The connection renews on use and expires after 30 days without renewal.
+3. Save the private file in Downloads on the Crew computer. Enter the member ID and memory store from Crew to generate a local command. Check the filename and profile before running it as the owner. The command uses the file path. Keep the file and installed bindings private. You can reopen the command in **Manage → Setup guide**. A lost file requires revoking the old connection and creating a new one.
+4. Enable Memrize, choose **Augment** and approve remote access in Crew. Up to 200 characters of a query or opening message can go to Memrize. Crew retains its own memory. The [manual guide](../integrations/kiro-crew/README.md) covers binding a project or a custom installation.
+5. Choose **Test memory** to add a sample note if needed. Paste the question into a fresh chat with that member outside a project. A successful check means Memrize recorded a new lookup of that sample through the selected connection. Check the source and answer in Crew. Revoke access under **Manage**.
+
 ## Connect a background service
 
 For an unattended service that can store a secret securely, choose **Agent connections → Connect an agent → Other setup options → Background service · automatic renewal** in your hosted workspace. Give each installation its own connection. Select one profile and the least access it needs. Save the private connection file and import it into the service’s secret settings. Keep the file out of chats, logs and repositories. If it is lost or exposed, revoke the connection and create a new one.

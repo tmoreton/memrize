@@ -59,3 +59,50 @@ test('service setup starts read-only, clears the previous label and capture, and
   assert.ok(controls.some(node => node.children.some(text => String(text).includes('12345678'))));
   assert.equal(elements.get('#dialog-extra').children[0].disabled, true);
 });
+
+test('Crew setup pins the profile and keeps the secret out of the page and command', async t => {
+  const { crewAvailable, crewSetup, bindingCommand } = await import('../public/crew-setup.js');
+  const app = { remote: true, profiles: [{ id: crypto.randomUUID(), name: 'First' },
+    { id: crypto.randomUUID(), name: 'Second' }] };
+  app.profileId = app.profiles[0].id;
+  const profileId = app.profiles[1].id, id = crypto.randomUUID(), key = 'synthetic-only';
+  const origin = 'https://memrize.ai';
+  globalThis.location = { origin: 'https://example.test' };
+  t.after(() => { delete globalThis.location; });
+  assert.equal(crewAvailable(app), false);
+  globalThis.location.origin = origin;
+  assert.equal(crewAvailable({ remote: false }), false);
+  const created = [], requests = [];
+  const api = async (path, method, data) => {
+    requests.push({ path, method, data });
+    return { connection: { ...data, id }, key, setup: { url: origin + '/mcp', tokenEndpoint: origin + '/oauth/token' } };
+  };
+  const { connect, link } = crewSetup({ app, api, openConnections() {}, startMemoryTest: grant => created.push(grant) });
+  connect();
+  const controls = () => elements.get('#dialog-content').children;
+  assert.ok(controls().some(node => node.href === '/download/memrize-kiro-crew.zip'));
+  await assert.rejects(ui.activeDialog.submit({ profileId: crypto.randomUUID() }), /available profile/u);
+  await ui.activeDialog.submit({ profileId, permission: 'edit', autoSave: 'on', member: 'private' });
+  const data = { profileId, client: 'kiro', authentication: 'client_credentials', permission: 'read', autoSave: false, label: 'Kiro Crew' };
+  assert.deepEqual(requests, [{ path: '/remote-connections', method: 'POST', data }]);
+  assert.equal(elements.get('#dialog-submit').disabled, true);
+  const values = { member: 'atlas', store: 'atlas-store' };
+  await assert.rejects(async () => ui.activeDialog.submit(values), /Save your connection/u);
+  assert.equal(JSON.stringify(controls()).includes(key), false);
+  const grant = { ...data, id };
+  link(grant);
+  assert.ok(!controls().some(node => node.children.includes('Save private connection file')));
+  for (const bad of ['default', 'conformance', 'x;pwd', '$(pwd)', '-q', 'x\n', '*', '../atlas', 'x'.repeat(81)]) {
+    assert.throws(() => bindingCommand(grant, { ...values, store: bad }));
+    assert.throws(() => bindingCommand(grant, { ...values, member: bad }));
+  }
+  assert.throws(() => bindingCommand({ ...grant, profileId: '$(pwd)' }, values));
+  assert.throws(() => bindingCommand({ ...grant, id: '../name' }, values));
+  ui.activeDialog.submit(values);
+  const command = bindingCommand(grant, values);
+  assert.ok(command.includes('--member atlas --store atlas-store --profile-id ' + profileId));
+  assert.ok(command.includes('/Downloads/memrize-' + id + '.json'));
+  assert.ok(!command.includes(key) && !command.includes(app.profileId));
+  elements.get('#dialog-extra').children.find(node => node.children.includes('Test memory')).dispatchEvent(new Event('click'));
+  assert.deepEqual(created, [grant]);
+});

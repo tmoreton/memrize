@@ -1,15 +1,18 @@
 import { $, activeDialog, button, copyField, dateLong, dateShort, dialog, downloadJSON, element, empty, field, input, select } from './ui.js';
 import { captureApproval, captureDialog, syncStatus } from './capture-ui.js';
+import { crewAvailable, crewSetup } from './crew-setup.js';
 import { agentClientNames, agentPrompt, agentRequest, chatgptPrompt, modelDisclosure, projectSetup, projectRequest, hostedSetup,
   pairingRequest, privateFilePrompt, promptControl, serverName } from './setup.js';
 
 export function agentConnections({ app, api, files, notice, openConnections, startMemoryTest, changeProfile, organize }) {
+  const crew = crewSetup({ app, api, notice, openConnections, startMemoryTest });
   let generation = 0;
   function clear() {
     generation++;
     $('#connection-list').replaceChildren();
   }
   function create(options = false) {
+    if (options === 'kiro' && crewAvailable(app)) return crew.connect();
     if (app.desktop && !app.remote) return manageDesktopAccess();
     if (!app.directSetup) return connectionForm();
     const other = element('details', { class: 'setup-details' }, element('summary', {}, 'Other setup options'),
@@ -20,7 +23,8 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
         ...(app.remote ? [button('Background service', () => connectionForm('service'))] : []),
         element('p', { class: 'muted' }, 'For text-only chats, open a memory and choose Copy for chat.')));
     other.open = options === true;
-    dialog({ title: 'Connect an agent', controls: [...instructions(), other], dismiss: false });
+    dialog({ title: 'Connect an agent', controls: [...instructions(),
+      ...(crewAvailable(app) ? [button('Kiro Crew', crew.connect)] : []), other], dismiss: false });
   }
 
   const prompt = () => promptControl(agentPrompt(location.origin));
@@ -107,7 +111,10 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     if (active) controls.append(button('Open profile', () => changeProfile(profileId), 'secondary',
       { 'aria-label': 'Open profile ' + profileName + ' for ' + label }));
     if (active) controls.append(testButton(label, connection));
-    if (active && app.files) controls.append(button('File access', () => files.settings(profileId, id)));
+    if (active && connection.client === 'kiro') {
+      panel.append(element('p', { class: 'muted' }, 'Test memory adds a sample note to this profile if needed.'));
+      if (crewAvailable(app)) controls.append(button('Setup guide', () => crew.link(connection)));
+    } else if (active && app.files) controls.append(button('File access', () => files.settings(profileId, id)));
     if (active && connection.managedCapture) {
       actions.prepend(button('Capture', () => manageCapture(profileId, id), 'secondary', { 'aria-haspopup': 'dialog' }));
     } else if (active && permission !== 'read') {

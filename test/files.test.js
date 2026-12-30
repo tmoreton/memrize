@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { Store } from '../src/store.js';
 import { createApp } from '../src/http.js';
 import { digest, token } from '../src/security.js';
-import { library } from '../src/files.js';
+import { fileAccess, library } from '../src/files.js';
 import { fileNodes } from '../public/files.js';
 
 const fileInput = text => ({ name: 'review.md', data: Buffer.from(text).toString('base64'), mime: 'text/markdown' });
@@ -33,6 +33,20 @@ async function fixture(t) {
   }
   return { api, store, user, work, personal };
 }
+
+test('Crew connections never appear as file recipients or accept file grants', async t => {
+  const { store, user, work } = await fixture(t);
+  const connection = { id: randomUUID(), profileId: work.id, label: 'Kiro Crew', client: 'kiro',
+    permission: 'read', createdAt: Date.now(), expiresAt: Date.now() + 60000 };
+  const other = { ...connection, id: randomUUID(), client: 'service' };
+  store.remoteConnections = async () => [connection, other];
+  const workspace = library(store, work.id);
+  assert.deepEqual((await workspace.settings(user.id)).connections.map(c => c.id), [other.id]);
+  await assert.rejects(workspace.settings(user.id, { id: connection.id, enabled: true }), /active connection/u);
+  await workspace.settings(user.id, { id: other.id, enabled: true });
+  assert.equal(await fileAccess(store, other), true);
+  assert.equal(await fileAccess(store, { ...other, client: 'kiro' }), false);
+});
 
 test('dashboard links exact file revisions to decisions and messages and exposes only their metadata on the map', async t => {
   const { api, personal } = await fixture(t);

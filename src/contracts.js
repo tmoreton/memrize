@@ -29,8 +29,10 @@ export const profileInput = z.strictObject({ name: text(40) });
 export const grantInput = z.strictObject({ label: text(60), permission: z.enum(['read', 'write', 'edit']),
   autoSave: z.boolean().optional(), modelAutoSave: z.literal(true).optional() });
 export const remoteConnectionInput = grantInput.extend({ profileId: id, permission: grantInput.shape.permission.default('read'),
-  client: z.enum(['codex', 'claude', 'token', 'service']).optional(), authentication: z.enum(['oauth', 'token', 'client_credentials']).default('oauth') })
-  .refine(input => (input.client === 'service') === (input.authentication === 'client_credentials'), 'Choose a supported connection type.');
+  client: z.enum(['codex', 'claude', 'token', 'service', 'kiro']).optional(), authentication: z.enum(['oauth', 'token', 'client_credentials']).default('oauth') })
+  .refine(input => ['service', 'kiro'].includes(input.client) === (input.authentication === 'client_credentials'), 'Choose a supported connection type.')
+  .refine(input => input.client !== 'kiro' || (input.permission === 'read' && !input.autoSave && !input.modelAutoSave),
+    'Kiro Crew can only look up memories.');
 
 const fields = {
   status: memoryStatus.optional(),

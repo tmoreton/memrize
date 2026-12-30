@@ -58,7 +58,7 @@ const assets = new Map([
   ['/connect', ['index.html', 'text/html; charset=utf-8']],
   ['/chatgpt', ['chatgpt.html', 'text/html; charset=utf-8']],
   ...staticFiles('js', 'text/javascript', [
-    'account', 'account-client', 'analytics', 'app', 'backup', 'capture-scope', 'capture-ui', 'chatgpt', 'connections',
+    'account', 'account-client', 'analytics', 'app', 'backup', 'capture-scope', 'capture-ui', 'chatgpt', 'connections', 'crew-setup',
     'discovery', 'email-link', 'files', 'guide-handoff', 'handoff', 'history-archive', 'history-plan',
     'history-read', 'history-review', 'history-ui', 'landing', 'map-layout', 'map-overview', 'memory-demo', 'memory-graph', 'memory-map',
     'memory-network', 'memory-text', 'review-index', 'setup', 'site-tools', 'skill-bundle', 'sources', 'teams',
@@ -395,13 +395,14 @@ async function remoteConnections(request, response, parts, store, user, remote, 
   if (parts.length === 2 && request.method === 'POST') {
     const input = parse(remoteConnectionInput, await readJson(request));
     if (input.modelAutoSave) assert(request.headers.origin === new URL(remote.resource).origin, 403, 'Approve auto-save from your workspace.');
-    if (input.client === 'service') assert(request.headers.origin === new URL(remote.resource).origin, 403, 'Approve renewal from your workspace.');
+    const renewable = input.authentication === 'client_credentials';
+    if (renewable) assert(request.headers.origin === new URL(remote.resource).origin, 403, 'Approve renewal from your workspace.');
     assert(await store.profile(user.id, input.profileId), 404, 'Profile not found.');
     const key = token();
     const connection = input.modelAutoSave ? await approveCapture(store, { ...input, hash: digest(key) }, now, now + GRANT_MS)
       : await store.createRemoteConnection(input, digest(key), now, now + GRANT_MS);
     assert(connection, 409, 'Try creating the connection again.');
-    if (input.client === 'service') return send(response, 201, installation(connection, user.id, key, request.headers.origin));
+    if (renewable) return send(response, 201, installation(connection, user.id, key, request.headers.origin));
     return send(response, 201, {
       connection: publicConnection(connection), key: `${input.authentication === 'token' ? 'mz_' + user.id + '.' : ''}${connection.id}.${key}`, setup: { ...remote.setup, reference: setupReference(connection) },
     });
@@ -772,6 +773,7 @@ export function createApp(defaultStore, { hosted } = {}) {
         const { autoSave } = parse(z.strictObject({ autoSave: z.boolean() }), await readJson(request));
         const connectionId = parse(id, parts[2]);
         const current = hosted ? await store.remoteConnection(connectionId) : store.grants(user.id).find(g => g.id === connectionId);
+        assert(current?.client !== 'kiro', 409, 'Kiro Crew can only look up memories.');
         assert(!current?.managedCapture, 409, 'Use capture settings to pause or resume this connection.');
         assert(await store.setAutoSave(user.id, connectionId, autoSave, now), 409, 'Choose an active connection with write access.');
         return send(response, 200, { autoSave });

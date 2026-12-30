@@ -572,6 +572,36 @@ function serviceFixture() {
   return { owner, path, request, create, upgrade, exchange, tools, row, client };
 }
 
+test('Kiro Crew only issues revocable read-only service connections in the selected profile', async () => {
+  const { create, owner, request, path, exchange, tools } = serviceFixture();
+  const crew = { client: 'kiro', label: 'Kiro Crew', profileId: personal };
+  for (const change of [{ permission: 'write' }, { permission: 'edit' }, { autoSave: true },
+    { modelAutoSave: true }, { authentication: 'token' }, { authentication: 'oauth' }]) {
+    assert.equal((await create({ ...crew, ...change })).status, 400);
+  }
+  assert.equal((await create(crew, { requestOrigin: undefined })).status, 403);
+  assert.equal((await create({ ...crew, profileId: otherProfile })).status, 404);
+  const result = await create(crew);
+  assert.equal(result.status, 201);
+  const { connection, key } = result.data;
+  assert.equal(connection.client, 'kiro');
+  assert.equal(connection.profileId, personal);
+  assert.equal(connection.authentication, 'client_credentials');
+  assert.equal(connection.permission, 'read');
+  assert.ok(!connection.autoSave && !connection.managedCapture);
+  const grant = (await exchange(key)).data;
+  assert.equal(grant.scope, 'read');
+  assert.equal(grant.connection.profileId, personal);
+  const available = (await tools(grant.access_token)).data.result.tools.map(t => t.name);
+  assert.ok(available.includes('get_context') && available.includes('search_memory'));
+  assert.ok(!available.some(name => /save|capture|file|edit/u.test(name)));
+  const url = path + '/' + connection.id;
+  assert.equal((await request(url, { ...owner, method: 'PATCH', body: { autoSave: true } })).status, 409);
+  assert.equal((await request(url, { ...owner, method: 'DELETE' })).status, 204);
+  assert.equal((await exchange(key)).status, 401);
+  assert.equal((await tools(grant.access_token)).status, 403);
+});
+
 test('confidential service grants exchange a distinct secret for scoped, independently expiring MCP access', async t => {
   const { owner, path, request, create, upgrade, exchange, tools, row } = serviceFixture();
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });

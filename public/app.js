@@ -120,7 +120,7 @@ async function openWorkspace(user) {
   $('#workspace').hidden = false;
   notice('');
   showPage();
-  if (connect && (app.directSetup || app.remote) && !targetMemory) agents.create(connect === 'options');
+  if (connect && (app.directSetup || app.remote) && !targetMemory) agents.create(connect === 'kiro' ? 'kiro' : connect === 'options');
   await refreshList();
   if (targetMemory && targetProfile === app.profileId) await loadMemory(targetMemory);
 }
@@ -626,13 +626,17 @@ async function testRecall(memory, connection = null, sample = false) {
     }
     const agent = connection?.label ?? 'an agent connected to ' + profile.name;
     const baseline = new Map(recipients.map(c => [c.id, c]));
-    const prompt = sample ? 'Use memrize.ai to answer this question. ' + memory.question
+    const prompt = sample && connection?.client === 'kiro'
+      ? 'Use memory_recall to look up the Trailhead project check-in. Answer only from a Memrize result. ' + memory.question
+      : sample ? 'Use memrize.ai to answer this question. ' + memory.question
       : recallTestPrompt(memory.id, profile.name);
     const status = element('p', { role: 'status', class: 'muted' }, 'Waiting for ' + agent + '…');
     const checkButton = button('Check result', () => check(true));
     checkButton.hidden = true;
     dialog({ title: sample ? 'Test memory' : 'Test agent recall',
-      description: `Paste this ${sample ? 'question' : 'prompt'} into ${agent}.${agent === 'ChatGPT' ? ' Keep the shared tab open.' : ''}`,
+      description: connection?.client === 'kiro'
+        ? 'Paste this into a new chat with the linked Crew member outside a project. Check the Memrize source in the reply.'
+        : `Paste this ${sample ? 'question' : 'prompt'} into ${agent}.${agent === 'ChatGPT' ? ' Keep the shared tab open.' : ''}`,
       controls: [copyField(sample ? 'Test question' : 'Test prompt', prompt, true, sample ? 'Copy test question' : 'Copy test prompt'), status],
       extra: [checkButton] });
     const current = activeDialog;
@@ -1382,6 +1386,7 @@ async function initialize() {
     // Preserve the request on our origin before any redirect to sign-in.
     if (!location.hash && document.body.hasAttribute('data-direct-setup')) return agents.start();
     if (!location.hash) sessionStorage.setItem('memrize-connect', '1');
+    if (location.hash === '#kiro-crew') sessionStorage.setItem('memrize-connect', 'kiro');
     if (agentRequest(location.hash) || projectRequest(location.hash) || pairingRequest(location.hash)) sessionStorage.setItem('memeriz-pair', location.hash);
     const memory = /^#memory=([a-f0-9-]{36}\.[a-f0-9-]{36})$/u.exec(location.hash);
     if (memory) sessionStorage.setItem('memrize-open-memory', memory[1]);

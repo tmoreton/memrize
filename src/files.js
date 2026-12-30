@@ -56,7 +56,7 @@ function checkVersion(row, expected) {
 }
 
 export async function fileAccess(store, connection) {
-  if (!connection?.id || !(store.db || store.fileStorage)) return false;
+  if (!connection?.id || connection.client === 'kiro' || !(store.db || store.fileStorage)) return false;
   const record = await records(store, connection.profileId).read('access#' + connection.id);
   return Boolean(record && record.createdAt === connection.createdAt && record.permission === connection.permission);
 }
@@ -444,7 +444,7 @@ export function library(store, profileId, source = 'Workspace', connection) {
     check(!connection && (store.db ? store.profile(userId, profileId) : store.userId === userId),
       'Only the owner can manage these settings.', 403);
     const grants = store.remoteConnections ? await store.remoteConnections() : store.grants(userId);
-    const active = grants.filter(g => g.profileId === profileId && !g.revokedAt && g.expiresAt > Date.now());
+    const active = grants.filter(g => g.profileId === profileId && g.client !== 'kiro' && !g.revokedAt && g.expiresAt > Date.now());
     const usage = await state();
     if (update !== undefined) {
       const item = parse(settingsInput, update);
