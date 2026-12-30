@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { agentScript } from '../src/agent-scripts.js';
 const origin = new URL(process.argv[2]).origin;
 const privateSignup = process.argv.includes('--private');
@@ -197,6 +198,11 @@ const source = Buffer.from(await (await check('/download/memeriz.zip', 200)).arr
 if (process.env.MEMRIZE_EXPECTED_CREW_SHA256 !== undefined) {
   const path = '/download/memrize-kiro-crew.zip';
   assert.ok(publicPages.get('/integrations/mcp').includes(path));
+  assert.ok(publicPages.get('/integrations/mcp').includes('https://memrize.ai/connect#kiro-crew'));
+  const setup = await check('/crew-setup.js', 200);
+  assert.match(setup.headers.get('content-type'), /^text\/javascript/u);
+  assert.equal(await setup.text(), await readFile(new URL('../public/crew-setup.js', import.meta.url), 'utf8'),
+    'Live Crew setup differs from the tested release');
   const crew = await check(path, 200);
   assert.equal(crew.headers.get('content-type'), 'application/zip');
   assert.equal(crew.headers.get('content-disposition'), 'attachment; filename="memrize-kiro-crew.zip"');

@@ -219,6 +219,7 @@ test('public search pages are discoverable on the official host and keep session
       assert.ok(page.body.includes('href="/integrations/mcp#kiro-crew"'));
     } else if (path === '/integrations/mcp') {
       assert.ok(page.body.includes('id="kiro-crew"'));
+      assert.ok(page.body.includes('href="' + official + '/connect#kiro-crew"'));
       assert.ok(page.body.includes('href="' + official + '/download/memrize-kiro-crew.zip" download'));
     }
     const head = await get(path, { method: 'HEAD' });

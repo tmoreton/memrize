@@ -4,6 +4,12 @@
 
 Use a dedicated Crew member with a private, named memory store and a dedicated read-only Memrize service connection. The global `default` store and Shared Crew are unsupported. **Owner consent allows the beginning of a chat message or recall query to leave the machine.** See [what crosses the boundary](#what-crosses-the-boundary) before enabling it.
 
+## Guided setup
+
+[Connect Kiro Crew](https://memrize.ai/connect#kiro-crew) or open **Agent connections → Connect an agent → Kiro Crew** in Memrize. Select the profile, save the one-time connection file on the Crew computer, then enter the member ID and private store name to generate the command. Run it as the owner. The command references the file in Downloads and includes the selected profile ID. Follow step 5 below to approve access. Use **Test memory** to verify a lookup in a new chat outside a project. Testing adds a sample note to your profile if needed.
+
+For a Crew project or custom installation, use the manual steps below. The dedicated Kiro Crew connection works with the same helper. Its profile ID is in the generated command.
+
 ## Install and bind
 
 The backend uses the gateway's Python, `aiohttp` and installed `kiro_crew` package on macOS or Linux. Tested with Python 3.12. No separate server, npm installation or pip dependencies are needed for the app. Node is needed only for the repository's synthetic tests.
