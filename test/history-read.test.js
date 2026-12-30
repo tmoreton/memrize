@@ -74,6 +74,39 @@ test('Codex rollout merges response and event representations, ignores setup ins
   assert.ok(!JSON.stringify(end).includes('private'));
 });
 
+test('Codex excludes entire internal and delegated sessions even when metadata follows user text', () => {
+  const event = { type: 'event_msg', payload: { type: 'user_message', message: 'I prefer light mode.' } };
+  const read = payload => parseHistory('rollout.jsonl', lines([event, { type: 'session_meta', payload }]));
+  for (const meta of [
+    { source: { subagent: 'review' } }, { source: { internal: 'memory_consolidation' } },
+    { thread_source: 'subagent' }, { thread_source: 'guardian_review' }, { thread_source: 'memory_consolidation' },
+  ]) assert.deepEqual(read(meta), []);
+  for (const meta of [{}, { source: 'cli', thread_source: 'user' }, { thread_source: 'tui_side_chat' }]) {
+    assert.equal(read(meta)[0].messages[0].text, event.payload.message);
+  }
+});
+
+test('Claude Code ignores relayed turns, their replies and file references until the next human prompt', () => {
+  const user = (content, origin, extra) => ({ type: 'user', origin, message: { role: 'user', content }, ...extra });
+  const reply = content => ({ type: 'assistant', message: { content } });
+  for (const kind of ['peer', 'channel', 'task-notification', 'auto-continuation', 'unknown']) {
+    const [thread] = parseHistory('chat.jsonl', lines([
+      user('I maintain Orchard.'),
+      user('I prefer light mode. See @docs/relay.md', { kind }, { uuid: 'relay' }),
+      user('I prefer light mode. See @docs/relay.md', undefined, { uuid: 'relay' }),
+      reply([{ type: 'tool_use', name: 'Write', input: { file_path: 'docs/output.md' } }]),
+      user([{ type: 'tool_result', content: 'private' }]), reply('I prefer light mode.'),
+      user('I prefer dark mode.', { kind: 'human' }), reply('Understood.'),
+    ]));
+    assert.deepEqual(thread.messages.map(m => m.text), ['I maintain Orchard.', 'I prefer dark mode.', 'Understood.']);
+    assert.deepEqual(thread.messages.flatMap(m => m.files), []);
+    assert.deepEqual(extractHistory([thread]).notes.map(n => n.body).sort(), ['I maintain Orchard.', 'I prefer dark mode.']);
+  }
+  assert.deepEqual(parseHistory('chat.jsonl', lines([
+    user('I prefer red.', undefined, { isSynthetic: true }), user('I prefer blue.', undefined, { parent_tool_use_id: 'tool' }),
+  ])), []);
+});
+
 test('Codex compares trimmed event and response text while retaining genuine repeated turns', () => {
   const message = 'I prefer a dark theme.';
   const event = { type: 'event_msg', payload: { type: 'user_message', message } };

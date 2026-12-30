@@ -1,7 +1,7 @@
 import { projectAliases } from './auto-save.js';
 import { projectMembers, rowsById } from './memory-graph.js';
 import { belongs, memberships } from './project-membership.js';
-import { summarizeMemory } from './workspace-records.js';
+import { contentKey, summarizeMemory } from './workspace-records.js';
 
 const current = row => ['active', 'pinned'].includes(row.status ?? 'active');
 const title = /^project(?: ?[:·] ?| )(.+)$/iu;
@@ -66,15 +66,26 @@ export async function projectBrief(store, profile, { projectId, since, offset = 
   if (!anchor) return null;
   const rows = [...scope.values()].filter(row => row !== anchor && (current(row) || row.status === 'conflicting')).sort(newest);
   const members = rows.map(summary);
-  const pick = (type, n) => members.filter(item => item.role === type).slice(0, n);
+  // Fill each short section with distinct content. Compare the complete
+  // notes, since opposing decisions can have identical truncated previews.
+  // Keep conflicts, changes and the browsable list attributable by ID.
+  function pick(type) {
+    const picked = new Map();
+    for (const item of members) {
+      if (item.role !== type) continue;
+      const key = type === 'conflict' ? item.id : contentKey(scope.get(item.id));
+      if (!picked.has(key)) picked.set(key, item);
+      if (picked.size === 3) break;
+    }
+    return [...picked.values()];
+  }
   const changedAt = row => Math.max(row.updatedAt, added.get(row.id) ?? 0);
   const changed = since === undefined ? [] : members.filter(item => changedAt(item) > since)
     .sort((a, b) => changedAt(b) - changedAt(a) || newest(a, b));
-  const latest = members.filter(item => item.role === 'note').slice(0, 3);
   const brief = { projectId, name: projectName(anchor), aliases: projectAliases(anchor), asOf,
     overview: { ...summary(anchor), preview: description(anchor).slice(0, 240) },
-    count: members.length, decisions: pick('decision', 3), nextSteps: pick('next', 3),
-    conflicts: pick('conflict', 3), recent: latest,
+    count: members.length, decisions: pick('decision'), nextSteps: pick('next'),
+    conflicts: pick('conflict'), recent: pick('note'),
     ...(since !== undefined && { since, changedCount: changed.length, changed: changed.slice(0, 5) }) };
   if (dashboard) {
     brief.members = members.slice(offset, offset + limit);

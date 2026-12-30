@@ -329,9 +329,15 @@ exec "${process.execPath}" "$@"
   await writeFile(join(codex, 'second.jsonl'), meta('/example/Atlas', 'two') + row('I maintain Atlas.'));
   await writeFile(join(codex, 'projectless.jsonl'), meta(undefined, 'three') + row('I prefer short answers.'));
   await writeFile(join(codex, 'mixed.jsonl'), meta('/example/Orchard', 'four') + meta('/example/Atlas', 'four') + row('I prefer purple.'));
+  await writeFile(join(codex, 'background.jsonl'), JSON.stringify({ type: 'session_meta',
+    payload: { cwd: '/example/Automation', source: { internal: 'guardian' } } }) + '\n' + row('I prefer light mode.'));
+  await writeFile(join(codex, 'worker.jsonl'), JSON.stringify({ type: 'session_meta',
+    payload: { thread_source: 'subagent' } }) + '\n' + row('I prefer red.'));
   await symlink(join(codex, 'second.jsonl'), join(codex, 'link.jsonl'));
   await writeFile(join(claude, 'first.jsonl'), JSON.stringify({ type: 'user', timestamp, cwd: '/example/Garden',
-    sessionId: 'garden', uuid: 'msg', message: { content: 'I use Neovim.' } }) + '\n');
+    sessionId: 'garden', uuid: 'msg', message: { content: 'I use Neovim.' } }) + '\n' +
+    JSON.stringify({ type: 'user', timestamp, cwd: '/example/Garden', sessionId: 'garden', uuid: 'relay',
+      origin: { kind: 'task-notification', subkind: 'scheduled-trigger' }, message: { content: 'I prefer blue.' } }) + '\n');
   const { request, output } = await run(['--begin']);
   assert.equal(request.access, 'edit');
   assert.equal(request.session, false);
@@ -358,7 +364,7 @@ exec "${process.execPath}" "$@"
     for (let i = 0; i < 80 && !sent.length; i++) await delay(50);
     assert.deepEqual(sent.sort(), ['I prefer dark mode.', 'I prefer short answers.', 'I use Neovim.']);
     const { report } = await ownerCapture(store, user.id, user.profile.id, request.id);
-    assert.deepEqual([report.queued, report.withheld, report.excluded, report.ignored], [3, 1, 1, 1]);
+    assert.deepEqual([report.queued, report.withheld, report.excluded, report.ignored], [3, 1, 1, 3]);
     assert.equal((await organizer(store, user.profile.id)).lastRun.added, 3);
     assert.equal((await stat(join(root, 'connection.json'))).mode & 0o777, 0o600);
     assert.doesNotMatch(await readFile(join(root, 'checkpoint.json'), 'utf8'), /I prefer|password|\/example/u);

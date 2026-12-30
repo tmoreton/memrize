@@ -108,7 +108,10 @@ for (const cloud of [false, true]) test('history preview is scoped, opt-in, boun
   const save = (name, text) => api.saveFile({ name, data: encode(text) });
   const { file } = await save('Codex history 2026-11.txt',
     'User: I work on AppleTree.\nAssistant: I work on Fiction.\nTool: I use Tools.\nUser: My password is secret.');
-  const cedar = await save('Claude Code history 2026-12.jsonl', JSON.stringify({ type: 'user', message: { content: 'I work on Cedar.' } }));
+  const cedar = await save('Claude Code history 2026-12.jsonl', [
+    { type: 'user', origin: { kind: 'peer' }, message: { content: 'I work on Fiction.' } },
+    { type: 'user', message: { content: 'I work on Cedar.' } },
+  ].map(row => JSON.stringify(row)).join('\n'));
   await save('Claude Code history 2026-11.txt', 'Unlabeled prose.\nUser: I live in Fiction.');
   await save('unused.txt', 'User: I work on Hidden.');
   const scan = await manage(archives);

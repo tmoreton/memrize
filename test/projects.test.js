@@ -56,6 +56,32 @@ test('memberships grow separately, coexist with reciprocal legacy links and only
   assert.ok(store.memory(profile, rows[2].id));
 });
 
+test('project highlights use distinct full notes without hiding records or collapsing conflicting evidence', async t => {
+  const { store, profile, save, link } = fixture(t);
+  const projectId = save('Project · Orchard', 'Orchard.').id;
+  const add = async (title, body, at) => {
+    const row = save(title, body, profile, at);
+    assert.ok((await link(row.id, projectId)).ok);
+    return row.id;
+  };
+  const shared = 'Confirm the release window with the project coordinator. '.repeat(3);
+  const earlier = await add('Decision · Release', shared + 'Do not deploy on Fridays.', 1);
+  const later = await add('Decision · Release', shared + 'Deploy on Fridays.', 2);
+  const ids = [];
+  for (const at of [3, 4, 5]) ids.push(await add('Decision · Storage', 'Use SQLite.', at));
+  const read = () => projectBrief(store, profile, { projectId, since: 0 }, true);
+  const brief = await read();
+  assert.equal(brief.decisions[1].preview, brief.decisions[2].preview);
+  assert.deepEqual(brief.decisions.map(row => row.id), [ids[2], later, earlier]);
+  assert.deepEqual([brief.count, brief.members.length, brief.changedCount, brief.changed.length], [5, 5, 5, 5]);
+  assert.ok(store.deleteMemory(profile, ids[2]));
+  assert.equal((await read()).decisions[0].id, ids[1]);
+  assert.ok((await link(ids[0], ids[1], 'link', 'contradicts')).ok);
+  const after = await read();
+  assert.deepEqual(after.conflicts.map(row => row.id), [ids[1], ids[0]]);
+  assert.deepEqual(after.decisions.map(row => row.id), [later, earlier]);
+});
+
 test('hosted scoped search combines Titan similarity and text within verified membership, across pages and batches', async () => {
   const pk = 'USER#owner', profile = 'work', projectId = randomUUID();
   const make = (title, body, embedding, id = randomUUID()) => ({ pk, sk: 'MEMORY#work#' + id, id, title, body,
@@ -114,7 +140,9 @@ test('hosted scoped search combines Titan similarity and text within verified me
   down = true;
   assert.equal((await ask('duplicate invoices')).results[0].id, note.id);
   assert.deepEqual((await ask(query)).results, []);
-  assert.equal((await projectBrief(store, profile, { projectId })).count, members.length - 2);
+  const brief = await projectBrief(store, profile, { projectId });
+  assert.equal(brief.count, members.length - 2);
+  assert.deepEqual(brief.recent.map(row => row.title).sort(), ['Cache incident', 'Payment incident', 'Window']);
 });
 
 test('project dashboard and MCP agree on aliases, linked changes, access, citations and stale decisions', async t => {

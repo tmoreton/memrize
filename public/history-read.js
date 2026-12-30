@@ -169,11 +169,21 @@ function toolFiles(files, block) {
 // injected record even if an instruction block is followed by plain text.
 const injected = /^[ \t]*(?:(?:#{1,6} +)?(?:AGENTS\.md|CLAUDE\.md) instructions\b|<(?:environment_context|permissions|system-reminder|local-command|command-name|turn_aborted|(?:\w+_)?instructions|subagent_notification|collaboration_mode|sandbox_mode|multi_agent_mode|tools|command_sessions|realtime_conversation|context_window(?:_guidance)?|app-context|memory_context|task-notification|command-message|ide_opened_file|ide_selection|hook-context|system|developer)\b)/imu;
 
+// Codex background jobs can have ordinary user_message events. Their
+// provenance applies to the whole rollout, including any inherited turns.
+export function isCodexAgentSession(row) {
+  if (row?.type !== 'session_meta') return false;
+  const meta = row.payload;
+  return meta?.source?.subagent != null || meta?.source?.internal != null ||
+    ['subagent', 'guardian_review', 'memory_consolidation'].includes(meta?.thread_source);
+}
+
 function session(name, text) {
   const thread = { key: name, messages: [] };
   const lines = text.split('\n');
   const seen = new Set();
   let previous;
+  let skipReplies = false;
   for (const [i, line] of lines.entries()) {
     if (!line.trim()) continue;
     let row;
@@ -183,6 +193,7 @@ function session(name, text) {
       throw new Error('Invalid JSONL on line ' + (i + 1) + '.');
     }
     if (!row || typeof row !== 'object') throw invalid();
+    if (isCodexAgentSession(row)) return [];
     const item = row.payload;
     const claude = ['user', 'assistant'].includes(row.type) && row.message;
     const codex = ['session_meta', 'turn_context', 'response_item', 'event_msg'].includes(row.type) && item;
@@ -193,16 +204,25 @@ function session(name, text) {
     let role, body, source, key;
     const files = [];
     if (claude) {
+      key = str(row.uuid);
+      // Claude can label scheduled work and peer messages as user turns.
+      // Legacy sessions omit origin. Never treat a new origin kind as human.
+      if (row.type === 'user' && (row.origin != null && row.origin.kind !== 'human' ||
+          row.isSynthetic || row.parent_tool_use_id != null)) {
+        if (key) seen.add(key);
+        skipReplies = true;
+        continue;
+      }
       if (row.isMeta || row.isSidechain || row.isCompactSummary || row.toolUseResult != null
           || row.message.role && row.message.role !== row.type) continue;
       thread.key = str(row.sessionId) || thread.key;
-      key = str(row.uuid);
       role = row.type;
       const blocks = list(row.message.content);
       if (role === 'user' && blocks.some(b => b?.type === 'tool_result')) continue;
       body = parts(row.message.content);
       if (key && seen.has(key)) continue;
       if (key) seen.add(key);
+      if (skipReplies && role === 'assistant') continue;
       if (role === 'assistant') for (const block of blocks) toolFiles(files, block);
     } else {
       if (row.type === 'session_meta') thread.key = str(item.id) || thread.key;
@@ -241,6 +261,7 @@ function session(name, text) {
       previous = { role, body, sources: new Set([source]) };
     }
     if (injected.test(body.trim())) continue;
+    if (claude && role === 'user' && body.trim()) skipReplies = false;
     add(thread, key || i, role, body, row.timestamp, [], files);
   }
   if (!thread.provider) throw invalid();

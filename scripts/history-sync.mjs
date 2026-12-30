@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { parseHistory, sensitive } from '../public/history-read.js';
+import { isCodexAgentSession, parseHistory, sensitive } from '../public/history-read.js';
 import { planHistory, applyHistory, reviewFile } from '../public/history-plan.js';
 import { suggestLocal } from './history-model.mjs';
 import { check, discover, hash, readText, SyncError, syncClient } from './sync-client.mjs';
@@ -110,7 +110,7 @@ function projectFor(projects, path, text) {
     let row;
     try { row = JSON.parse(line); }
     catch { if (i === lines.length - 1) break; return; }
-    if (row?.type === 'session_meta' && row.payload?.source?.subagent != null) return;
+    if (isCodexAgentSession(row)) return;
     const cwd = row?.cwd ?? (['session_meta', 'turn_context'].includes(row?.type) && row.payload?.cwd);
     if (!cwd) continue;
     if (typeof cwd !== 'string' || !isAbsolute(cwd)) return;

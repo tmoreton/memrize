@@ -114,9 +114,13 @@ test('session sync previews offline, remembers the baseline, checks projects and
 });
 
 test('inbox sync stages only filtered user turns and checkpoints without saving transcripts', async t => {
-  const { home, project, session, calls, target, run } = await fixture(t);
+  const { home, project, source, session, calls, target, run } = await fixture(t);
   const instructions = join(project, 'AGENTS.md');
   await writeFile(instructions, 'We use Markdown.');
+  await writeFile(join(source, 'worker.jsonl'), row({ type: 'session_meta',
+    payload: { cwd: project, thread_source: 'memory_consolidation' } }) + event('I prefer green.'));
+  await writeFile(join(source, 'peer.jsonl'), row({ type: 'user', cwd: project, origin: { kind: 'peer' },
+    message: { content: 'I prefer yellow.' } }));
   const reply = message => row({ type: 'event_msg', payload: { type: 'agent_message', message } });
   await writeFile(session, row({ type: 'session_meta', payload: { id: 'private-session', cwd: project } }) +
     event('My password is abc123.') + reply('Private reply') +

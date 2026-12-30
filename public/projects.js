@@ -61,7 +61,7 @@ export function openProjects({ api, currentProfile, loadMemory, refreshList }) {
       try { localStorage.setItem(key, String(brief.asOf)); } catch {}
       const controls = [actions(button('Browse ' + count(brief.count), () => browse(brief)),
         button('Add memories', () => browse(brief, true)), button('Project note', open(brief.overview)))];
-      const sections = [['Needs review', brief.conflicts], ['Next steps', brief.nextSteps],
+      const sections = [['Conflicting notes', brief.conflicts], ['Next steps', brief.nextSteps],
         ['Decisions', brief.decisions], ['Recent notes', brief.recent]];
       const seen = new Set();
       if (brief.changedCount) {
@@ -114,7 +114,7 @@ export function openProjects({ api, currentProfile, loadMemory, refreshList }) {
             } catch (error) { control.disabled = false; row.append(hint(error.message)); }
           }, 'secondary', { 'aria-label': (add ? 'Add ' : 'Remove ') + item.title });
           const row = el('div', { class: 'project-member' }, hit(item.title, item.preview,
-            item.status === 'conflicting' ? 'Needs review' : 'Open memory', open(item)), control);
+            item.status === 'conflicting' ? 'Conflicting note' : 'Open memory', open(item)), control);
           panel.append(row);
         }
         if (!panel.childElementCount) panel.append(hint('No matching memories on this page.'));

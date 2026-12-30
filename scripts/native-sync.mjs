@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { hasThreads, includesThread, projectLimit, providers, validProjects } from '../public/capture-scope.js';
-import { parseHistory, sensitive } from '../public/history-read.js';
+import { isCodexAgentSession, parseHistory, sensitive } from '../public/history-read.js';
 import { check, discover, hash, privateText, readText, SyncError, syncClient } from './sync-client.mjs';
 
 const home = homedir();
@@ -33,7 +33,7 @@ async function* sessions(scope) {
   }
 }
 
-function projectFor(text, provider, salt, projects, preview = false) {
+function projectFor(text, provider, salt, projects) {
   let cwd;
   const lines = text.split('\n');
   for (const [i, line] of lines.entries()) {
@@ -41,8 +41,7 @@ function projectFor(text, provider, salt, projects, preview = false) {
     let row;
     try { row = JSON.parse(line); }
     catch { if (i === lines.length - 1) break; return; }
-    if (!row || typeof row !== 'object' || row.isSidechain ||
-        row.type === 'session_meta' && row.payload?.source?.subagent != null) return;
+    if (!row || typeof row !== 'object' || row.isSidechain || isCodexAgentSession(row)) return;
     const metadata = ['session_meta', 'turn_context'].includes(row.type) && row.payload;
     const value = row.cwd ?? metadata?.cwd;
     if (value == null || value === '') continue;
@@ -50,7 +49,6 @@ function projectFor(text, provider, salt, projects, preview = false) {
     const directory = resolve(value);
     if (cwd !== undefined && cwd !== directory) return; // Mixed projects.
     cwd = directory;
-    if (preview) break;
   }
   if (!cwd || cwd === home || cwd === '/' ||
       provider === 'Codex' && cwd.startsWith(join(home, 'Documents', 'Codex') + '/') &&
@@ -72,7 +70,7 @@ async function catalog(salt) {
   for await (const { provider, file } of sessions()) {
     if (!file) continue;
     const text = await readText(file, limit, false, true).catch(() => undefined);
-    if (text) projectFor(text, provider, salt, projects, true);
+    if (text) projectFor(text, provider, salt, projects);
     if (projects.size >= projectLimit) break;
   }
   return [...projects.values()];

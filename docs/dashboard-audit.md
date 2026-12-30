@@ -31,7 +31,15 @@ The comparison used fresh Chromium sessions against two local SQLite servers wit
 | Signed-in Codex approval | 8 | 3 | Configuration, session, profiles |
 | Returning user’s dashboard | 8 | 5 | Configuration, session, profiles, agent access, memories |
 
-Separate checks at 1360, 390 and 320 pixels covered setup, chat selection, optional suggestions, health, List and Graph filters, editing, deletion and undo. Tests used synthetic model responses and exercised SQLite and the local DynamoDB emulator. Live model quality, hosted sign-in and real account backlogs were outside this audit.
+Separate checks at 1360, 390 and 320 pixels covered setup, chat selection, optional suggestions, health, List and Graph filters, editing, deletion and undo. Local tests used synthetic model responses and exercised SQLite and the local DynamoDB emulator.
+
+## Hosted verification
+
+On the first release, Amazon Nova Lite tried to link two statements in a new profile without existing notes. Memrize rejected the link and the retry produced suggestions only. The [follow-up release](https://github.com/tmoreton/memrize/actions/runs/52854135061) asks for links only when an existing target is available and makes the decision to save or withhold each statement explicit.
+
+In a temporary hosted profile, the same three synthetic statements produced three verbatim saves with AI-generated titles and zero pending messages after closing the approval page. Replaying the batch added no copies. A conflicting preference and a question added no new notes. Deletion withdrew agent access and Undo restored it. This was a small functional check. Real account histories and backlogs were outside the audit.
+
+The [Kiro Crew comparison](kiro-crew-memory.md) covers origin checks for background messages and repeated decisions in project briefings.
 
 ## Where automation ends
 

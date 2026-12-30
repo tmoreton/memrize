@@ -42,7 +42,7 @@ For Claude Code, replace `codex` with `claude`. For a generic shell use `agent -
   if [ '{{workspaceOrigin}}' = 'https://memrize.ai' ]; then
     python3 -I -c 'import hashlib, pathlib, sys
 actual = hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest()
-if actual != "a37b398879161f8dddb4108a4ba17849735eb1a9f3dbc5a941b94b2fc6a2e3eb":
+if actual != "130c777a29f8c092f09be58697141aba7d90bc901ff740ba7c0125234d8960b5":
     sys.exit("Cloud installer checksum mismatch")' "$setup_file" || exit 1
   fi
   python3 -I "$setup_file" codex --begin
