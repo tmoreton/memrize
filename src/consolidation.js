@@ -5,7 +5,7 @@ import { records, FileError } from './file-storage.js';
 import { stableId } from './workspace-records.js';
 import { sameRevision } from './trash.js';
 import { day, expire, inboxKey, messageCount, organizerState, registryKey, unavailable } from './organizer-inbox.js';
-import { active, corroborates, fingerprint, forgottenKeys, historyId, projectPairs, proposals, safeText, subjectOf, untouched } from './organizer-rules.js';
+import { active, corroborates, fingerprint, forgottenKeys, historyId, normalize, projectPairs, proposals, safeText, subjectOf, untouched } from './organizer-rules.js';
 import { organizerWrites, stale } from './organizer-writes.js';
 import { durableHistory } from '../public/history-read.js';
 import { historyRequest, currentArchive, forgottenClaims, revisitHistory } from './organizer-history.js';
@@ -37,6 +37,7 @@ export function registryChange(store, profile, enabled) {
     : { Delete: { TableName: store.table, Key: key } };
 }
 const match = (index, ref) => ref && sameRevision(index.get(ref.id), ref) && active(index.get(ref.id));
+const suggestionLimit = 40;
 const current = (index, s) => (s.note || match(index, s.from)) && (!s.to || match(index, s.to));
 const stamp = ref => ref && [ref.id, ref.version, ref.createdAt, ref.graphVersion];
 const suggestionId = (profile, { action, from, to, note }) =>
@@ -193,24 +194,29 @@ async function processBatch(store, profile, db, config, state, extract) {
   rows.forEach(track);
   config.suggestions = config.suggestions.filter(s => current(index, s));
   const seen = new Set([...config.suggestions, ...(config.dismissed ?? [])].map(s => s.id));
-  // A backlog of cleanup suggestions must not stall incoming captures.
+  // Optional suggestions have separate limits for unsaved evidence and
+  // changes to existing memories. Neither can block the next capture.
   const unsaved = config.suggestions.filter(s => s.note);
-  const pending = new Set(unsaved.map(s => fingerprint(s.note.body)));
-  const counts = { unsaved: unsaved.length, historical: config.suggestions.length - unsaved.length };
+  const pending = new Map(unsaved.map(s => [fingerprint(s.note.body), s]));
+  let historical = config.suggestions.length - unsaved.length;
   const suggestions = [];
+  const optionalLinks = new Map();
   function suggest(action, from, to, note) {
     const id = suggestionId(profile, { action, from: from && plan.committed(from), to: to && plan.committed(to), note });
     if (seen.has(id)) return;
     if (from && to && config.dismissedLinks?.includes(overviewLinkId(profile, action, from, to))) return;
-    const group = note ? 'unsaved' : 'historical';
-    if (counts[group] >= 40) {
-      if (note) throw new FileError('Review or dismiss pending suggestions to make room for new ones. This batch is still waiting.', 409);
-      return;
-    }
-    counts[group]++;
+    if (!note && historical >= suggestionLimit) return;
     seen.add(id);
-    if (note) pending.add(fingerprint(note.body));
-    suggestions.push({ id, action, from, to, note });
+    const item = { id, action, from, to, note };
+    if (note) pending.set(fingerprint(note.body), item);
+    else historical++;
+    suggestions.push(item);
+  }
+  function removeProposal(item) {
+    const created = suggestions.indexOf(item);
+    if (created >= 0) suggestions.splice(created, 1);
+    else config.suggestions = config.suggestions.filter(s => s !== item);
+    pending.delete(fingerprint(item.note.body));
   }
   async function checkedExtract(input, options) {
     // Recheck active profile, consent and source generation immediately
@@ -256,42 +262,61 @@ async function processBatch(store, profile, db, config, state, extract) {
   }
   // An unusually dense turn may contain more facts than fit in one DynamoDB
   // transaction. Retain its source and resume after already committed facts.
-  let complete = true, checks = 0;
+  let complete = true;
   for (const { note, review, relation, target } of candidates) {
     const key = fingerprint(note.body);
     const pair = subjectOf(note.body), prior = pair && subjects.get(pair[0]);
     const priorSuggestion = repeated.get(key);
     const promote = !relation && !target && priorSuggestion && !continuations.has(note.thread) &&
       !disputed.has(pair?.[0]) && corroborates(priorSuggestion.note, note);
-    if (existing.has(key) || pending.has(key) && !promote || await blocked(db, profile, note)) {
+    const earlier = pending.get(key);
+    // A fresh, independently eligible statement can replace an uncertain
+    // proposal for the same words. Never promote a correction or an archive.
+    const conflict = prior && prior.value !== pair[1];
+    const clear = config.modelOnly && review === false && !conflict;
+    const resolved = clear && earlier && ['save', 'related_to', 'part_of'].includes(earlier.action) && !earlier.note.archive &&
+      normalize(earlier.note.body) === normalize(note.body);
+    if (existing.has(key) || earlier && !promote && !resolved) {
       stats.duplicates++;
       continue;
     }
-    if (plan.added.size >= 12 || checks++ >= 24) { complete = false; break; }
-    if (prior && prior.value !== pair[1]) {
+    let proposal;
+    if (conflict) {
       const replacement = note.at > prior.row.createdAt && /\b(?:now|instead of|switched|replaced|migrated|no longer)\b/iu.test(note.body);
-      suggest(replacement ? 'supersedes' : 'contradicts', null, prior.row, note);
-    } else if (target && relation) {
+      proposal = replacement ? 'supersedes' : 'contradicts';
+    } else if (target && relation && !clear) {
       // A model alone cannot discard a new claim as a duplicate.
-      suggest(relation, null, target, note);
-    } else if (promote) {
+      proposal = relation;
+    } else if (review && !promote) proposal = 'save';
+    // A dense rules-only turn can contain more conflicts than the entire
+    // suggestion list. Only a write limit may cause a replay of the batch.
+    if (proposal && suggestions.length >= suggestionLimit) continue;
+    if (await blocked(db, profile, note)) {
+      stats.duplicates++;
+      continue;
+    }
+    if (proposal) {
+      const before = suggestions.length;
+      suggest(proposal, null, conflict ? prior.row : target, note);
+      if (proposal === 'save' && config.autoPromote && config.model && note.thread &&
+          !continuations.has(note.thread) && suggestions.length > before) repeated.set(key, suggestions.at(-1));
+      continue;
+    }
+    if (plan.added.size >= 12) { complete = false; break; }
+    if (promote && !resolved) {
       const thread = await db.read('thread#' + priorSuggestion.note.thread);
       const original = thread?.messages.find(m => m.role === 'user' && m.id === priorSuggestion.note.messageId);
       if (!original || !original.text.split(/(?<=[.!?])\s+|[\r\n]+/u).some(s => s.trim() === priorSuggestion.note.body)) continue;
-      const created = suggestions.indexOf(priorSuggestion);
-      if (created >= 0) suggestions.splice(created, 1);
-      else config.suggestions = config.suggestions.filter(s => s !== priorSuggestion);
-      counts.unsaved--;
+      removeProposal(priorSuggestion);
       repeated.delete(key);
       track(plan.create(note));
       stats.added++;
       stats.promoted = (stats.promoted ?? 0) + 1;
-    } else if (review) {
-      const before = suggestions.length;
-      suggest('save', null, null, note);
-      if (config.autoPromote && config.model && note.thread && !continuations.has(note.thread) && suggestions.length > before) repeated.set(key, suggestions.at(-1));
     } else {
-      track(plan.create(note));
+      if (resolved) removeProposal(earlier);
+      const row = plan.create(note);
+      track(row);
+      if (target && relation) optionalLinks.set(row, { relation, target });
       stats.added++;
     }
   }
@@ -306,7 +331,10 @@ async function processBatch(store, profile, db, config, state, extract) {
     // a link automatically. Older notes and model inferences require review.
     if (plan.added.has(row.id) && await plan.link(row, project, 'part_of')) stats.linked++;
     else suggest('part_of', row, project);
+    optionalLinks.delete(row);
   }
+  // Only the explicit named-project check above can authorize a link.
+  for (const [row, { relation, target }] of optionalLinks) suggest(relation, row, target);
   refreshSuggestions(profile, config, plan);
   const proposed = suggestions.filter(s => s.note).length;
   if (proposed) stats.proposed = proposed;
@@ -314,6 +342,13 @@ async function processBatch(store, profile, db, config, state, extract) {
     id: suggestionId(profile, { action, from: from && plan.committed(from), to: to && plan.committed(to), note }),
     action, ...(note && { note }), ...(from && { from: plan.committed(from) }), ...(to && { to: plan.committed(to) }),
   })));
+  // Rotate only temporary, unsaved proposals. Existing notes, history and
+  // the separate cleanup list are unaffected, even with no dashboard visits.
+  const overflow = config.suggestions.filter(s => s.note).slice(0, -suggestionLimit);
+  if (overflow.length) {
+    stats.rotated = overflow.length;
+    config.suggestions = config.suggestions.filter(s => !overflow.includes(s));
+  }
   if (!complete) {
     config.queue = queue;
     batch.changes = [];

@@ -51,7 +51,7 @@ A scoped question ranks the selected project and its confirmed direct members. H
 
 ## Links, status and upgrades
 
-**Review links** and [Memory health](health.md) scan the profile in pages and compare memories across pages. They suggest duplicate text, possible conflicts, past dates and related notes. Approvals check the current revisions. Dismissals stay in this browser and suggestions can return after the underlying details change. Memory health also shows recent agent opens and search results.
+**Organize → [Memory health](health.md)** scans the profile in pages and compares memories across pages. It suggests duplicate text, possible conflicts, past dates and related notes. Approvals check the current revisions. Dismissals stay in this browser and suggestions can return after the underlying details change. Memory health also shows recent agent opens and search results.
 
 The dashboard graph reads up to 150 memory records per page from the selected profile, using only IDs, titles, types, statuses, update times and links. SQLite omits the note text and revision history from this query. DynamoDB projects these fields from the current rows. The initial graph requests up to four pages. If more remain, it also includes the latest 16 summaries so recent writes stay visible. **Load more** expands that range. Text search uses the normal recall results. The graph draws an edge only when both displayed endpoints have matching links.
 

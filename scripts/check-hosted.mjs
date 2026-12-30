@@ -55,8 +55,9 @@ try {
   const dashboard = await fetch(origin + '/app', { headers: { Cookie: cookie }, redirect: 'error' });
   assert.equal(dashboard.status, 200);
   const markup = await dashboard.text();
-  assert.match(markup, /id="graph"[^>]*aria-pressed="true"/u);
-  for (const id of ['map', 'list-view', 'json-view']) assert.ok(markup.includes(`id="${id}"`));
+  assert.match(markup, /id="list-view"[^>]*aria-pressed="true"/u);
+  assert.match(markup, /id="graph"[^>]*aria-pressed="false"/u);
+  for (const id of ['map', 'auto-filter', 'organizer', 'json-view']) assert.ok(markup.includes(`id="${id}"`));
   async function api(path, method = 'GET', body, headers = {}) {
     if (method === 'DELETE' && /\/memories\/[a-f0-9-]+$/u.test(path)) {
       const { memory } = await api(path);

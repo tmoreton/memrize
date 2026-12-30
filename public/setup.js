@@ -16,19 +16,19 @@ export const validSessionMode = ({ client, session }) => client !== 'agent' || s
 
 export function modelDisclosure(model) {
   const service = model === 'Amazon Bedrock' ? model : model + ' on Amazon Bedrock';
-  return 'Auto-save enables the Organizer for this profile. ' + service +
-    ' receives filtered Inbox text and relevant memories. Model charges may apply.';
+  return 'Auto-save enables the Organizer. ' + service +
+    ' receives filtered inbox text and relevant memories to summarize and save facts. Model charges may apply.';
 }
 
 export function agentPrompt(origin, { direct = true, start = origin + '/app' } = {}) {
   const install = direct
-    ? 'In Codex or Claude Code, offer full access and automatic capture for all projects and projectless chats, including older messages. Let me choose the profile, scope and permissions in the approval screen. A private shell without installation access can use a one-hour session. Run setup yourself. Show me where it works, a clickable link for my usual browser and the matching code. Wait for my approval and finish automatically.'
+    ? 'Run setup for this agent. In Codex or Claude Code, offer automatic capture. Let me choose the profile, chats and access at approval. For a private shell without install access, use a one-hour session. Show me a clickable link and matching code, wait for my approval and finish automatically.'
     : 'Use the connection options available in my workspace.';
   return `Connect this agent to ${origin}. Follow ${origin}/agents.md. ${install}
 
 If this host only has site tools, offer tab sharing at ${origin}/chatgpt. Without live access, guide me to Copy for chat at ${start}.
 
-Verify a lookup and report the profile, scope, access, auto-save, Inbox sync and expiry. If you can save, offer to test one short preference I supply and read it back. Wait for my words before saving a test note.`;
+Verify a lookup and report the profile, scope, access, auto-save, sync and expiry. No test note needed.`;
 }
 
 export function agentRequest(fragment) {
@@ -115,7 +115,7 @@ export function promptControl(value, { label = 'Copy setup prompt', beforeCopy, 
 }
 
 export function chatgptPrompt(origin) {
-  return `If this chat has site tools, open ${origin}/chatgpt in a supported tab so I can approve a profile and access. Call memrize_profile and search_memory to verify a lookup. Report the profile, access and when sharing ends. If I can save, offer to test one short preference I supply. Follow ${origin}/agents.md and report the actual result. Without site tools, help me open a saved note at ${origin}/app and use Copy for chat.`;
+  return `Open ${origin}/chatgpt in a supported tab so I can approve access. Follow ${origin}/agents.md. Verify a lookup with memrize_profile and search_memory. Report the profile, access and when sharing ends. Without site tools, help me open a saved note at ${origin}/app and use Copy for chat.`;
 }
 
 export function projectSetup(owner, profile, origin) {

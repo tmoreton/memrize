@@ -640,7 +640,6 @@ def finish_setup(root, path, owner, profile, agents, clients, enable_capture, fo
         print("In Codex, open /hooks and trust the memrize.ai UserPromptSubmit hook for recall and SessionStart for tool guidance.")
         if agents["codex"].get("capture"):
             print("Review and trust Stop" + (" and PostToolUse" if folder else "") + " to enable the selected capture hooks.")
-    print("In the approval tab, choose Test memory, then paste its question into your new chat to verify recall.")
 
 
 def setup(owner, profile, cwd, enable_capture, folder):

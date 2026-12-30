@@ -471,8 +471,6 @@ def report_access(result, client, name=None):
           (" · Files and conversations on" if access["files"] else " · Files and conversations off"))
     if name:
         print("MCP server: " + name + ". Open a fresh chat if this one cannot load its tools.")
-    if permission != "read":
-        print("Optional — ask for one short preference to save and read back. Wait for the user's own words.")
 
 
 def explain_permission(permission, options, flags):
@@ -550,8 +548,8 @@ def test_preference(state, result):
     status = outcome.get("status")
     if status not in ("saved", "duplicate"):
         print({"skipped": "Skipped. No preference was saved.",
-               "conflict": "Needs review. Another memory differs.",
-               "pending": "Needs review. Waiting for the Organizer."}.get(status, "Save unconfirmed. Check the workspace before retrying."))
+               "conflict": "Unchanged. A saved memory differs.",
+               "pending": "Submitted to the Organizer for processing. Save not yet confirmed."}.get(status, "Save unconfirmed. Check the workspace before retrying."))
         return
     label = "Saved" if status == "saved" else "Already saved"
     memory_id = outcome.get("id") or outcome["memory"]["id"]

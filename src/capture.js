@@ -91,7 +91,6 @@ async function processInbox(store, profileId, config) {
     const { pending } = await runConsolidation(store, profileId);
     return { pending };
   } catch (error) {
-    if (error.status === 409) return { issue: config.suggestions.filter(s => s.note).length >= 40 ? 'review' : 'sync' };
     if (![502, 503].includes(error.status)) return { issue: 'sync' };
     // MCP and tab submissions do not have a watcher report. Show the
     // failure in the Organizer while this batch is still at the front.

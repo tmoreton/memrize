@@ -239,7 +239,7 @@ export function memoryGraph({ profile, api, dialog, element, field, select, butt
       submit: () => update(memory, { action: 'unlink', from: link.from, to: link.to, type: link.type }, note) });
   }
 
-  function details(memory, trail, reviewSuggestions) {
+  function details(memory, trail) {
     const panel = element('section', { class: 'memory-links', 'aria-label': 'Memory relationships' });
     const statusControl = element('span', { class: 'memory-status' });
     function showStatus(status) {
@@ -274,11 +274,6 @@ export function memoryGraph({ profile, api, dialog, element, field, select, butt
             ...suggestions.map(suggestion => row(suggestion, suggestion.reason,
               action('Review', () => review(memory, suggestion.memory, suggestion), 'Review link to ' + suggestion.memory.title))));
           panel.append(group);
-          if (reviewSuggestions) {
-            group.open = true;
-            summary.focus({ preventScroll: true });
-            summary.scrollIntoView({ block: 'start' });
-          }
         }
       } catch (error) {
         panel.replaceChildren(errorPanel(error.message, load));

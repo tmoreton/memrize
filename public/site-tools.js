@@ -56,7 +56,7 @@ export async function registerMemoryTools(context, { profile, allowDrafts, autoS
     });
   if (allowDrafts) {
     if (autoSave) tool('auto_save_memory',
-      'When the user states a durable fact, preference or repo convention, pass their exact standalone statement here. Exclude assistant replies, quotes, examples and secrets. Report saved only when status is saved. For conflict ask the user to review in the tab.',
+      'When the user states a durable fact, preference or repo convention, pass their exact standalone statement here. Exclude assistant replies, quotes, examples and secrets. Report saved only when status is saved. Pending means submitted for processing. For conflict leave the saved memory unchanged.',
       { statement: { type: 'string', minLength: 1, maxLength: 160 } }, false, async ({ statement }) => {
         const outcome = await api('/profiles/' + profile.id + '/auto-save', 'POST', { statement });
         signal.throwIfAborted();

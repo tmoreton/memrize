@@ -56,15 +56,33 @@ export function captureApproval(projects, model, lowerAccess) {
   const lower = el('input', { type: 'radio', name: 'level', value: 'lower' });
   const scope = captureScope(projects);
   const history = check('Include older messages', true, { name: 'includeExisting' });
+  const summary = el('summary', {});
+  const customize = el('details', { class: 'capture-customize' }, summary, scope.panel);
+  function summarize() {
+    try {
+      const selected = scope.value();
+      summary.textContent = providers.filter(p => hasThreads(selected[p])).map(p => {
+        const { projects, projectless } = selected[p];
+        const label = projects === 'all' ? 'all current and future projects'
+          : projects.length ? projects.length + ' selected project' + (projects.length > 1 ? 's' : '') : '';
+        return p + ' · ' + [label, projectless && 'projectless chats'].filter(Boolean).join(' and ');
+      }).join(' / ');
+      if (providers.every(p => selected[p].projects === 'all' && selected[p].projectless)) {
+        summary.textContent = 'Codex and Claude Code · All current and future projects and projectless chats';
+      }
+    } catch { summary.textContent = 'Choose chats to capture'; }
+  }
+  scope.panel.addEventListener('change', summarize);
+  summarize();
   const details = el('div', { class: 'capture-options' },
-    el('strong', {}, 'Capture on the agent’s computer'), scope.panel, history.label,
-    hint('All projects includes future projects. Inbox sync sends filtered user messages and project labels. It skips replies, tool output and attachments. Filters can miss private information.'),
+    customize, history.label,
+    hint('Sync sends your filtered messages and project labels. It skips agent replies, tool output and attachments. Filters can miss private details.'),
     hint(modelDisclosure(model)));
   const option = (input, title, description) => el('label', { class: 'capture-access' }, input,
     el('span', {}, el('strong', {}, title), el('span', { class: 'muted' }, description)));
   const panel = el('div', { class: 'capture-approval' },
-    option(full, 'Full access + automatic capture', 'Look up, save and edit memories. Read and write files and conversations across this profile.'),
-    option(lower, 'Lower access', 'Choose memory permissions. No file access or history sync.'),
+    option(full, 'Full access + automatic capture', 'Read and edit all memories, files and conversations in this profile. Save facts from selected chats.'),
+    option(lower, 'Lower access', 'Choose memory permissions. No files or history sync.'),
     details, lowerAccess);
   function update() {
     lowerAccess.hidden = full.checked;
@@ -73,9 +91,15 @@ export function captureApproval(projects, model, lowerAccess) {
   full.addEventListener('change', update);
   lower.addEventListener('change', update);
   update();
-  return { panel, value: () => full.checked ? {
-    projects, scope: scope.value(), includeExisting: history.input.checked, files: true, organizer: true, model: true,
-  } : undefined };
+  return { panel, value() {
+    if (!full.checked) return;
+    try {
+      return { projects, scope: scope.value(), includeExisting: history.input.checked, files: true, organizer: true, model: true };
+    } catch (error) {
+      customize.open = true;
+      throw error;
+    }
+  } };
 }
 
 export function syncStatus(data) {
@@ -85,27 +109,25 @@ export function syncStatus(data) {
   if (!data.report || data.report.revision !== data.revision) return 'Waiting for the Inbox sync helper';
   if (Date.now() - data.report.at > 10 * 60000) return 'No recent sync · Rerun the installer continuation on the agent’s computer';
   if (data.report.issue) return { model: 'Model unavailable · Inbox messages will retry',
-    review: 'Review pending suggestions to make room in the Inbox', sync: 'Sync interrupted · Retrying' }[data.report.issue];
+    review: 'Sync interrupted · Retrying', sync: 'Sync interrupted · Retrying' }[data.report.issue];
   return 'Inbox sync active';
 }
 
 export function captureDialog({ data, activity, name, update, refresh, organize }) {
   const { report, paused } = data;
-  const { recent, suggestions, pending, lastRun } = activity;
+  const { recent, pending, lastRun } = activity;
   const status = el('div', { class: 'capture-status' }, el('strong', {}, syncStatus(data)),
     ...(report ? [hint('Last check · ' + dateLong.format(report.at))] : []));
-  if (report && (paused || report.revision === data.revision)) status.append(hint([
+  if (report && (paused || report.revision === data.revision)) status.append(el('details', { class: 'detail-help' },
+    el('summary', {}, 'Sync details'), hint([
     report.queued + ' sent to Inbox', report.withheld + ' withheld for privacy or length',
     report.duplicates + ' already seen', report.baseline + ' older messages skipped',
     report.excluded + ' sessions outside scope', report.ignored + ' unreadable or unsupported sessions',
-  ].join(' · ')));
+  ].join(' · '))));
   const results = el('section', { class: 'capture-status' }, el('strong', {}, 'Profile activity'),
-    hint(pending + ' waiting in Inbox · ' + suggestions.length + ' queued for review'),
-    ...(lastRun ? [hint('Last run · ' + [lastRun.added + ' saved', lastRun.skipped + ' skipped',
-      lastRun.duplicates + ' duplicates', (lastRun.proposed ?? 0) + ' queued for review'].join(' · '))] : []),
-    ...(lastRun?.skipped ? [hint('Skipped messages were filtered or had no lasting fact to save.')] : []),
+    ...(pending ? [hint(pending + ' in the inbox for automatic processing')] : []),
+    ...(lastRun ? [hint('Last run · ' + lastRun.added + ' saved from ' + lastRun.processed + ' messages')] : []),
     ...(recent.length ? [el('div', {}, 'Recently saved · ' + recent.slice(0, 3).map(m => m.title).join(', '))] : []),
-    ...(suggestions.length ? [el('div', {}, 'Review · ' + suggestions.slice(0, 3).map(s => s.title).join(', '))] : []),
     el('div', { class: 'connection-actions' }, button('Open Organizer', organize), button('Refresh', refresh, 'text-button')));
   const scope = captureScope(data.projects, data.scope);
   const history = check('Include older messages in this scope', false);

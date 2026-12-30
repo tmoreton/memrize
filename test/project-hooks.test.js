@@ -134,7 +134,7 @@ test('project approval installs both native hook configurations and scopes actua
   const sample = await (await fetch(origin + '/api/profiles/' + work.id + '/recall-sample', {
     method: 'POST', headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' }, body: '{}',
   })).json();
-  assert.match(output, /Test memory/u);
+  assert.doesNotMatch(output, /Test memory|approval tab/iu);
   assert.match(await hook('codex', sample.question), /Trailhead/u);
   const access = await (await fetch(origin + '/api/profiles/' + work.id + '/agent-access', { headers: { Cookie: cookie } })).json();
   assert.equal(access.connections.find(c => c.id === req.agents.find(a => a.client === 'codex').id).sampleSearchId, sample.id);

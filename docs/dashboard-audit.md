@@ -1,0 +1,41 @@
+# Dashboard and automatic capture audit
+
+December 30, 2026 · Compared with revision `20a9bfa`
+
+**Can someone use Memrize without visiting the dashboard?** Yes, with a supported native agent and approved automatic capture. Paste the [setup prompt](https://memrize.ai/connect) into Codex or Claude Code. Open the agent’s link, sign in if needed, match the code and approve the profile, permissions and chat scope. The agent verifies a lookup and starts the helper. The browser can close after approval.
+
+## What was creating work
+
+| Finding | Change |
+| --- | --- |
+| Copying the prompt required a session on the setup route. Approval also opened the dashboard and loaded its graph. | The public prompt works before sign-in. Approval loads the profile picker and shows the verification result on its own page. |
+| Setup prompted for a test write after the installer had already verified access. | Setup ends after a verified lookup. An optional test remains under **Agent connections → Manage**. |
+| The dashboard counted possible links on entry and prompted for more after a save. | The default List view shows saved memories. **Organize → Memory health** runs the scan on request. |
+| A full list of 40 unsaved suggestions could halt subsequent batches. A dense message could replay indefinitely. | New proposals can displace older unsaved proposals. A batch can defer actual memory writes to the next pass. Suggestions alone cannot force a replay. |
+| A possible link could hold back a clear fact. | The Organizer can save the quoted fact and leave the inferred link optional. A unique, explicitly named project can still link automatically. |
+| Older captures could be hard to distinguish from manually entered notes. | **Filters → Unedited auto-saves** isolates untouched captures. Each list row has edit and delete controls. **Undo** and **Trash** support recovery. |
+
+## What gets saved
+
+With model extraction approved, the Organizer uses a short AI-generated title to summarize each selected fact. It checks the original sentence against the user’s message and keeps that wording in the note. For example, a note titled **Database · SQLite** can contain “We use SQLite for Orchard.” **Organize** shows recent saves first. Selecting a note opens its details. Archiving it removes it from ordinary agent recall.
+
+An uncertain statement, a possible duplicate or a proposed correction can remain under **Optional suggestions**. A new, clear statement with the same wording can resolve an earlier uncertain proposal. Conflicting claims cannot silently replace a saved fact. The retention period for unsaved evidence defaults to seven days. The 40-item limit on unsaved suggestions is separate from the 40 suggestions about existing notes. Rotation leaves saved notes and original conversations alone.
+
+## Browser checks
+
+The comparison used fresh Chromium sessions against two local SQLite servers with the same 60 synthetic notes. Counts include requests to `/api/` through initial load and exclude static assets, later clicks and verification polling. Production latency was outside the scope of this test.
+
+| Visit | Before | After | What loaded after the change |
+| --- | ---: | ---: | --- |
+| Signed-out setup prompt | 2 | 0 | Public prompt |
+| Signed-in Codex approval | 8 | 3 | Configuration, session, profiles |
+| Returning user’s dashboard | 8 | 5 | Configuration, session, profiles, agent access, memories |
+
+Separate checks at 1360, 390 and 320 pixels covered setup, chat selection, optional suggestions, health, List and Graph filters, editing, deletion and undo. Tests used synthetic model responses and exercised SQLite and the local DynamoDB emulator. Live model quality, hosted sign-in and real account backlogs were outside this audit.
+
+## Where automation ends
+
+- Full native approval includes profile-wide file and conversation access. Both sources and older chats are selected initially. Narrow the sources or choose **Lower access** before approval. [Agent permissions](agents.md)
+- Capture needs the helper running on the agent’s computer. A restart can require resuming setup. Native grants last up to 30 days. **Agent connections → Capture** shows status and lets the owner pause or change scope. [Automatic capture](history-sync.md#automatic-capture)
+- A pending tool result confirms delivery only. Model failures leave a batch queued until retry or expiry. Other MCP clients can submit only the statements available to them. Tab sharing ends on close or reload.
+- Profile-wide AI analysis and automatic promotion of corroborated facts remain separate choices under **Organize → Settings → More settings**. Manual history imports still offer a preview before saving.

@@ -108,8 +108,12 @@ export async function proposals(messages, rows, extract, modelOnly = false) {
     for (const claim of model.filter(item => item.message === i)) {
       const { quote: body, title, kind, relation, target } = claim;
       if (!safeText(body) || !safeText(title) || !m.text.split(/(?<=[.!?])\s+|[\r\n]+/u).some(s => s.trim() === body)) continue;
-      const item = quotes.get(body) ?? { note: { ...source, body, title, kind },
-        review: !modelOnly || claim.review !== false || !!relation };
+      // A possible connection doesn't make a clear statement uncertain.
+      // Keep changes to existing facts, possible duplicates and incomplete
+      // model responses out of automatic recall.
+      const item = quotes.get(body) ?? { note: { ...source, body, title, kind }, review: !modelOnly };
+      // If the same sentence occurs twice, retain the more cautious decision.
+      if (modelOnly && (claim.review !== false || relation && !['part_of', 'related_to'].includes(relation))) item.review = true;
       // A prior memory can be relevant to a different sentence in this
       // batch. Require overlap with this specific claim before suggesting a link.
       if (relation && context[target]) {

@@ -132,6 +132,7 @@ pathlib.Path.home().joinpath("opened").write_text(sys.argv[1])
   assert.equal(result.code, 0, result.error);
   assert.equal(await readFile(join(dir, 'opened'), 'utf8'), output.split('\n').find(line => line.startsWith(origin)));
   assert.match(result.output, /Look up and save memories · Auto-save on/u);
+  assert.doesNotMatch(result.output, /ask for one short preference/iu);
   assert.match(result.output, /expires .+ UTC/u);
   assert.doesNotMatch(result.output, /mem_[\w-]{43}/u);
   assert.equal(store.grants(user.id).length, 1);
@@ -141,7 +142,7 @@ pathlib.Path.home().joinpath("opened").write_text(sys.argv[1])
   for (const [input, expected] of [
     ['I prefer dark mode.', 'Saved and recalled in Work'],
     ['I prefer dark mode.', 'Already saved and recalled'],
-    ['I prefer light mode.', 'Needs review'],
+    ['I prefer light mode.', 'Unchanged. A saved memory differs.'],
     ['Maybe some other time.', 'Skipped'],
   ]) {
     const trial = await run([...resume, '--test-preference'], null, { input });
@@ -153,7 +154,8 @@ pathlib.Path.home().joinpath("opened").write_text(sys.argv[1])
   assert.equal(store.grants(user.id)[0].lastLookupId, memories()[0].id);
   await organizer(store, user.profile.id, { action: 'settings', enabled: true, model: false, retentionDays: 7 });
   const pending = await run([...resume, '--test-preference'], null, { input: 'I prefer Python.' });
-  assert.match(pending.output, /^Needs review.*Organizer/u);
+  assert.match(pending.output, /^Submitted to the Organizer for processing/u);
+  assert.doesNotMatch(pending.output, /needs review|saved and recalled/iu);
   assert.equal(memories().length, 1);
 });
 

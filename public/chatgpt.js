@@ -67,7 +67,7 @@ el('share').addEventListener('submit', async event => {
     const search = await registerMemoryTools(context, { workspace: location.origin, profile, allowDrafts, autoSave,
       modelAutoSave: !!model && autoSave, api, signal: controller.signal, onCapture: (outcome, statement) => {
       el('feedback').textContent = ({
-        pending: 'Sent to the Inbox. Check the Organizer for results.',
+        pending: 'Submitted for automatic processing.',
         skipped: 'Skipped. No memory was saved.',
         duplicate: 'Already saved. No new memory was added.',
       })[outcome.status] ?? '';
@@ -77,7 +77,7 @@ el('share').addEventListener('submit', async event => {
       }
       capture = { ...outcome, statement };
       const saved = outcome.status === 'saved';
-      el('capture-status').textContent = saved ? 'Saved to ' + profile.name + ' · ' + statement : 'Needs review. A saved memory differs.';
+      el('capture-status').textContent = saved ? 'Saved to ' + profile.name + ' · ' + statement : 'An existing memory differs. It was left unchanged.';
       el('undo').hidden = !saved;
       el('review-conflict').hidden = saved;
       el('capture-actions').hidden = false;
@@ -94,8 +94,7 @@ el('share').addEventListener('submit', async event => {
     el('connected').hidden = false;
     el('heading').textContent = 'ChatGPT connected';
     el('intro').textContent = [profile.name, access, 'This tab only'].join(' · ');
-    el('status').textContent = 'Lookup verified. Sharing ends when you stop, reload or close this tab.' +
-      (allowDrafts ? ' To try a save, give your agent one short preference and ask it to read it back.' : '');
+    el('status').textContent = 'Lookup verified. Sharing ends when you stop, reload or close this tab.';
     el('heading').focus();
     error();
   } catch (err) { if (sharing === controller) { reset(); error(err.message); } }

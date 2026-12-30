@@ -102,7 +102,7 @@ export function profileTools({ app, api, currentProfile, changeProfile, notice, 
       const { skipped } = await api('/profiles/' + profile + '/trash', 'POST', { action: 'restore', id });
       if (app.profileId !== profile) return;
       if (trigger.closest('dialog')) $('#dialog').close();
-      await refreshList();
+      await refreshList({ preserveCount: true });
       notice(skipped ? 'Restored. Review links to memories that changed while this was in Trash.' : 'Memory restored.');
     } catch (error) {
       if (!trigger.isConnected) return;
@@ -119,7 +119,7 @@ export function profileTools({ app, api, currentProfile, changeProfile, notice, 
         const { version, createdAt, graphVersion = 0 } = memory;
         const result = await api('/profiles/' + profile.id + '/memories/' + memory.id, 'DELETE', { version, createdAt, graphVersion });
         if (app.profileId !== profile.id) return;
-        await refreshList();
+        await refreshList({ preserveCount: true });
         notice('In Trash until ' + dateLong.format(result.expiresAt) + '.');
         const undo = button('Undo', () => recover(profile.id, result.id, undo), 'text-button');
         $('#notice').append(' ', undo);

@@ -161,7 +161,11 @@ if (origin === 'https://memrize.ai') {
   await check('/sitemap.xml', 404);
 }
 assert.equal((await (await check('/health', 200)).json()).status, 'ok');
-assert.ok((await (await check('/connect.py', 200)).text()).includes('ORIGIN = ' + JSON.stringify(origin)));
+const setupPage = await (await check('/connect', 200)).text();
+assert.equal(setupPage.includes('data-direct-setup'), !dashboard);
+assert.ok(setupPage.includes('id="connect-page"'));
+const installer = await (await check('/connect.py', 200)).text();
+assert.ok(installer.includes('ORIGIN = ' + JSON.stringify(origin)));
 assert.ok((await (await check('/skill.py', 200)).text()).includes('ORIGIN = ' + JSON.stringify(origin)));
 const projectInstaller = await (await check('/project.py', 200)).text();
 assert.ok(projectInstaller.includes('ORIGIN = ' + JSON.stringify(origin)) && projectInstaller.includes('UserPromptSubmit'));
@@ -192,6 +196,8 @@ assert.equal(metadata.resource, origin + '/mcp');
 const source = Buffer.from(await (await check('/download/memeriz.zip', 200)).arrayBuffer());
 if (process.env.MEMRIZE_EXPECTED_SOURCE_SHA256 !== undefined) {
   const helperDigest = text => createHash('sha256').update(text).digest('hex');
+  assert.equal(helperDigest(installer), helperDigest(await agentScript('connect.py', origin)),
+    'Live agent installer differs from the tested release');
   assert.equal(helperDigest(projectInstaller), helperDigest(await agentScript('project.py', origin)),
     'Live project hook differs from the tested release');
   assert.equal(createHash('sha256').update(source).digest('hex'), process.env.MEMRIZE_EXPECTED_SOURCE_SHA256,
@@ -202,7 +208,7 @@ for (const path of ['/email-wordmark.png', '/recall-receipt.png', '/social-previ
   assert.equal(image.headers.get('content-type'), 'image/png', path);
   assert.equal(Buffer.from(await image.arrayBuffer()).subarray(0, 8).toString('hex'), '89504e470d0a1a0a', path);
 }
-for (const path of ['/memory-network.js', '/memory-map.js', '/map-layout.js', '/files.js',
+for (const path of ['/memory-network.js', '/memory-map.js', '/map-layout.js', '/files.js', '/capture-ui.js', '/organizer.js',
   '/profiles.js', '/projects.js', '/review-index.js', '/discovery.js', '/backup.js', '/sources.js']) {
   assert.match((await check(path, 200)).headers.get('content-type'), /^text\/javascript\b/u, path);
 }

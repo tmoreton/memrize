@@ -13,7 +13,7 @@ const actions = {
 const count = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's');
 const schedule = data => data.scheduled ? 'Runs nightly' : data.modelOnly ? 'Runs during automatic capture or on demand' : 'Run manually';
 
-export function organizerDialog({ api, element: el, button, field, select, dialog, currentProfile, dateLong, refresh, loadMemory, focusId }) {
+export function organizerDialog({ api, element: el, button, field, select, dialog, currentProfile, dateLong, refresh, loadMemory, focusId, health }) {
   const { id, name } = currentProfile();
   const path = '/profiles/' + id + '/organizer';
   const status = el('div', { role: 'status', tabindex: '-1', class: 'organizer-status' });
@@ -22,7 +22,9 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
   const hint = text => el('p', { class: 'muted' }, text);
   const group = (...children) => el('div', { class: 'review-actions' }, ...children);
   const heading = text => el('strong', {}, text);
-  dialog({ title: 'Memory organizer', description: name, controls: [status, panel], dismiss: false });
+  dialog({ title: 'Memory organizer', description: name, controls: [status, panel], dismiss: false,
+    extra: health ? [button('Memory health', health, 'text-button')] : [] });
+  let optional;
 
   async function request(input) {
     if (!active() || panel.disabled) return;
@@ -114,25 +116,28 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
       el('span', {}, heading(title), el('span', { class: 'muted' }, text)));
     const back = button('Back', () => overview(data));
     status.replaceChildren();
-    panel.replaceChildren(
-      choice(enabled, 'Enable for ' + name, schedule(data) + '. Saves lasting facts, skips duplicates and suggests links.'),
-      hint('Your messages from automatic capture and synced or agent-saved chats go to a temporary Inbox. Sync requires file access.'),
+    const options = el('details', { class: 'organizer-options' }, el('summary', {}, 'More settings'),
       field('Keep pending messages for', retention),
-      data.modelOnly ? hint((data.modelName === 'Amazon Bedrock' ? data.modelName : data.modelName + ' on Amazon Bedrock')
-        + ' selects memories from filtered Inbox text using relevant saved memories. Model charges may apply.')
-        : choice(model, 'Use Amazon Bedrock', data.modelAvailable
-        ? (data.modelName ?? 'Bedrock') + ' looks for facts in filtered inbox text and relevant memories. Each batch can incur model charges. Leave off for rules only in the inbox.'
-        : 'The inbox uses rules only. No extraction model is configured.'),
       ...(profileAvailable ? [
         choice(reflect, 'Connect topics across this profile', profileName + ' groups filtered saved memories and pending suggestions for Overview.' +
           (data.profileModelUS ? ' Bedrock can process this data across US Regions.' : '') +
           ' ' + analysis + ' Model charges apply.'),
       ] : []),
       ...(data.modelAvailable ? [
-        choice(autoPromote, 'Save corroborated facts', 'Automatically save matching first-person statements from two different saved conversations. Conflicts and single-source suggestions still need review.'),
+        choice(autoPromote, 'Save corroborated facts', 'Automatically save matching first-person statements from two different saved conversations. Conflicts stay out of recall.'),
       ] : []),
       el('details', { class: 'detail-help' }, el('summary', {}, 'Sync without saving transcripts'),
-        hint('Use the --mode inbox option when running history sync.')),
+        hint('Use the --mode inbox option when running history sync.')));
+    options.open = !!(data.reflect || data.autoPromote);
+    panel.replaceChildren(
+      choice(enabled, 'Enable for ' + name, schedule(data) + '. Saves lasting facts, skips duplicates and suggests links.'),
+      hint('Your messages from automatic capture and synced or agent-saved chats go to a temporary Inbox. Sync requires file access.'),
+      data.modelOnly ? hint((data.modelName === 'Amazon Bedrock' ? data.modelName : data.modelName + ' on Amazon Bedrock')
+        + ' selects memories from filtered Inbox text using relevant saved memories. Model charges may apply.')
+        : choice(model, 'Use Amazon Bedrock', data.modelAvailable
+        ? (data.modelName ?? 'Bedrock') + ' looks for facts in filtered inbox text and relevant memories. Each batch can incur model charges. Leave off for rules only in the inbox.'
+        : 'The inbox uses rules only. No extraction model is configured.'),
+      options,
       warning, el('div', { class: 'review-actions settings-actions' }, ...((data.enabled || data.lastRun || data.recent.length) ? [back] : []), save));
     enabled.focus();
   }
@@ -152,61 +157,69 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
     const inbox = data.model ? data.modelName ?? 'Amazon Bedrock' : 'Rules only';
     const mode = data.reflect ? inbox + ' for inbox · ' + (data.profileModelName ?? 'Bedrock') + ' for Overview' : inbox;
     const setup = button(enabled ? 'Settings' : 'Set up', () => settings(data));
-    const run = button('Run now', () => request({ action: 'run' }), 'primary');
-    const summary = enabled ? count(data.pending, 'message') + ' waiting' : 'Organizer off';
+    const automatic = enabled && (data.modelOnly || data.scheduled);
+    const summary = !enabled ? 'Organizer off' : data.modelIssue ? 'Could not process messages'
+      : automatic ? 'Automatic processing on' : 'Manual processing';
     const description = enabled ? schedule(data) + ' · ' + mode : 'Enable this profile to collect new messages.';
     panel.replaceChildren(el('div', { class: 'health-heading' }, el('div', {}, heading(summary), hint(description)), setup));
-    if (enabled && data.modelIssue) panel.append(hint('Model extraction failed. Messages are still in the Inbox. Check Bedrock access or try Run now again before they expire.'));
-    if (enabled) panel.append(el('div', { class: 'organizer-run' }, run,
-      hint('Process one batch and check earlier synced notes for clutter and missing links.')));
-    if (enabled && data.reflect) {
-      const prior = data.lastReflection;
-      const sources = prior && (prior.total > prior.entries
-        ? prior.entries + ' of ' + count(prior.total, 'source') : count(prior.entries, 'source'));
-      panel.append(el('div', { class: 'organizer-run' },
-        button('Update overview', () => request({ action: 'reflect' })),
-        hint(prior ? [dateLong.format(prior.at), sources, count(prior.groups, 'group'), count(prior.links, 'link')].join(' · ')
-          : 'Group saved memories and pending suggestions, even when the inbox is empty.')));
-    }
-    if (enabled) panel.append(el('details', {}, el('summary', {}, 'Revisit saved history'),
-      hint('Preview earlier Codex and Claude conversations or matching history files in this profile. A preview never sends text to a model.'),
-      group(button('Preview conversations', () => request({ action: 'history', source: 'conversations' })),
-        button('Preview history files', () => request({ action: 'history', source: 'archives' })))));
-    function batch({ at, processed, added, duplicates, linked, skipped, proposed, promoted }, label = '') {
-      return el('div', { class: 'organizer-note' }, heading(label + dateLong.format(at)), hint([
-        processed + ' processed', added + ' saved' + (promoted ? ' (' + promoted + ' corroborated)' : ''),
-        ...(proposed ? [proposed + ' queued for review'] : []), count(duplicates, 'duplicate'), count(linked, 'link'), skipped + ' skipped',
-      ].join(' · ')));
-    }
-    if (lastRun) panel.append(batch(lastRun, 'Last run · '));
-    if (data.previousRuns?.length) {
-      panel.append(el('details', {}, el('summary', {}, 'Earlier runs'), ...data.previousRuns.map(row => batch(row))));
+    if (enabled && data.modelIssue) panel.append(hint('Check Bedrock access or retry before the messages expire.'));
+    if (enabled && data.pending) panel.append(hint(count(data.pending, 'message') +
+      (automatic && !data.modelIssue ? ' queued for automatic processing.' : ' in the inbox.')));
+    if (lastRun) panel.append(hint('Last run · ' + dateLong.format(lastRun.at) + ' · ' + lastRun.added + ' saved'));
+    if (recent.length) {
+      const rows = recent.map(item => el('div', { class: 'health-heading' },
+        button(item.title, () => loadMemory(item.id), 'text-button'),
+        button('Archive', () => request({ action: 'undo', id: item.id }), 'secondary', { 'aria-label': 'Archive ' + item.title })));
+      panel.append(el('section', { class: 'discovery-list organizer-recent' }, heading('Recently saved'),
+        hint('Open a memory to edit or delete it. Archive hides it from agents.'),
+        ...rows.slice(0, 4), ...(rows.length > 4 ? [el('details', {}, el('summary', {}, 'Show more'), ...rows.slice(4))] : [])));
     }
     if (suggestions.length) {
-      const changes = suggestions.filter(item => item.action !== 'archive');
-      const archive = suggestions.filter(item => item.action === 'archive');
-      const collapsed = !!changes.length && archive.length > 3 && !archive.some(item => item.id === focusId);
+      const expanded = optional?.open;
       let selected;
-      const render = item => {
-        const node = suggestion(item);
-        if (item.id === focusId) selected = node;
-        return node;
-      };
-      const cleanup = archive.map(render);
-      const rows = changes.map(render);
-      panel.append(el('div', {}, heading('Review suggestions · ' + suggestions.length), ...rows,
-        ...(collapsed ? [el('details', {}, el('summary', {}, 'Possible clutter · ' + archive.length), ...cleanup)] : cleanup)));
+      optional = el('details', { class: 'organizer-suggestions' },
+        el('summary', {}, 'Optional suggestions'),
+        hint('Nothing here blocks new saves. Unsaved suggestions expire automatically. Existing memories stay as they are unless you change them.'),
+        ...suggestions.map(item => {
+          const node = suggestion(item);
+          if (item.id === focusId) selected = node;
+          return node;
+        }));
+      optional.open = !!selected || !!expanded;
+      panel.append(optional);
       if (selected) {
         focusId = undefined;
         selected.focus();
         selected.scrollIntoView?.({ block: 'center' });
       }
+    } else optional = null;
+    const activity = el('details', { class: 'organizer-activity' }, el('summary', {}, 'Processing details'));
+    if (enabled) {
+      const run = button('Run now', () => request({ action: 'run' }), 'secondary');
+      const where = automatic && !data.modelIssue ? activity : panel;
+      where.append(el('div', { class: 'organizer-run' }, run, hint('Process one batch and check earlier synced notes.')));
     }
-    if (recent.length) panel.append(el('section', { class: 'discovery-list' }, heading('Recently added'),
-      hint('Archive a memory to remove it from normal recall. You can restore it in List view.'),
-      ...recent.map(item => el('div', { class: 'health-heading' },
-        button(item.title, () => loadMemory(item.id), 'text-button'),
-        button('Archive', () => request({ action: 'undo', id: item.id }), 'secondary', { 'aria-label': 'Archive ' + item.title })))));
+    if (enabled && data.reflect) {
+      const prior = data.lastReflection;
+      const sources = prior && (prior.total > prior.entries
+        ? prior.entries + ' of ' + count(prior.total, 'source') : count(prior.entries, 'source'));
+      activity.append(el('div', { class: 'organizer-run' },
+        button('Update overview', () => request({ action: 'reflect' })),
+        hint(prior ? [dateLong.format(prior.at), sources, count(prior.groups, 'group'), count(prior.links, 'link')].join(' · ')
+          : 'Group saved memories and pending suggestions, even when the inbox is empty.')));
+    }
+    if (enabled) activity.append(el('details', {}, el('summary', {}, 'Revisit saved history'),
+      hint('Preview earlier Codex and Claude conversations or matching history files in this profile. A preview never sends text to a model.'),
+      group(button('Preview conversations', () => request({ action: 'history', source: 'conversations' })),
+        button('Preview history files', () => request({ action: 'history', source: 'archives' })))));
+    function batch({ at, processed, added, duplicates, linked, skipped, proposed, promoted, rotated }) {
+      return el('div', { class: 'organizer-note' }, heading(dateLong.format(at)), hint([
+        processed + ' processed', added + ' saved' + (promoted ? ' (' + promoted + ' corroborated)' : ''),
+        ...(proposed ? [count(proposed, 'suggestion')] : []), ...(rotated ? [rotated + ' older suggestions expired'] : []), count(duplicates, 'duplicate'), count(linked, 'link'), skipped + ' skipped',
+      ].join(' · ')));
+    }
+    if (lastRun) activity.append(batch(lastRun), ...(data.previousRuns ?? []).map(batch));
+    if (enabled || lastRun) panel.append(activity);
   }
 
   return request();

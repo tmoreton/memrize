@@ -23,7 +23,7 @@ Full native approval starts Inbox sync for the selected Codex and Claude Code ch
 - **Codex or Claude Code** — prefer a connection across projects and future chats on the agent’s computer. Use the client running this chat, even if both are installed. Check the workspace’s setup instructions below for availability.
 - **Site tools** — open [tab sharing]({{workspaceOrigin}}/chatgpt) inside the host that exposes the tools, such as ChatGPT desktop. The user chooses a profile and access, then selects **Share in this tab**. Call `memrize_profile` and `search_memory` with a short query. Report that sharing ends on stop, reload or close. This is the only path that needs a supported browser tab.
 - **Configurable remote MCP client** — use [Connect an agent]({{workspaceOrigin}}/connect) → **Other setup options → Other MCP client** when available. Enter the Streamable HTTP URL and Authorization header from **Manual setup** in private client settings.
-- **No local setup, site tools or configurable MCP** — link to the [workspace]({{workspaceOrigin}}/app). Have the user open one saved note, select **Copy for chat** and paste it here. On a first visit they can choose **Skip for now → New memory**. Explain that this shares a text snapshot without live access. Do not request a token, terminal commands or browser automation.
+- **No local setup, site tools or configurable MCP** — link to the [workspace]({{workspaceOrigin}}/app). Have the user open one saved note, select **Copy for chat** and paste it here. Choose **New memory** to write one. Explain that this shares a text snapshot without live access. Do not request a token, terminal commands or browser automation.
 
 ## Workspace setup
 
@@ -42,7 +42,7 @@ For Claude Code, replace `codex` with `claude`. For a generic shell use `agent -
   if [ '{{workspaceOrigin}}' = 'https://memrize.ai' ]; then
     python3 -I -c 'import hashlib, pathlib, sys
 actual = hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest()
-if actual != "726414dae6055c23ffcb24eac9f932aa286283ca159c62e21c35ac86e490c6af":
+if actual != "a37b398879161f8dddb4108a4ba17849735eb1a9f3dbc5a941b94b2fc6a2e3eb":
     sys.exit("Cloud installer checksum mismatch")' "$setup_file" || exit 1
   fi
   python3 -I "$setup_file" codex --begin
@@ -58,10 +58,10 @@ For the optional preference test before a tool reload, append `--test-preference
 
 ## Optional save and recall
 
-After a verified writable lookup, offer to test one short, real preference. Wait for the user to supply it for saving. Never invent a test note, copy a sample or submit a secret.
+Setup ends after the verified lookup. Only test saving on request, using a short preference the user supplies. Never invent a test note, copy a sample or submit a secret.
 
 - With auto-save, send their words verbatim to `auto_save_memory`. For an explicitly requested save with auto-save off, use `remember` with kind `Preference` and deduplication. For review-only site tools, use `draft_memory` and wait for the user to save it in the tab.
-- Report **saved** only for `saved`, **already saved** for `duplicate`, **skipped** for `skipped`, and **needs review** for `conflict` or `pending`. A queued change is awaiting the Organizer. Never turn a skip or conflict into a different write.
+- Report **saved** only for `saved`, **already saved** for `duplicate`, **skipped** for `skipped`, and **unchanged** for `conflict`. Treat `pending` as submitted for processing. It confirms delivery only and requires no dashboard action. Never turn a skip or conflict into a different write.
 - For a saved or existing note, use `get_memory` with the returned ID on the same connection and compare the text before confirming recall. Report a failed lookup separately. For a lost acknowledgement, check `get_save_status` instead of replaying the write.
 
 ## Work with the selected profile

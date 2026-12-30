@@ -29,6 +29,17 @@
     <button class="network-motion" type="button" hidden>Pause background animation</button>
   </main>
 
+  <main id="connect-page" class="auth" hidden>
+    <a class="wordmark" href="/"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
+    <section class="auth-content">
+      <h1 id="connect-title">Connect an agent</h1>
+      <p id="connect-notice" class="form-error" role="alert" hidden></p>
+      <div class="setup-content" id="connect-content"></div>
+      <a href="/app" class="onboarding-link">Open dashboard</a>
+    </section>
+    <button class="network-motion" type="button" hidden>Pause background animation</button>
+  </main>
+
   <div id="workspace" class="workspace" hidden>
     <header class="mobile-bar">
       <button type="button" id="menu-toggle" class="button secondary" aria-expanded="false" aria-controls="sidebar">Menu</button>
@@ -50,7 +61,6 @@
           <button type="button" id="invite-nav" class="nav-item" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7" cy="6" r="3"/><path d="M1.5 17v-1a5.5 5.5 0 0 1 11 0v1M16 6v6m-3-3h6"/></svg>Invite a user</button>
         </nav>
       </div>
-      <button class="network-motion" type="button" hidden>Pause background animation</button>
       <div class="account">
         <span id="avatar" class="avatar" aria-hidden="true"></span>
         <div class="account-info"><span id="account-email"></span><span id="account-role"></span></div>
@@ -65,14 +75,12 @@
           <p id="page-description"></p>
         </div>
         <p id="notice" role="status" hidden></p>
-        <section id="setup-page" aria-label="First agent setup" hidden></section>
         <section id="memories-page" aria-label="Memories">
           <div class="view-bar">
             <div class="view-switch" role="group" aria-label="Memory view">
-              <button type="button" id="graph" data-view="graph" aria-pressed="true" aria-controls="map"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 12 3-7m3 0 3 7M7 14h6"/><circle cx="10.5" cy="4.5" r="2.5"/><circle cx="5" cy="14" r="2.5"/><circle cx="15.5" cy="14" r="2.5"/></svg>Graph</button>
-              <button type="button" id="list-view" data-view="list" aria-pressed="false" aria-controls="memory-list"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5"/></svg>List</button>
+              <button type="button" id="list-view" data-view="list" aria-pressed="true" aria-controls="memory-list"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5"/></svg>List</button>
+              <button type="button" id="graph" data-view="graph" aria-pressed="false" aria-controls="map"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 12 3-7m3 0 3 7M7 14h6"/><circle cx="10.5" cy="4.5" r="2.5"/><circle cx="5" cy="14" r="2.5"/><circle cx="15.5" cy="14" r="2.5"/></svg>Graph</button>
               <button type="button" id="files-view" data-view="files" aria-pressed="false" aria-controls="files-panel" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 8h16"/></svg>Files</button>
-              <button type="button" id="json-view" data-view="json" aria-pressed="false" aria-controls="json-panel"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8 3C3 3 8 10 3 10c5 0 0 7 5 7m4-14c5 0 0 7 5 7-5 0 0 7-5 7"/></svg>JSON</button>
             </div>
             <div class="toolbar">
               <label class="search-field"><span class="search-icon" aria-hidden="true"></span><input type="search" id="search" placeholder="Find memories" aria-label="Search memories" maxlength="200"></label>
@@ -88,6 +96,7 @@
           <div id="memory-filters" role="group" aria-label="Memory filters" hidden>
             <label>Type<select id="kind-filter" aria-label="Memory type"></select></label>
             <label>Status<select id="status-filter" aria-label="Memory status"></select></label>
+            <label class="automatic-filter"><input type="checkbox" id="auto-filter">Unedited auto-saves</label>
           </div>
           <div class="list-meta">
             <div class="list-results"><div id="list-label" class="list-label" role="status"></div>
@@ -96,20 +105,13 @@
             <div class="list-tools">
               <button type="button" class="text-button" id="projects" aria-haspopup="dialog">Projects</button>
               <button type="button" class="text-button" id="organizer" aria-haspopup="dialog">Organize</button>
-              <details class="action-menu" id="review-menu">
-                <summary class="text-button with-chevron">Review</summary>
-                <div class="action-options" role="group" aria-label="Review memories">
-                  <button type="button" id="review-links" aria-haspopup="dialog">Review links</button>
-                  <button type="button" id="memory-health" aria-haspopup="dialog">Memory health</button>
-                </div>
-              </details>
               <input type="file" id="import-file" accept=".json,application/json" hidden>
               <details class="action-menu" id="file-menu">
                 <summary class="text-button with-chevron">Import / export</summary>
                 <div class="action-options">
                   <div id="transfer-tools" role="group" aria-label="Profile tools" hidden><span class="file-group-label" aria-hidden="true">Profile</span><button type="button" id="backup">Backup / restore</button><button type="button" id="sync-sources">Sync sources</button></div>
                   <div role="group" aria-label="Import memories"><span class="file-group-label" aria-hidden="true">Import</span><button type="button" id="import-history">AI history</button><button type="button" id="import">Memrize JSON</button><button type="button" id="import-markdown">Markdown folder</button></div>
-                  <div role="group" aria-label="Export memories"><span class="file-group-label" aria-hidden="true">Export</span><button type="button" id="export-markdown">Download Markdown</button><button type="button" id="export-json">Download JSON</button></div>
+                  <div role="group" aria-label="Export memories"><span class="file-group-label" aria-hidden="true">Export</span><button type="button" id="export-markdown">Download Markdown</button><button type="button" id="export-json">Download JSON</button><button type="button" id="json-view" aria-controls="json-panel">View JSON</button></div>
                 </div>
               </details></div>
           </div>
@@ -122,7 +124,6 @@
                 <button type="button" id="map-activity" aria-pressed="false" hidden>Activity</button>
               </div>
               <select id="map-topic" aria-label="Focus highlights by topic" hidden></select>
-              <button type="button" id="map-review" class="text-button" aria-haspopup="dialog" hidden></button>
             </div>
             <div id="profile-overview" hidden></div>
             <div id="map-groups" aria-describedby="map-hint" role="group" aria-label="Highlights by topic" hidden></div>

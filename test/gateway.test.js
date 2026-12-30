@@ -68,6 +68,7 @@ test('HTTP API requests preserve the workspace login gate and Cognito redirect',
   const landing = await handler(event('/'));
   assert.equal(landing.statusCode, 200);
   assert.match(landing.body, /Create free workspace/u);
+  assert.doesNotMatch((await handler(event('/connect'))).body, /data-direct-setup/u);
   assert.equal((await handler(event('/app'))).headers.location, '/login');
   for (const path of ['/login', '/signup', '/verify-email', '/forgot-password', '/reset-password', '/new-password']) {
     const page = await handler(event(path));
@@ -311,6 +312,9 @@ test('public search pages are discoverable on the official host and keep session
   assert.ok(defaultPolicy);
   assert.doesNotMatch(defaultPolicy, /^Disallow:\s*\/\s*$/imu);
   assert.match(robots.body, /^Sitemap:\s*https:\/\/memrize\.ai\/sitemap\.xml\s*$/imu);
+  const setup = await get('/connect');
+  assert.equal(setup.statusCode, 200);
+  assert.match(setup.body, /<body data-direct-setup>/u);
   const instructions = await get('/agents.md');
   assert.equal(instructions.statusCode, 200);
   assert.match(instructions.headers['content-type'], /^text\/markdown/u);
@@ -553,5 +557,5 @@ test('the private AWS installer verifies the generated address, dashboard setup 
   } finally {
     process.argv = args;
   }
-  for (const path of ['/signup', '/app', '/api/profiles', '/mcp', '/health', '/connect.py']) assert.ok(visited.has(path));
+  for (const path of ['/signup', '/app', '/api/profiles', '/mcp', '/health', '/connect', '/connect.py']) assert.ok(visited.has(path));
 });

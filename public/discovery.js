@@ -3,8 +3,6 @@ import { sameCaption } from './memory-text.js';
 
 // A search result opens the cited revision or message in the existing viewer.
 export function discovery({ api, element: el, button, dialog, field, input, currentProfile, loadMemory, openFile, refreshList, dateLong }) {
-  const reviewButton = document.querySelector('#review-links');
-  const reviewMenu = document.querySelector('#review-menu summary');
   const hint = text => el('p', { class: 'muted' }, text);
   const count = (n, noun, plural = noun + 's') => n + ' ' + (n === 1 ? noun : plural);
   const endpoint = () => '/profiles/' + currentProfile().id;
@@ -13,8 +11,6 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
   function clear() {
     generation++;
     clearTimeout(timer);
-    reviewButton.textContent = 'Review links';
-    reviewMenu.textContent = 'Review';
   }
   function search(prefill) {
     const root = endpoint();
@@ -57,27 +53,12 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
   function dismissed() {
     try { return new Set(JSON.parse(localStorage.getItem(hiddenKey()) || '[]')); } catch { return new Set(); }
   }
-  function badge(count, more) {
-    reviewButton.textContent = more ? 'Review links (more)' : count ? 'Review links (' + count + ')' : 'Review links';
-    reviewMenu.textContent = more ? 'Review (+)' : count ? 'Review (' + count + ')' : 'Review';
-  }
-  async function check() {
-    const request = ++generation;
-    try {
-      const { proposals, more, next } = await api(endpoint() + '/review?quick=1');
-      if (request !== generation) return;
-      const hidden = dismissed();
-      badge(proposals.filter(item => !hidden.has(item.key)).length, more || next);
-    } catch { /* Opening the dialog will retry and report errors. */ }
-  }
-
-  function review(health = false) {
+  function health() {
     const panel = el('div', { class: 'discovery-list', 'aria-live': 'polite' });
     const root = endpoint();
-    const heading = health ? 'Memory health' : 'Review links and stale facts';
-    dialog({ title: heading, description: currentProfile().name, controls: [panel] });
+    dialog({ title: 'Memory health', description: currentProfile().name, controls: [panel] });
     const active = () => panel.isConnected && endpoint() === root;
-    async function scan(view = health ? 'summary' : 'all', offset = 0) {
+    async function scan(view = 'summary', offset = 0) {
       const request = ++generation;
       const hide = dismissed();
       const index = reviewIndex(hide);
@@ -95,10 +76,9 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
           cursor = page.next;
         } while (cursor);
         const { notes, proposals, limited } = index.results();
-        badge(proposals.length, limited);
-        const [history, access] = health ? await Promise.all([
+        const [history, access] = await Promise.all([
           api(root + '/read-history').catch(() => null), api(root + '/agent-access').catch(() => null),
-        ]) : [];
+        ]);
         if (!current()) return;
         const labels = new Map(access?.connections.map(row => [row.id, row.label]));
         const usage = usageSummary(notes, history?.events ?? []);
@@ -211,7 +191,7 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
           const end = Math.min(rows.length, start + 16);
           if (start && start >= rows.length) return show(key, Math.max(0, start - 16));
           panel.replaceChildren();
-          if (health) panel.append(button('Back to memory health', summary, 'text-button'));
+          panel.append(button('Back to memory health', summary, 'text-button'));
           panel.append(el('strong', {}, rows.length ? label + ' · ' + rows.length : 'Nothing left to review.'),
             hint('Checked ' + count(examined, 'memory', 'memories') + ' in this profile.'));
           if (key === 'activity') panel.append(hint('Revisions identify what the agent received. Open a note to see its current text.'));
@@ -244,5 +224,5 @@ export function discovery({ api, element: el, button, dialog, field, input, curr
     }
     void scan();
   }
-  return { search, review, check, clear };
+  return { search, health, clear };
 }

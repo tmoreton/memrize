@@ -7,7 +7,7 @@ import { organizerDialog } from './organizer.js';
 import { profileTools } from './profiles.js';
 import { sourceDialog } from './sources.js';
 import { skillRows, skillFromText, skillFromFolder, encodeSkillText, decodeSkillFile } from './skill-bundle.js';
-import { markdownPath, sameCaption, splitSources, titleFromBody } from './memory-text.js';
+import { isSyncedHistory, markdownPath, sameCaption, splitSources, titleFromBody } from './memory-text.js';
 import { statuses, memoryGraph, profileExport, planImport, importRelationships } from './memory-graph.js';
 import { openProjects } from './projects.js';
 import { memoryMap } from './memory-map.js';
@@ -20,7 +20,7 @@ import { $, activeDialog, button, copyField, dateLong, dateShort, dialog, downlo
   element, empty, field, icon, input, options, select } from './ui.js';
 
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
-const app = { profiles: [], profileId: null, page: 'memories', view: 'graph', items: [], skillPins: [], visibleCount: 16, nextOffset: null, hosted: false, desktop: false, remote: false };
+const app = { profiles: [], profileId: null, page: 'memories', view: 'list', items: [], skillPins: [], visibleCount: 16, nextOffset: null, hosted: false, desktop: false, remote: false };
 const tools = { api, element, button, dialog, field, input, select, copyField, notice, currentProfile, downloadFile };
 const profiles = profileTools({ ...tools, app, changeProfile, refreshList, setMenu });
 const files = fileWorkspace({ ...tools, panel: $('#files-panel'), loadMemory, open: openFile });
@@ -51,9 +51,8 @@ async function api(path, method = 'GET', data) {
 }
 
 function notice(message, error = false) {
-  const output = $('#notice');
+  const output = app.page === 'approval' ? $('#connect-notice') : $('#notice');
   clearTimeout(noticeTimer);
-  delete output.dataset.saved;
   output.textContent = message;
   output.hidden = !message;
   output.toggleAttribute('data-error', error);
@@ -86,11 +85,22 @@ async function openWorkspace(user) {
   }
   const data = await api('/profiles');
   app.userId = user.id;
-  app.view = sessionStorage.getItem('memrize-view-' + user.id) === 'list' ? 'list' : 'graph';
+  app.view = sessionStorage.getItem('memrize-view-' + user.id) === 'graph' ? 'graph' : 'list';
   app.profiles = data.profiles;
   const previousProfile = sessionStorage.getItem('memrize-profile-' + user.id);
   app.profileId = app.profiles.find(p => p.id === previousProfile)?.id ?? lastChatGPTProfile(app.profiles)?.id ?? app.profiles[0]?.id;
-  app.page = data.agentSetupPending && (!app.hosted || app.remote) ? 'setup' : 'memories';
+  app.page = 'memories';
+  $('#account-email').textContent = user.email;
+  $('#auth').hidden = true;
+  const fragment = location.hash || sessionStorage.getItem('memeriz-pair') || '';
+  if (agentRequest(fragment) || projectRequest(fragment) || pairingRequest(fragment)) {
+    // Approval needs the profile picker, never the dashboard's private content.
+    app.page = 'approval';
+    document.title = 'Connect an agent · memrize.ai';
+    $('#connect-page').hidden = false;
+    $('#connect-content').textContent = 'To try again, reopen the link from your agent.';
+    return agents.checkPairing();
+  }
   const target = sessionStorage.getItem('memrize-open-memory');
   sessionStorage.removeItem('memrize-open-memory');
   const connect = sessionStorage.getItem('memrize-connect');
@@ -98,28 +108,21 @@ async function openWorkspace(user) {
   const [targetProfile, targetMemory] = (target || '').split('.');
   if (targetMemory && app.profiles.some(p => p.id === targetProfile)) {
     app.profileId = targetProfile;
-    app.page = 'memories';
   }
   $('#search').value = '';
   $('#kind-filter').replaceChildren(...options([['', 'All types'], ...profileKinds().map(kind => [kind, kind])]));
   $('#status-filter').replaceChildren(...options([['', 'All statuses'], ...statuses]));
-  $('#account-email').textContent = user.email;
   $('#account-role').textContent = user.role === 'admin' ? 'Administrator' : 'Member';
   $('#avatar').textContent = user.email.slice(0, 2).toUpperCase();
   $('#invite-nav').hidden = user.role !== 'admin';
   $('#connections-nav').hidden = app.hosted && !app.desktop && !app.remote;
   $('#files-view').hidden = $('#transfer-tools').hidden = !app.files;
-  $('#auth').hidden = true;
   $('#workspace').hidden = false;
   notice('');
   showPage();
-  if (app.page === 'setup') {
-    agents.welcome();
-    $('#page-title').focus();
-  } else await refreshList();
+  if (connect && (app.directSetup || app.remote) && !targetMemory) agents.create(connect === 'options');
+  await refreshList();
   if (targetMemory && targetProfile === app.profileId) await loadMemory(targetMemory);
-  else if (connect && (app.directSetup || app.remote) && app.page !== 'setup' && !sessionStorage.getItem('memeriz-pair')) agents.create();
-  else await agents.checkPairing();
 }
 
 function lastChatGPTProfile(profiles) {
@@ -157,9 +160,8 @@ function showPage() {
   const pages = {
     memories: [currentProfile()?.name ?? 'Profiles', 'Memories and skills shared with your agents.', 'New memory'],
     connections: ['Agent connections', helperOnly ? 'Share one profile with Codex or Claude Code.'
-      : 'Test recall or manage what each agent can access.', helperOnly ? 'Manage access' : 'Connect an agent'],
+      : 'Manage access and automatic capture.', helperOnly ? 'Manage access' : 'Connect an agent'],
     teams: ['Teams', 'Share selected work and review activity.'],
-    setup: ['Connect an agent', 'Choose what to share when you approve.'],
   };
   const [title, description, action] = pages[app.page];
   for (const page of Object.keys(pages)) $('#' + page + '-page').hidden = app.page !== page;
@@ -174,8 +176,8 @@ function showPage() {
   resetView();
   renderNavigation();
   if (memories) {
+    app.connected = null;
     void renderProfileAccess();
-    void discover.check();
   }
 }
 
@@ -247,6 +249,8 @@ async function renderProfileAccess() {
   try {
     const { connections } = await api(`/profiles/${profile.id}/agent-access`);
     if (app.page !== 'memories' || app.profileId !== profile.id) return;
+    const changed = app.connected !== (connections.length > 0);
+    app.connected = connections.length > 0;
     const labels = connections.map(c => c.id === 'chatgpt' ? 'ChatGPT · last shared ' + dateLong.format(c.sharedAt) : c.label);
     const connect = button('Connect an agent', agents.create, 'text-button', { 'aria-haspopup': 'dialog' });
     const access = labels.length
@@ -255,6 +259,8 @@ async function renderProfileAccess() {
       : element('span', {}, 'No agents connected');
     const focus = [...heading.children].indexOf(document.activeElement);
     heading.replaceChildren(access, connect);
+    const blank = $('#memory-list .empty');
+    if (changed && blank && !hasFilters() && $('#memories-page').classList.contains('empty-profile')) blank.replaceWith(emptyProfile());
     if (focus >= 0) heading.children[focus]?.focus({ preventScroll: true });
   } catch {
     if (app.page === 'memories' && app.profileId === profile.id) heading.textContent = 'Agent access could not be loaded.';
@@ -270,7 +276,7 @@ function changeProfile(profileId) {
   app.profileId = profileId;
   sessionStorage.setItem('memrize-profile-' + app.userId, profileId);
   app.page = 'memories';
-  if (app.view === 'json') app.view = 'graph';
+  if (app.view === 'json') app.view = 'list';
   setMenu(false);
   resetFilters();
   notice('');
@@ -305,6 +311,7 @@ function editStamp(memory) {
   const who = editorName(editor);
   const minutes = Math.max(0, Math.floor((Date.now() - memory.updatedAt) / 60000));
   const when = minutes < 1 ? 'just now' : minutes < 60 ? minutes + ' min ago' : dateShort.format(memory.updatedAt);
+  if (isSyncedHistory(memory)) return 'Auto-saved · ' + who.split(' · ')[0] + ' · ' + when;
   return [who ? (memory.version === 1 ? 'Saved by ' : 'Updated by ') + who : 'Updated', when].join(' · ');
 }
 
@@ -332,9 +339,6 @@ function graphDetail(memories, filtered) {
   const detail = filtered ? 'all' : previous || fallback;
   for (const key of mapDetails) $('#map-' + key).setAttribute('aria-pressed', String(detail === key));
   $('#map-all').textContent = 'All items (' + count + (app.nextOffset ? '+' : '') + ')';
-  const review = $('#map-review');
-  review.hidden = !data?.reviewCount || !['overview', 'activity'].includes(detail);
-  review.textContent = review.hidden ? '' : 'Review suggestions (' + data.reviewCount + ')';
   picker.hidden = detail !== 'highlights';
   return detail;
 }
@@ -355,7 +359,6 @@ function graphRows(memories, query, filtered, detail) {
   return overview.groups.get(picker.value) ?? overview.rows;
 }
 
-$('#map-review').addEventListener('click', () => organize());
 $('#map-topic').addEventListener('change', () => renderList());
 
 function showOverview(panel, detail) {
@@ -364,9 +367,8 @@ function showOverview(panel, detail) {
   const noun = (count, singular) => count + ' ' + singular + (count === 1 ? '' : 's');
   const suggested = data.edges.filter(edge => !edge.confirmed).length;
   $('#list-label').textContent = activity
-    ? noun(data.activity.length, 'recent run') + ' · ' + data.pending + ' in inbox'
-    : [noun(data.entities.length, 'subject'), noun(data.edges.length - suggested, 'link'),
-      suggested && noun(suggested, 'suggested link')].filter(Boolean).join(' · ');
+    ? noun(data.activity.length, 'recent run') + (data.pending ? ' · ' + data.pending + ' in inbox' : '')
+    : [noun(data.entities.length, 'subject'), noun(data.edges.length - suggested, 'link')].join(' · ');
   $('#map-hint').textContent = activity
     ? 'Open a memory to see its details and version history.'
     : suggested ? 'Dashed lines show suggested connections. Select a connection to check its sources.'
@@ -389,9 +391,19 @@ function showOverview(panel, detail) {
   }));
 }
 
+function emptyProfile() {
+  const setup = app.directSetup && app.connected === false;
+  const blank = empty('No memories yet', setup
+    ? 'Paste the setup prompt into your agent and approve its link to start saving memories automatically.'
+    : 'Memories you and your agents save will appear here. Open any memory to edit or remove it.');
+  if (setup) blank.append(agents.prompt());
+  blank.append(button('Import history', () => $('#import-history').click(), 'text-button', { 'aria-haspopup': 'dialog' }));
+  return blank;
+}
+
 function renderList(complete = true) {
   const list = $('#memory-list');
-  const focusedRow = document.activeElement.closest('.memory-row')?.id;
+  const focusedRow = document.activeElement.closest('.memory-list button')?.id;
   const query = $('#search').value.trim();
   const filtered = hasFilters();
   const skills = skillRows(app.skillPins, query);
@@ -452,11 +464,7 @@ function renderList(complete = true) {
       return;
     }
     const blank = more ? empty('No matches yet', 'Load more to check the remaining memories.')
-      : empty(filtered ? 'No matches' : 'No memories yet',
-        filtered ? 'Try a different search or clear your filters.' : 'Write a memory or import conversations from Claude, ChatGPT or Codex.');
-    if (!filtered && !more) {
-      blank.append(button('Import history', () => $('#import-history').click(), 'secondary', { 'aria-haspopup': 'dialog' }));
-    }
+      : filtered ? empty('No matches', 'Try a different search or clear your filters.') : emptyProfile();
     list.replaceChildren(blank);
     if (focusedRow) $('#page-action').focus();
     return;
@@ -464,18 +472,26 @@ function renderList(complete = true) {
   list.replaceChildren(...visible.map(row => {
     const badges = element('span', { class: 'row-badges' }, badge(row.kind));
     if (row.status && row.status !== 'active') badges.append(element('span', { class: 'badge', 'data-status': row.status }, statuses.get(row.status)));
-    const top = element('div', { class: 'row-top' }, element('span', { class: 'row-title' }, row.title), badges);
     const skill = row.kind === 'Skill';
     const item = element('button', {
       type: 'button', id: skill ? 'skill-' + row.title : 'memory-' + row.id, class: 'memory-row', 'aria-haspopup': 'dialog',
       click: () => skill ? void loadSkill(row.versions, row.selected) : void loadMemory(row.id),
-    }, top);
+    }, element('span', { class: 'row-title' }, row.title));
     if (!skill && !sameCaption(row.title, row.preview)) item.append(element('span', { class: 'row-preview' }, row.preview));
     const stamp = skill
       ? `${row.versions.length} ${row.versions.length === 1 ? 'version' : 'versions'} · ${dateShort.format(row.updatedAt)}`
       : editStamp(row);
-    item.append(element('time', { class: 'row-date', datetime: new Date(row.updatedAt).toISOString(), title: dateLong.format(row.updatedAt) }, stamp));
-    return item;
+    item.append(element('span', { class: 'row-meta' }, badges,
+      element('time', { class: 'row-date', datetime: new Date(row.updatedAt).toISOString(), title: dateLong.format(row.updatedAt) }, stamp)));
+    const entry = element('div', { class: 'memory-entry' }, item);
+    if (!skill) {
+      const shortcut = (symbol, label, open) => button(icon(symbol), () => loadMemory(row.id, open), 'icon-button', {
+        id: symbol + '-' + row.id, title: label, 'aria-label': label + ' ' + row.title, 'aria-haspopup': 'dialog',
+      });
+      entry.append(element('div', { class: 'row-actions' },
+        shortcut('edit', 'Edit', memoryEditor), shortcut('trash', 'Delete', profiles.remove)));
+    }
+    return entry;
   }));
   if (focusedRow) (document.getElementById(focusedRow) ?? $('#search')).focus({ preventScroll: true });
 }
@@ -485,11 +501,11 @@ function profileGraph() {
     refresh: () => refreshList({ preserveCount: true }) });
 }
 
-function showMemory(memory, trail = [], reviewSuggestions = false) {
+function showMemory(memory, trail = []) {
   const graph = profileGraph();
-  const { panel, statusControl } = graph.details(memory, trail, reviewSuggestions);
+  const { panel, statusControl } = graph.details(memory, trail);
   const profile = currentProfile();
-  const returnToMemory = () => showMemory(memory, trail, reviewSuggestions);
+  const returnToMemory = () => showMemory(memory, trail);
   const action = (symbol, label, click, style) => {
     const control = button(label, click, style);
     control.prepend(icon(symbol));
@@ -672,7 +688,7 @@ async function startMemoryTest(connection) {
   }
 }
 
-async function loadMemory(memoryId, reviewSuggestions = false) {
+async function loadMemory(memoryId, open = showMemory) {
   const request = ++detailRequest;
   // Search and review results open inside the current dialog. Ignore a late
   // response if the user already dismissed it or moved to a different task.
@@ -681,7 +697,7 @@ async function loadMemory(memoryId, reviewSuggestions = false) {
     && Boolean(source) === $('#dialog').open;
   try {
     const { memory } = await api(`${memoriesPath()}/${memoryId}`);
-    if (current()) showMemory(memory, [], reviewSuggestions);
+    if (current()) open(memory);
   } catch (error) {
     if (!current()) return;
     if (!source) return notice(error.message, true);
@@ -701,16 +717,21 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
   const query = $('#search').value.trim();
   const kind = $('#kind-filter').value;
   const status = $('#status-filter').value;
+  const automatic = $('#auto-filter').checked;
+  const sparse = status || automatic;
   const historical = status === 'archived' || status === 'superseded';
   $('#search').placeholder = historical ? 'Find by title or preview' : 'Find memories';
   updateFilters();
   if (query && !historical) params.set('q', query);
   if (kind) params.set('kind', kind);
   if (graph) params.set('links', '1');
-  const listKey = JSON.stringify([profileId, query, kind, status]);
+  const listKey = JSON.stringify([profileId, query, kind, status, automatic]);
   append = append && listKey === app.listKey;
   const isCurrent = () => request === listRequest && app.page === 'memories' && app.profileId === profileId
-    && query === $('#search').value.trim() && kind === $('#kind-filter').value && status === $('#status-filter').value;
+    && query === $('#search').value.trim() && kind === $('#kind-filter').value && status === $('#status-filter').value
+    && automatic === $('#auto-filter').checked;
+  const matches = row => (!kind || row.kind === kind) && (!status || (row.status ?? 'active') === status)
+    && (!automatic || row.synced || isSyncedHistory(row));
   async function memoryPage() {
     const items = [];
     if (kind === 'Skill') return { items, offset: null };
@@ -720,7 +741,6 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
       // Browse metadata in bounded pages. Filter matches across the whole
       // loaded range, including archived and superseded notes.
       const stop = append ? 4 : app.graphPages;
-      const matches = row => (!kind || row.kind === kind) && (!status || (row.status ?? 'active') === status);
       let pages = 0;
       do {
         const page = await api(`/profiles/${profileId}/graph${offset ? '?after=' + offset : ''}`);
@@ -736,25 +756,25 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
       }
       return { items, offset, graphPages: pages + (append ? app.graphPages : 0) };
     }
-    // Sparse status filters should never read an entire large profile in one interaction.
+    // Sparse filters should never read an entire large profile in one interaction.
     const stop = Math.max(offset + 250, preserveCount && listKey === app.listKey ? app.statusEnd ?? 0 : 0);
     do {
-      params.set('limit', status ? 50 : Math.min(50, target - items.length));
+      params.set('limit', sparse ? 50 : Math.min(50, target - items.length));
       params.set('offset', offset);
       const page = await api(`${memoriesPath(profileId)}?${params}`);
       for (const item of page.items) {
-        if (status && (item.status ?? 'active') !== status) continue;
+        if (!matches(item)) continue;
         if (historical && query && !(item.title + ' ' + item.preview).toLowerCase().includes(query.toLowerCase())) continue;
         items.push(item);
       }
       offset = page.nextOffset;
-    } while (isCurrent() && items.length < target && offset !== null && (!status || offset < stop));
+    } while (isCurrent() && items.length < target && offset !== null && (!sparse || offset < stop));
     return { items, offset, stop };
   }
-  const wantSkills = app.skills && !status && (!kind || kind === 'Skill');
+  const wantSkills = app.skills && !sparse && (!kind || kind === 'Skill');
   // File metadata is supplemental. A slow or unavailable library cannot
   // prevent the memory map from opening or block a memory save.
-  const includeFiles = graph && app.files && !kind && !status;
+  const includeFiles = graph && app.files && !kind && !sparse;
   const resources = includeFiles && api(`/profiles/${profileId}/file-graph`)
     .then(data => ({ data }), error => ({ error }));
   const overview = graph && !hasFilters() && api(`/profiles/${profileId}/overview`)
@@ -814,18 +834,8 @@ function refreshOnReturn() {
       void renderProfileAccess();
       if (!$('#more').disabled) void refreshList({ preserveCount: true });
     }
-    if (app.page === 'setup') void syncOnboarding();
     if (app.page === 'connections') void agents.refresh();
   }, 150);
-}
-
-async function syncOnboarding() {
-  try {
-    const data = await api('/profiles');
-    if (app.page !== 'setup' || data.agentSetupPending || $('#dialog').open) return;
-    app.profiles = data.profiles;
-    changeProfile(lastChatGPTProfile(app.profiles)?.id ?? app.profileId);
-  } catch { /* Retry when the workspace returns to the foreground. */ }
 }
 
 window.addEventListener('pageshow', refreshOnReturn);
@@ -845,7 +855,7 @@ function memoryEditor(memory, cancel) {
   const available = memory ? kinds : profileKinds();
   const kind = select('kind', available.map(k => [k, k]), memory?.kind || $('#kind-filter').value);
   const memoryField = field('Memory', textArea);
-  const automatic = automaticHistoryTitle(memory);
+  const automatic = automaticHistoryTitle(memory) || isSyncedHistory(memory);
   const title = input('title', automatic ? '' : memory.title, { maxlength: '120', autocomplete: 'off' });
   title.required = false;
   const titleField = field('Title (optional)', title);
@@ -888,25 +898,12 @@ function memoryEditor(memory, cancel) {
         throw new Error('Enter a memory before saving.');
       }
       values.title = values.title.trim() || generated(values.body);
-      const { memory: saved } = memory
-        ? await api(`${memoriesPath(profileId)}/${memory.id}`, 'PATCH', { ...values, version: memory.version })
-        : await api(memoriesPath(profileId), 'POST', values);
-      if (app.profileId !== profileId) return;
-      resetFilters();
-      await refreshList();
+      if (memory) await api(memoriesPath(profileId) + '/' + memory.id, 'PATCH', { ...values, version: memory.version });
+      else await api(memoriesPath(profileId), 'POST', values);
       if (app.profileId !== profileId || app.page !== 'memories') return;
-      notice('Memory saved.');
-      // A slow or unavailable suggestion index cannot turn a successful save into an error.
-      const output = $('#notice');
-      output.dataset.saved = saved.id;
-      void api(`${memoriesPath(profileId)}/${saved.id}/related`).then(({ suggestions }) => {
-        if (output.dataset.saved !== saved.id || app.profileId !== profileId || !suggestions.length) return;
-        clearTimeout(noticeTimer);
-        output.hidden = false;
-        const label = suggestions.some(s => s.type === 'contradicts') ? 'Review possible conflict'
-          : `Review ${suggestions.length} suggested link${suggestions.length > 1 ? 's' : ''}`;
-        output.append(' ', button(label, () => { notice(''); void loadMemory(saved.id, true); }, 'secondary'));
-      }).catch(() => { /* Suggestions are also available when the memory is opened. */ });
+      if (!memory) resetFilters();
+      await refreshList({ preserveCount: !!memory });
+      if (app.profileId === profileId && app.page === 'memories') notice('Memory saved.');
     },
   });
 }
@@ -1220,6 +1217,7 @@ function showSkillInstall(profile, { name, version }) {
 }
 $('#export-json').addEventListener('click', () => exportProfile('json'));
 $('#export-markdown').addEventListener('click', () => exportProfile('markdown'));
+$('#json-view').addEventListener('click', () => changeView('json'));
 for (const tab of document.querySelectorAll('.view-switch [data-view]')) {
   tab.addEventListener('click', () => changeView(tab.dataset.view));
 }
@@ -1294,15 +1292,12 @@ $('#workspace-search').addEventListener('click', () => {
 function refreshOrganizer() {
   if (app.page !== 'memories') return;
   void refreshList({ preserveCount: true });
-  void discover.check();
 }
 function organize(focusId) {
-  return organizerDialog({ ...tools, dateLong, loadMemory, refresh: refreshOrganizer, focusId });
+  return organizerDialog({ ...tools, dateLong, loadMemory, refresh: refreshOrganizer, focusId, health: discover.health });
 }
 $('#projects').addEventListener('click', () => openProjects({ ...tools, loadMemory, refreshList }));
 $('#organizer').addEventListener('click', () => organize());
-$('#review-links').addEventListener('click', () => discover.review());
-$('#memory-health').addEventListener('click', () => discover.review(true));
 document.addEventListener('keydown', event => {
   if (!$('#workspace-search').hidden && !$('#workspace').hidden && !$('#dialog').open
       && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
@@ -1316,11 +1311,11 @@ function showFilters(open) {
 }
 
 function hasFilters() {
-  return Boolean($('#search').value.trim() || $('#kind-filter').value || $('#status-filter').value);
+  return Boolean($('#search').value.trim() || $('#kind-filter').value || $('#status-filter').value || $('#auto-filter').checked);
 }
 
 function updateFilters() {
-  const count = [$('#kind-filter'), $('#status-filter')].filter(field => field.value).length;
+  const count = [$('#kind-filter'), $('#status-filter')].filter(field => field.value).length + Number($('#auto-filter').checked);
   $('#filter-toggle span').textContent = count ? 'Filters (' + count + ')' : 'Filters';
   $('#clear-filters').hidden = !hasFilters();
 }
@@ -1328,6 +1323,7 @@ function updateFilters() {
 function resetFilters(kind = '') {
   clearTimeout(searchTimer);
   $('#search').value = $('#status-filter').value = '';
+  $('#auto-filter').checked = false;
   $('#kind-filter').value = kind;
   updateFilters();
 }
@@ -1345,10 +1341,13 @@ $('#search').addEventListener('input', () => {
   searchTimer = setTimeout(() => void refreshList(), 170);
 });
 $('#kind-filter').addEventListener('change', () => {
-  if ($('#kind-filter').value === 'Skill') $('#status-filter').value = '';
+  if ($('#kind-filter').value === 'Skill') {
+    $('#status-filter').value = '';
+    $('#auto-filter').checked = false;
+  }
   void refreshList();
 });
-$('#status-filter').addEventListener('change', () => {
+for (const name of ['#status-filter', '#auto-filter']) $(name).addEventListener('change', () => {
   if ($('#kind-filter').value === 'Skill') $('#kind-filter').value = '';
   void refreshList();
 });
@@ -1370,6 +1369,7 @@ $('#more').addEventListener('click', async () => {
 async function initialize() {
   if (location.pathname === '/connect') {
     // Preserve the request on our origin before any redirect to sign-in.
+    if (!location.hash && document.body.hasAttribute('data-direct-setup')) return agents.start();
     if (!location.hash) sessionStorage.setItem('memrize-connect', '1');
     if (agentRequest(location.hash) || projectRequest(location.hash) || pairingRequest(location.hash)) sessionStorage.setItem('memeriz-pair', location.hash);
     const memory = /^#memory=([a-f0-9-]{36}\.[a-f0-9-]{36})$/u.exec(location.hash);
@@ -1407,6 +1407,7 @@ async function initialize() {
 void initialize();
 
 window.addEventListener('hashchange', () => {
+  if (location.pathname === '/connect') { void initialize(); return; }
   if (agentRequest(location.hash) || projectRequest(location.hash) || (app.remote && pairingRequest(location.hash))) { void agents.checkPairing(); return; }
   const nextInvite = new URLSearchParams(location.hash.slice(1)).get('invite');
   if (!app.hosted && nextInvite && nextInvite !== invitation) {

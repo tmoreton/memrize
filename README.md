@@ -20,9 +20,10 @@ To try a changed decision, [review two sample sessions](https://memrize.ai/guide
 
 ## Connect an agent
 
-1. [Copy the setup prompt](https://memrize.ai/welcome#single-agent) or open **Agent connections → Connect an agent** in your workspace. Send the prompt in your chat.
-2. Open the agent’s link in your usual signed-in browser. Match the code, check the account and profile, choose [access and auto-save](https://memrize.ai/guides/agent-data-access) and approve once.
-3. Return to the agent for a verified lookup, profile, access and expiry. If the host paused, say **Continue setup**. To test saving, give the agent one short preference you want to keep and ask it to read it back.
+1. [Copy the setup prompt](https://memrize.ai/connect) and paste it into your chat.
+2. Open the agent’s link and sign in if needed. Match the code, check the account and profile, choose [access and auto-save](https://memrize.ai/guides/agent-data-access) and approve once.
+
+You can close the page. The agent verifies access and reports the profile, permissions and expiry in chat. If the host paused, say **Continue setup**.
 
 [Codex](https://memrize.ai/integrations/codex) and [Claude Code](https://memrize.ai/integrations/claude-code) prefer a 30-day connection across chats on the agent’s computer. A restricted shell can use a one-hour session. For [ChatGPT desktop or a text-only chat](https://memrize.ai/integrations/chatgpt), share a profile in a supported tab or use **Copy for chat** on one saved note.
 
@@ -100,7 +101,9 @@ Reopen an existing note to verify the update. Both setups expose the workspace o
 
 ## Your memories
 
-Choose a profile and select **New memory**. If prompted to connect an agent first, choose **Skip for now**. Use **Copy for chat** to share just one note. Change a memory’s status next to its title. Open **More actions (…)** for links, the graph, version history and recall tests.
+With automatic capture running, you can leave the dashboard closed. The Organizer summarizes each clear fact in a short title and keeps the original statement underneath. Conflicting or uncertain suggestions stay out of agent recall. [Dashboard audit and automation limits](docs/dashboard-audit.md)
+
+The dashboard opens in **List**. Use **Filters → Unedited auto-saves** to find captured notes. Choose the pencil to edit a memory or the trash icon to delete it. **Undo** restores a deletion. Open a memory to change its status, choose **Copy for chat** or use **More actions (…)** for links, the graph, version history and recall tests. Choose **New memory** to add one yourself.
 
 Open **Projects → New project** to give a project a name, a description and optional aliases. Choose **Add memories** to attach existing notes. You can group more than 24 notes and search within that project. Titles starting with `Decision ·` or `Next step ·` appear in the corresponding briefing sections. Reopen the briefing to see additions and edits since your last visit.
 
@@ -108,15 +111,15 @@ Try “Resume Project Atlas” in a linked coding agent. [Refresh project setup]
 
 | View | What you can do |
 | --- | --- |
-| Graph | Focus on a topic in **Highlights**. Choose **All items** to pan across notes, files and conversations or open a point to edit or link a note. |
 | List | Search or filter notes by type and status. Pin important notes or archive them to remove them from ordinary recall. |
-| JSON | Copy or download all profile memories and confirmed links. Filters apply to Graph and List only. |
+| Graph | Focus on a topic in **Highlights**. Choose **All items** to pan across notes, files and conversations or open a point to edit or link a note. |
+| Import / export → View JSON | Copy or download all profile memories and confirmed links. Filters apply to Graph and List only. |
 
 ### Bring your history
 
 Choose **Import / export → AI history** to [review conversations and notes](docs/history.md) before a manual import. This preview uses local rules. [Automatic capture](docs/history-sync.md#automatic-capture) uses model extraction. [One-time local AI review](docs/history-sync.md#local-review-with-optional-ollama) is also available.
 
-Open **Organize** to [set up a profile's temporary inbox](docs/history-sync.md#memory-organizer). Memrize can process new captures nightly or on demand. You can also [preview saved history](docs/history-sync.md#revisit-saved-history) before queuing earlier messages.
+Open **Organize** to see recent saves, inspect optional suggestions or [manage the temporary inbox](docs/history-sync.md#memory-organizer). You can also [preview saved history](docs/history-sync.md#revisit-saved-history) before queuing earlier messages.
 
 On enabled profiles, **Graph → Overview** groups [subjects and their sources](docs/history.md#explore-imported-memories) under headings such as About and Projects. Open a dashed branch to check a suggested connection. **Activity** shows recent organizer runs and updates.
 
@@ -128,8 +131,8 @@ Open **Files** to [upload, search and read scans](docs/files.md), save conversat
 
 - Choose **Filters** to narrow the graph or list by type and status.
 - Choose **Search all** or press **Ctrl/⌘ + K** to search notes, current file revisions and messages in this profile. Agents with file access can use `search_workspace`.
-- Open **Review** and choose [Memory health](docs/health.md) to check for duplicates, conflicts, expired facts and memories with no recent recorded use. **Agent activity** shows up to 100 recent requests, including which notes were opened or returned.
-- Choose **Review → Review links** to check suggestions. Use **Contradicts** for a conflict or **Supersedes** to replace an older decision. [Links and recall](docs/storage.md#links-status-and-upgrades)
+- Open **Organize → [Memory health](docs/health.md)** to check for duplicates, conflicts, expired facts and memories with no recent recorded use. **Agent activity** shows up to 100 recent requests, including which notes were opened or returned.
+- Choose **All suggestions** in Memory health to check possible links. Use **Contradicts** for a conflict or **Supersedes** to replace an older decision. [Links and recall](docs/storage.md#links-status-and-upgrades)
 - Use [Manage profiles](docs/profiles.md) to rename, archive, restore or permanently delete a profile. **Trash** lets you recover deleted notes for 30 days by default.
 - Use **Import / export** to transfer notes, [import a Markdown folder](docs/storage.md#import-a-markdown-folder) or [back up and restore a profile](docs/backup.md). Choose **Encrypt and save progress** to resume a download after a reload. Restores can resume for 24 hours.
 - [Publish a skill](docs/storage.md#skills) or [share selected notes and files with a team](docs/team.md).

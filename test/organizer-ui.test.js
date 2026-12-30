@@ -11,6 +11,7 @@ function open(data, respond = () => data) {
   const profile = { id: 'one', name: 'Orchard' };
   const calls = [];
   let controls, refreshes = 0;
+  const opened = [];
   function element(tag, attrs, ...children) {
     return Object.assign(new EventTarget(), attrs, { tag, children, focus() {}, closest: () => modal,
       append(...rows) { this.children.push(...rows); }, replaceChildren(...rows) { this.children = rows; } });
@@ -25,14 +26,16 @@ function open(data, respond = () => data) {
       return respond(input);
     },
     element, currentProfile: () => profile, refresh() { refreshes++; },
-    dialog: args => { controls = args.controls; },
+    dialog: args => { controls = [...args.controls, ...args.extra]; },
+    health: () => opened.push('health'), loadMemory: id => opened.push(id),
     button: (text, click) => element('button', { click }, text),
     select: (name, options, value) => element('select', { name, value }),
     field: (label, input) => element('label', {}, label, input),
     dateLong: new Intl.DateTimeFormat(),
   });
   const get = key => walk(controls).find(row => row.name === key || row.tag === 'button' && (row.textContent ?? row.children[0]) === key);
-  return { ready, profile, modal, get, calls, refreshes: () => refreshes,
+  return { ready, profile, modal, get, calls, opened, refreshes: () => refreshes,
+    details: label => walk(controls).find(row => row.tag === 'details' && row.children[0].children[0] === label),
     text: () => walk(controls).filter(s => typeof s === 'string').join(' '),
     check(key, value) { const node = get(key); node.checked = value; node.dispatchEvent(new Event('change')); } };
 }
@@ -42,6 +45,7 @@ test('new Organizer activations disclose the default model and preserve it on sa
   const ui = open(data, input => ({ ...data, ...input }));
   await ui.ready;
   assert.match(ui.text(), /Amazon Nova Lite on Amazon Bedrock.*charges/u);
+  assert.equal(ui.details('More settings').open, false);
   assert.doesNotMatch(ui.text(), /rules only/iu);
   ui.check('enabled', true);
   await ui.get('Save settings').click();
@@ -104,6 +108,22 @@ test('profile analysis discloses US routing and is independent of inbox extracti
   assert.equal(ui.get('reflect').disabled, true);
   await ui.get('Turn off and clear inbox').click();
   assert.deepEqual(ui.calls[1], { action: 'settings', enabled: false, model: false, retentionDays: 7 });
+});
+
+test('recent saves open directly, with suggestions and processing details optional', async () => {
+  const ui = open({ ...settings, enabled: true, model: true, modelOnly: true, pending: 12,
+    recent: [{ id: 'm', title: 'Editor' }],
+    suggestions: [{ id: 's', action: 'save', title: 'Travel', body: 'I prefer trains.' }] });
+  await ui.ready;
+  assert.match(ui.text(), /Automatic processing on.*12 messages queued for automatic processing.*Recently saved.*Optional suggestions/u);
+  assert.doesNotMatch(ui.text(), /waiting|to review|needs review/iu);
+  assert.equal(ui.details('Optional suggestions').open, false);
+  assert.ok(!ui.details('Processing details').open);
+  assert.deepEqual(ui.opened, []);
+  ui.get('Editor').click();
+  ui.get('Memory health').click();
+  assert.deepEqual(ui.opened, ['m', 'health']);
+  assert.deepEqual(ui.calls, []);
 });
 
 test('review shows correction direction and sends only server IDs, refreshing the graph on changes', async () => {

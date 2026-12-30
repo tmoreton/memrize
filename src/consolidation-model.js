@@ -36,7 +36,7 @@ At most 12 objects, one per selected sentence:
 Use the exact source ID from messages.
 Do not output sentence text.
 Use kind Fact, Preference or Workflow.
-Title is a short descriptive topic and value (max 60 characters), never a sentence or session name.
+Summarize each selected fact in its title (topic · value, max 60 characters). Keep names, scope and the decision specific to the source. Never use a session name or add unstated details.
 Use "Project · Orchard" for a named project, "Role · Designer" for a job title, "Editor · Neovim" for an editor.`;
 const relationships = `
 The memories list contains prior records (r0, r1, ...). Never select these as sources.
@@ -67,7 +67,7 @@ export async function extractWithBedrock(input, { client, modelId = process.env.
   const prompt = factsOnly ? instructions + '\nOmit links.' : instructions + relationships;
   const command = new ConverseCommand({
     modelId, system: [{ text: prompt + (modelOnly
-      ? '\nInclude a boolean review on every selection, e.g. {"source":"s0","title":"Role · Designer","kind":"Fact","review":false}. Set review to false only for an unambiguous, durable statement explicitly about the user or their work. Set it to true for any uncertainty or possible change.'
+      ? '\nInclude a boolean review on every selection, e.g. {"source":"s0","title":"Role · Designer","kind":"Fact","review":false}. Set review to false only for an unambiguous, durable statement explicitly about the user or their work. A part_of or related_to link by itself does not require review. Set review to true for any uncertainty or possible change.'
       : '') }],
     messages: [{ role: 'user', content: [{ text: data }] }],
     inferenceConfig: { maxTokens: 2048, temperature: 0 },

@@ -429,14 +429,61 @@ for (const cloud of [false, true]) test('model proposals have priority and separ
   const { suggestions } = await manage();
   assert.deepEqual(suggestions.slice(0, 40).map(s => s.body), texts.slice(0, 40));
   assert.deepEqual(suggestions.slice(40), cleanup);
-  await send(payload([texts[40]]));
-  await assert.rejects(processInbox(), { status: 409 });
-  assert.equal((await manage()).pending, 1);
-  await manage({ action: 'dismiss', id: suggestions[0].id });
-  assert.equal((await processInbox()).pending, 0);
+  await send(payload([texts[40], 'I prefer dark mode.']));
+  const result = await processInbox();
+  assert.deepEqual([result.pending, result.added, result.rotated], [0, 1, 1]);
   const retried = await manage();
   assert.deepEqual(retried.suggestions.slice(0, 40).map(s => s.body), texts.slice(1));
   assert.deepEqual(retried.suggestions.slice(40), cleanup);
+  assert.equal((await store.memory(id, retried.recent[0].id)).body, 'I prefer dark mode.');
+  await assert.rejects(manage({ action: 'accept', id: suggestions[0].id }), { status: 409 });
+});
+
+for (const cloud of [false, true]) test('automatic summaries save independently of suggested links and resolve earlier uncertainty on ' +
+  (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
+  const { store, id, manage, send, enableFiles } = await fixture(t, cloud);
+  await enableFiles();
+  await manage({ ...options, model: true, modelOnly: true });
+  const save = async (text, title, extra = {}) => {
+    await send({ ...payload([text]), key: digest(randomUUID()) });
+    return runConsolidation(store, id, { scheduled: true, extract: async ({ memories }) => [{
+      message: 0, quote: text, kind: 'Workflow', title, review: false,
+      ...extra, target: memories.findIndex(m => m.title === 'Project · Orchard'),
+    }] });
+  };
+  await save('I work on Orchard.', 'Project · Orchard');
+  const linked = await save('We use SQLite for Orchard.', 'Database · SQLite', { relation: 'part_of' });
+  assert.deepEqual([linked.added, linked.linked, linked.pending], [1, 1, 0]);
+  assert.equal((await manage()).suggestions.length, 0);
+  const note = ['I teach Orchard design classes.', 'Teaching · Orchard design'];
+  assert.equal((await save(...note, { review: true })).proposed, 1);
+  const unresolved = (await manage()).suggestions[0];
+  const related = await save(...note, { relation: 'related_to' });
+  assert.deepEqual([related.added, related.linked, related.pending], [1, 0, 0]);
+  const { recent, suggestions } = await manage();
+  assert.deepEqual(suggestions.map(s => s.action), ['related_to']);
+  assert.equal(recent[0].title, note[1]);
+  assert.equal((await store.memory(id, recent[0].id)).body, note[0]);
+  await assert.rejects(manage({ action: 'accept', id: unresolved.id }), { status: 409 });
+  await manage({ action: 'dismiss', id: suggestions[0].id });
+  assert.equal((await manage()).recent.length, 3);
+  for (const relation of ['contradicts', 'supersedes', 'duplicate']) {
+    const held = await save('I maintain Orchard group ' + relation + '.', 'Orchard group', { relation });
+    assert.deepEqual([held.added, held.proposed], [0, 1]);
+  }
+  const uncertain = await save('I teach Orchard illustration.', 'Illustration', { relation: 'related_to', review: true });
+  assert.deepEqual([uncertain.added, uncertain.proposed], [0, 1]);
+  const fresh = await save('I teach Orchard illustration.', 'Illustration');
+  assert.deepEqual([fresh.added, fresh.pending], [1, 0]);
+  assert.ok(!(await manage()).suggestions.some(s => s.title === 'Illustration'));
+  const quote = 'I teach Orchard typography.';
+  await send(payload([quote + ' ' + quote]));
+  const repeated = await runConsolidation(store, id, { extract: async () => [false, true].map(review =>
+    ({ message: 0, quote, kind: 'Fact', title: 'Typography', review })) });
+  assert.deepEqual([repeated.added, repeated.proposed], [0, 1]);
+  await save('I prefer dark mode.', 'Appearance');
+  const conflict = await save('I prefer light mode.', 'Appearance', { relation: 'related_to' });
+  assert.deepEqual([conflict.added, conflict.proposed], [0, 1]);
 });
 
 test('model is opt-in, grounded, scoped, atomic on failure and safe on concurrent opt-out', async t => {
@@ -550,6 +597,19 @@ test('retention is based on arrival and a revoked grant cannot add inbox items',
   store.revokeGrant(owner, grant.id);
   await assert.rejects(send(payload(['My name is Bea.'])), { status: 403 });
   assert.equal((await manage()).pending, 0);
+});
+
+test('a single turn with more conflicts than the suggestion limit cannot block a later fact', async t => {
+  const { enableFiles, manage, send } = await fixture(t);
+  await enableFiles();
+  await manage(options);
+  const dense = Array.from({ length: 58 }, (_, i) => 'I live in Town' + i + '.').join(' ');
+  await send(payload([dense + ' I prefer dark mode.']));
+  const batch = await manage(run);
+  assert.equal(batch.pending, 0);
+  assert.equal(batch.suggestions.length, 40);
+  assert.equal(batch.lastRun.added, 2);
+  assert.ok(batch.recent.some(row => /dark mode/iu.test(row.title)));
 });
 
 test('high-density messages resume on the next batch and rephrased facts stay forgotten', async t => {

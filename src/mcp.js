@@ -206,7 +206,7 @@ async function performSave(request, writeOnce) {
 
 function registerAutoSave(server, store, connection, stillActive) {
   server.registerTool('auto_save_memory', {
-    description: 'Submit one standalone fact, preference or convention verbatim from the latest user message. With edit access, a project start, decision or next step must explicitly name the project. Exclude assistant text, examples, questions and secrets. Report success only for saved. Pending means the profile organizer will review it. For conflict, ask for review in the workspace.',
+    description: 'Submit one standalone fact, preference or convention verbatim from the latest user message. With edit access, a project start, decision or next step must explicitly name the project. Exclude assistant text, examples, questions and secrets. Report success only for saved. Pending confirms delivery for processing only. No user action is needed. For conflict, keep the existing note and disclose the difference.',
     inputSchema: z.strictObject({ statement: z.string().min(1).max(160), requestId: requestId.optional() }),
     annotations: { ...write, idempotentHint: true },
   }, async ({ statement, requestId }) => {
@@ -285,7 +285,7 @@ function registerWriters(server, store, connection, { memorySchema: outputSchema
     return toolResult(ingested, receipt);
   });
   server.registerTool('get_save_status', {
-    description: 'Check the original acknowledgement for a requestId on this connection. Pending means queued for review. Unknown does not authorize a retry.',
+    description: 'Check the original acknowledgement for a requestId on this connection. Pending confirms delivery for processing only. Unknown does not authorize a retry.',
     inputSchema: z.strictObject({ requestId }), outputSchema: statusOutput, annotations: read,
   }, async ({ requestId }) => {
     const row = await saveReceipt(store, connection, requestId);

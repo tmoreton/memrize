@@ -88,7 +88,7 @@ export function dialog({ title, description = '', controls = [], extra = [], act
   $('#dialog .dialog-actions').hidden = !submit && !dismiss;
   $('#dialog .dialog-footer').hidden = !submit && !dismiss && !extra.length;
   if (!modal.open) {
-    modal.dataset.returnRow = document.activeElement.closest('.memory-row, .map-node')?.id ?? '';
+    modal.dataset.returnRow = document.activeElement.closest('.memory-list button, .map-node')?.id ?? '';
     modal.showModal();
   }
   const fields = document.querySelectorAll('#dialog-content :is(input, textarea, select):not([readonly], :disabled)');

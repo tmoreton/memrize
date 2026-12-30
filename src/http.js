@@ -438,6 +438,7 @@ async function remoteConnections(request, response, parts, store, user, remote, 
 }
 
 export function createApp(defaultStore, { hosted } = {}) {
+  const directSetup = !hosted || Boolean(hosted.remote && hosted.agentSetup);
   let authWindow = 0;
   let authAttempts = 0;
   function limitAuth() {
@@ -491,6 +492,12 @@ export function createApp(defaultStore, { hosted } = {}) {
           }
           response.setHeader('Content-Type', asset[1]);
           if (asset[1] === 'video/mp4') return await serveDemo(request, response, asset[0]);
+          // The setup prompt is public. Keep account config and the approval
+          // itself behind sign-in, including on older hosts without receipts.
+          if (method === 'GET' && path === '/connect' && directSetup) {
+            const page = await readFile(new URL(asset[0], root), 'utf8');
+            return response.end(page.replace('<body>', '<body data-direct-setup>'));
+          }
           return response.end(method === 'HEAD' ? undefined : await readFile(new URL(asset[0], root)));
         }
       }
@@ -636,7 +643,7 @@ export function createApp(defaultStore, { hosted } = {}) {
       }
       if (method === 'GET' && path === '/health') return send(response, 200, { status: 'ok' });
       if (method === 'GET' && path === '/api/config') return send(response, 200, {
-        directSetup: !hosted || Boolean(hosted.remote && hosted.agentSetup),
+        directSetup,
         capture: captureAvailable(store), captureModel: modelName(captureModel()),
         files: Boolean(store?.db || store?.fileStorage),
         hosted: Boolean(hosted), skills: Boolean(store?.skills), desktop: Boolean(hosted?.desktopEnabled), remote: Boolean(hosted?.remote),
