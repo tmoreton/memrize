@@ -45,6 +45,40 @@ test('model calls require configuration and reject unsafe inputs before transmis
   assert.equal(sent, 0);
 });
 
+test('first automatic capture requests standalone decisions and saves only explicitly clear selections', async () => {
+  const input = { messages: ['I maintain Orchard.', quote, 'I prefer dark mode.'].map(text => ({ text })), memories: [] };
+  const client = { async send({ input }) {
+    const prompt = input.system[0].text;
+    assert.doesNotMatch(prompt, /"link"|part_of|related_to|:r0/u);
+    assert.equal(JSON.parse(input.messages[0].content[0].text).memories, undefined);
+    const examples = JSON.parse(prompt.split('\n').find(line => line.startsWith('[{')));
+    assert.ok(examples.length && examples.every(item => item.review === false && !item.link));
+    return reply(JSON.stringify([
+      { source: 's0', title: 'Project · Orchard', kind: 'Fact', review: false },
+      { source: 's1', title: 'Database · SQLite', kind: 'Workflow', review: false },
+      { source: 's2', title: 'Appearance · Dark mode', kind: 'Preference' },
+    ]));
+  } };
+  const rows = await extractWithBedrock(input, { modelId, modelOnly: true, client });
+  assert.deepEqual(rows.map(row => row.quote), input.messages.map(m => m.text));
+  assert.deepEqual(rows.map(row => row.review), [false, false, true]);
+  const retry = await extractWithBedrock(input, { modelId, modelOnly: true, factsOnly: true, client });
+  assert.ok(retry.every(row => row.review));
+});
+
+test('automatic link examples use real prior record IDs and a review decision, never a source ID as the target', async () => {
+  const client = { async send({ input }) {
+    const prompt = input.system[0].text;
+    assert.match(prompt, /"review":false,"link":"part_of:r0"/u);
+    return reply(JSON.stringify([{ ...selection, review: false }]));
+  } };
+  assert.deepEqual(await extractWithBedrock({ messages, memories }, { modelId, client, modelOnly: true }),
+    [{ ...proposal, review: false }]);
+  const invalid = { async send() { return reply(JSON.stringify([{ ...selection, link: 'part_of:s0', review: false }])); } };
+  await assert.rejects(extractWithBedrock({ messages, memories: [] }, { modelId, client: invalid, modelOnly: true }),
+    { status: 502, retryFactsOnly: true });
+});
+
 test('malformed suggestions, forged evidence, partial replies and provider errors fail without echoing text', async () => {
   const request = response => extractWithBedrock({ messages, memories }, { modelId, client: { async send() {
     if (response instanceof Error) throw response;
