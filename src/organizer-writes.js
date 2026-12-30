@@ -2,6 +2,7 @@ import { FileError } from './file-storage.js';
 import { inlineRow, localMembership, hostedMembership } from './project-membership.js';
 import { validGraphChanges } from './graph-storage.js';
 import { changeGraph } from './memory-graph.js';
+import { sameRevision } from './trash.js';
 import { forgottenKey, historyId } from './organizer-rules.js';
 
 export const stale = () => new FileError('The inbox or memory changed. Refresh and try again.', 409);
@@ -11,7 +12,7 @@ export const revision = ({ id, version, createdAt, graphVersion = 0 }) => ({ id,
 // snapshot, then commit them together with the consumed inbox and receipts.
 export function organizerWrites(store, profile, rows) {
   const index = new Map(rows.map(row => [row.id, row]));
-  const added = new Set(), dirty = new Set();
+  const added = new Set(), dirty = new Set(), keepers = new Map();
   const assignments = [];
   const working = {
     assign: true,
@@ -32,7 +33,8 @@ export function organizerWrites(store, profile, rows) {
     const result = await changeGraph(working, profile, from.id, { action: 'link', from: from.id, to: to.id, type });
     return Boolean(result.ok && !result.unchanged);
   }
-  async function archive(row) {
+  async function archive(row, keeper) {
+    if (keeper) keepers.set(keeper.id, revision(keeper));
     const result = await changeGraph(working, profile, row.id, { action: 'status', status: 'archived' });
     if (!result.ok || result.unchanged) throw stale();
   }
@@ -61,12 +63,17 @@ export function organizerWrites(store, profile, rows) {
           store.createMemory(profile, row, row.source, row.sourceLabel, row.createdAt, id);
         }
         if (!dirty.size) return;
+        if (keepers.size) {
+          const current = store.metadataRows(profile, keepers.keys());
+          for (const [id, ref] of keepers) if (!sameRevision(current.get(id), ref)) throw stale();
+        }
         if (!validGraphChanges(updated(), store.metadataRows(profile, dirty))) throw stale();
         for (const ref of assignments) localMembership(store, profile, ref);
         store.writeGraph(profile, updated());
       },
     };
     const hosted = assignments.flatMap(ref => hostedMembership(store, profile, ref));
+    for (const [id, ref] of keepers) if (!dirty.has(id)) hosted.push(store.memoryCheck(profile, ref));
     for (const id of added) {
       const row = index.get(id);
       const prefix = 'LIBRARY#' + profile + '#';

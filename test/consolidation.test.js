@@ -7,7 +7,7 @@ import { CreateTableCommand, DeleteTableCommand, DynamoDBClient } from '@aws-sdk
 import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb';
 import { Store } from '../src/store.js';
 import { DynamoStore } from '../src/dynamo-store.js';
-import { library } from '../src/files.js';
+import { fileAccess, library } from '../src/files.js';
 import { records, digest } from '../src/file-storage.js';
 import { historyImport } from '../src/history-import.js';
 import { organizer, readOverview, runConsolidation } from '../src/consolidation.js';
@@ -21,6 +21,7 @@ import { stableId } from '../src/workspace-records.js';
 import { saveReceipt, saveRequest } from '../src/save-receipts.js';
 import { approveCapture, approveProjectSaves, approveTabSaves, captureApproval, ownerCapture, submitAutoSave } from '../src/capture.js';
 import { allThreads } from '../public/capture-scope.js';
+import { changeGraph } from '../src/memory-graph.js';
 
 const options = { action: 'settings', enabled: true, model: false, retentionDays: 7 };
 const run = { action: 'run' };
@@ -112,6 +113,29 @@ for (const cloud of [false, true]) test('model auto-save works without file gran
   assert.equal(done.lastRun.skipped, 1);
 });
 
+for (const cloud of [false, true]) test('a memory-only watcher can submit approved messages without library access on ' +
+  (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
+  const { store, id, owner, profile, manage } = await fixture(t, cloud);
+  const now = Date.now();
+  const capture = captureApproval.parse({ scope: allThreads(), projects: [], files: false, resumeAtLogin: true,
+    organizer: true, includeExisting: true, model: true });
+  const native = { id: randomUUID(), profileId: id, hash: digest('proof'), autoSave: true, permission: 'edit',
+    label: 'Codex', client: 'codex', authentication: 'token', capture };
+  await approveCapture(store, native, now, now + 60000, cloud ? store.put('SETUP#' + native.id, { owner }) : undefined);
+  const grant = cloud ? await store.remoteConnection(native.id) : store.grant(native.hash, now);
+  const send = body => historyImport(store, profile, body, grant);
+  assert.ok(!await fileAccess(store, grant));
+  for (const mode of ['files', 'conversations']) await assert.rejects(send({ action: 'status', mode }), { status: 403 });
+  const { revision, active, resumeAtLogin } = await send({ action: 'capture-status' });
+  assert.ok(active && resumeAtLogin);
+  const batch = { ...payload(['I prefer dark mode.']), project: null, revision };
+  assert.equal((await send(batch)).added, 1);
+  assert.equal((await send(batch)).added, 0);
+  assert.equal((await manage()).pending, 1);
+  await ownerCapture(store, owner, id, grant.id, { revision, scope: allThreads(), paused: true });
+  await assert.rejects(send(batch), { status: 409 });
+});
+
 for (const cloud of [false, true]) test('native Inbox approval, scoped ingestion, model outcomes and pause on ' +
   (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
   const { store, id, owner, manage, api, other, profile } = await fixture(t, cloud);
@@ -180,6 +204,13 @@ for (const cloud of [false, true]) test('native Inbox approval, scoped ingestion
   await ownerSettings({ revision: widened.revision, scope: allThreads(), paused: false });
   assert.equal((await status()).since, 0);
   await api.settings(owner, { id: native.id, enabled: false });
+  assert.equal((await status()).active, true);
+  assert.ok(!await fileAccess(store, await grant()));
+  // Before independent approvals, file revocation also disabled the watcher.
+  const db = records(store, id), key = 'capture#' + native.id;
+  const legacy = await db.read(key);
+  delete legacy.requiresFiles;
+  await db.commit(await db.read('state'), [[key, legacy]]);
   assert.equal((await status()).active, false);
   await assert.rejects(send({ ...batch, revision: resumed.revision }), { status: 403 });
   if (cloud) await store.revokeRemoteConnection(native.id, Date.now());
@@ -383,6 +414,40 @@ for (const cloud of [false, true]) test('organizer works across capture, graph, 
   assert.equal((await manage()).pending, 0);
   assert.deepEqual(await records(store, id).list('organizer-inbox#'), []);
   if (cloud) assert.equal(await registered(), undefined);
+});
+
+for (const cloud of [false, true]) test('cleanup archives only exact automatic copies and expired temporary notes on ' +
+  (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
+  const { store, id, manage } = await fixture(t, cloud);
+  const now = Date.now(), old = now - 10 * 86400000;
+  const add = async (body, source = 'agent', at = old) => (await store.createMemory(id,
+    { title: body, body, kind: 'Fact' }, source, source === 'user' ? 'Owner' : 'Codex · Sync · Memory organizer', at)).id;
+  const exact = 'I use SQLite for Orchard.';
+  const owner = await add(exact, 'user'), duplicate = await add(exact);
+  const expired = await add('Today only, use the temporary desk.');
+  const pinned = await add('Today only, use the blue chair.');
+  const keep = [owner, pinned, await add('I use sqlite for Orchard.'), await add('Today only, use the red chair.', 'user'),
+    await add('Today only, use the green chair.', 'agent', now), await add('I usually work from home today.')];
+  assert.ok((await changeGraph(store, id, pinned, { action: 'status', status: 'pinned' })).ok);
+  await manage(options);
+  assert.equal((await runConsolidation(store, id, { scheduled: true })).archived, 2);
+  for (const key of keep) assert.notEqual((await store.memory(id, key)).status, 'archived');
+  for (const key of [expired, duplicate]) {
+    assert.equal((await store.memory(id, key)).status, 'archived');
+    assert.ok((await changeGraph(store, id, key, { action: 'status', status: 'active' })).ok);
+  }
+  assert.equal((await manage(run)).lastRun.archived, undefined);
+  for (const key of [expired, duplicate]) assert.equal((await store.memory(id, key)).version, 1);
+  // A concurrent archive of the keeper must leave the other copy usable.
+  const newest = await add(exact, 'agent', now);
+  const readRows = store.organizerRows.bind(store);
+  t.mock.method(store, 'organizerRows', async profile => {
+    const rows = await readRows(profile);
+    for (const key of [owner, duplicate]) assert.ok((await changeGraph(store, id, key, { action: 'status', status: 'archived' })).ok);
+    return rows;
+  });
+  await assert.rejects(runConsolidation(store, id), { status: 409 });
+  assert.notEqual((await store.memory(id, newest)).status, 'archived');
 });
 
 test('old automatic notes are reviewed, corrected notes and dismissed suggestions stay untouched', async t => {

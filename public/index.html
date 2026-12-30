@@ -77,11 +77,6 @@
         <p id="notice" role="status" hidden></p>
         <section id="memories-page" aria-label="Memories">
           <div class="view-bar">
-            <div class="view-switch" role="group" aria-label="Memory view">
-              <button type="button" id="list-view" data-view="list" aria-pressed="true" aria-controls="memory-list"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5"/></svg>List</button>
-              <button type="button" id="graph" data-view="graph" aria-pressed="false" aria-controls="map"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 12 3-7m3 0 3 7M7 14h6"/><circle cx="10.5" cy="4.5" r="2.5"/><circle cx="5" cy="14" r="2.5"/><circle cx="15.5" cy="14" r="2.5"/></svg>Graph</button>
-              <button type="button" id="files-view" data-view="files" aria-pressed="false" aria-controls="files-panel" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 8h16"/></svg>Files</button>
-            </div>
             <div class="toolbar">
               <label class="search-field"><span class="search-icon" aria-hidden="true"></span><input type="search" id="search" placeholder="Find memories" aria-label="Search memories" maxlength="200"></label>
               <button type="button" id="filter-toggle" aria-expanded="false" aria-controls="memory-filters">
@@ -103,12 +98,22 @@
               <button id="clear-filters" type="button" class="text-button" hidden>Clear filters</button>
             </div>
             <div class="list-tools">
-              <button type="button" class="text-button" id="projects" aria-haspopup="dialog">Projects</button>
-              <button type="button" class="text-button" id="organizer" aria-haspopup="dialog">Organize</button>
+              <details class="action-menu" id="view-menu">
+                <summary class="text-button with-chevron" title="Change view">List</summary>
+                <div class="action-options" role="group" aria-label="Memory view">
+                    <button type="button" id="list-view" data-view="list" aria-pressed="true" aria-controls="memory-list"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h.5M3 10h.5M3 15h.5"/></svg>List</button>
+                    <button type="button" id="graph" data-view="graph" aria-pressed="false" aria-controls="map"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 12 3-7m3 0 3 7M7 14h6"/><circle cx="10.5" cy="4.5" r="2.5"/><circle cx="5" cy="14" r="2.5"/><circle cx="15.5" cy="14" r="2.5"/></svg>Graph</button>
+                    <button type="button" id="files-view" data-view="files" aria-pressed="false" aria-controls="files-panel" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 8h16"/></svg>Files</button>
+                </div>
+              </details>
               <input type="file" id="import-file" accept=".json,application/json" hidden>
               <details class="action-menu" id="file-menu">
-                <summary class="text-button with-chevron">Import / export</summary>
+                <summary class="text-button with-chevron" title="Projects, organizer, import and export">Tools</summary>
                 <div class="action-options">
+                  <div role="group" aria-label="Manage memories">
+                    <button type="button" id="projects" aria-haspopup="dialog">Projects</button>
+                    <button type="button" id="organizer" aria-haspopup="dialog">Organize</button>
+                  </div>
                   <div id="transfer-tools" role="group" aria-label="Profile tools" hidden><span class="file-group-label" aria-hidden="true">Profile</span><button type="button" id="backup">Backup / restore</button><button type="button" id="sync-sources">Sync sources</button></div>
                   <div role="group" aria-label="Import memories"><span class="file-group-label" aria-hidden="true">Import</span><button type="button" id="import-history">AI history</button><button type="button" id="import">Memrize JSON</button><button type="button" id="import-markdown">Markdown folder</button></div>
                   <div role="group" aria-label="Export memories"><span class="file-group-label" aria-hidden="true">Export</span><button type="button" id="export-markdown">Download Markdown</button><button type="button" id="export-json">Download JSON</button><button type="button" id="json-view" aria-controls="json-panel">View JSON</button></div>

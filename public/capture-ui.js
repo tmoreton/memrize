@@ -1,5 +1,5 @@
 import { button, dateLong, dialog, element as el, select } from './ui.js';
-import { allThreads, hasThreads, providers, validSelection } from './capture-scope.js';
+import { allThreads, captureHealth, hasThreads, providers, validSelection } from './capture-scope.js';
 import { modelDisclosure } from './setup.js';
 
 const hint = text => el('p', { class: 'muted' }, text);
@@ -56,6 +56,8 @@ export function captureApproval(projects, model, lowerAccess) {
   const lower = el('input', { type: 'radio', name: 'level', value: 'lower' });
   const scope = captureScope(projects);
   const history = check('Include older messages', true, { name: 'includeExisting' });
+  const files = check('Also share all profile files and conversations for reading and editing', false, { name: 'shareFiles' });
+  const login = check('Resume capture at computer sign-in on supported systems', true, { name: 'resumeAtLogin' });
   const summary = el('summary', {});
   const customize = el('details', { class: 'capture-customize' }, summary, scope.panel);
   function summarize() {
@@ -75,13 +77,13 @@ export function captureApproval(projects, model, lowerAccess) {
   scope.panel.addEventListener('change', summarize);
   summarize();
   const details = el('div', { class: 'capture-options' },
-    customize, history.label,
+    customize, history.label, login.label, files.label,
     hint('Sync sends your filtered messages and project labels. It skips agent replies, tool output and attachments. Filters can miss private details.'),
     hint(modelDisclosure(model)));
   const option = (input, title, description) => el('label', { class: 'capture-access' }, input,
     el('span', {}, el('strong', {}, title), el('span', { class: 'muted' }, description)));
   const panel = el('div', { class: 'capture-approval' },
-    option(full, 'Full access + automatic capture', 'Read and edit all memories, files and conversations in this profile. Save facts from selected chats.'),
+    option(full, 'Memories + automatic capture', 'Read, save and edit memories in this profile. Extract facts from selected chats.'),
     option(lower, 'Lower access', 'Choose memory permissions. No files or history sync.'),
     details, lowerAccess);
   function update() {
@@ -94,7 +96,8 @@ export function captureApproval(projects, model, lowerAccess) {
   return { panel, value() {
     if (!full.checked) return;
     try {
-      return { projects, scope: scope.value(), includeExisting: history.input.checked, files: true, organizer: true, model: true };
+      return { projects, scope: scope.value(), includeExisting: history.input.checked, files: files.input.checked,
+        resumeAtLogin: login.input.checked, organizer: true, model: true };
     } catch (error) {
       customize.open = true;
       throw error;
@@ -103,14 +106,12 @@ export function captureApproval(projects, model, lowerAccess) {
 }
 
 export function syncStatus(data) {
-  if (data.paused) return 'Capture paused';
-  if (!data.files) return 'Capture stopped · File access is off';
-  if (!data.organizer) return 'Capture stopped · Organizer is off';
-  if (!data.report || data.report.revision !== data.revision) return 'Waiting for the Inbox sync helper';
-  if (Date.now() - data.report.at > 10 * 60000) return 'No recent sync · Rerun the installer continuation on the agent’s computer';
-  if (data.report.issue) return { model: 'Model unavailable · Inbox messages will retry',
-    review: 'Sync interrupted · Retrying', sync: 'Sync interrupted · Retrying' }[data.report.issue];
-  return 'Inbox sync active';
+  const health = captureHealth(data);
+  return { paused: 'Capture paused', files_off: 'Capture stopped · File access is off',
+    organizer_off: 'Capture stopped · Organizer is off', starting: 'Waiting for the Inbox sync helper',
+    stale: 'No recent sync · Ask the agent to resume capture on its computer',
+    model_retry: 'Model unavailable · Inbox messages will retry', retrying: 'Sync interrupted · Retrying',
+    active: 'Inbox sync active' }[health.state];
 }
 
 export function captureDialog({ data, activity, name, update, refresh, organize }) {
@@ -118,6 +119,10 @@ export function captureDialog({ data, activity, name, update, refresh, organize 
   const { recent, pending, lastRun } = activity;
   const status = el('div', { class: 'capture-status' }, el('strong', {}, syncStatus(data)),
     ...(report ? [hint('Last check · ' + dateLong.format(report.at))] : []));
+  const health = captureHealth(data);
+  if (health.updateAvailable) status.append(hint('A newer helper is available. Ask your agent to update capture.'));
+  else if (health.resumeAtLogin && health.lastCheckAt) status.append(hint(health.loginInstalled
+    ? 'Resumes at computer sign-in.' : 'Sign-in startup unavailable. Ask your agent to resume capture after a restart.'));
   if (report && (paused || report.revision === data.revision)) status.append(el('details', { class: 'detail-help' },
     el('summary', {}, 'Sync details'), hint([
     report.queued + ' sent to Inbox', report.withheld + ' withheld for privacy or length',

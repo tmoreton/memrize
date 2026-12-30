@@ -6,7 +6,7 @@ import { lstat, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { hasThreads, includesThread, projectLimit, providers, validProjects } from '../public/capture-scope.js';
+import { hasThreads, helperVersion, includesThread, projectLimit, providers, validProjects } from '../public/capture-scope.js';
 import { isCodexAgentSession, parseHistory, sensitive } from '../public/history-read.js';
 import { check, discover, hash, privateText, readText, SyncError, syncClient } from './sync-client.mjs';
 
@@ -146,7 +146,7 @@ async function scan(config, state, status, post) {
   return { changed, retryFiles };
 }
 
-async function run(file, watch) {
+async function run(file, watch, login) {
   const config = JSON.parse(await privateText(file, 32768));
   const client = await syncClient(file, true);
   const post = async body => {
@@ -161,10 +161,15 @@ async function run(file, watch) {
   const path = join(dirname(file), 'checkpoint.json');
   let state;
   try { state = JSON.parse(await readFile(path, 'utf8')); }
-  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  catch (error) {
+    // Rebuild an interrupted checkpoint under the current server scope.
+    // Stable server receipts prevent replaying previously submitted messages.
+    if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+  }
   let heartbeat = 0, retry = 0, issue = null;
   async function tick() {
     const status = await post({ action: 'capture-status' });
+    if (login && !status.resumeAtLogin) return false;
     check(status.connectionId === config.id && status.profileId === config.profileId && providers.every(p => status.scope?.[p]),
       'Check capture settings.');
     if (!status.active) return;
@@ -175,7 +180,8 @@ async function run(file, watch) {
       retry = 0;
       issue = null;
     }
-    const report = () => post({ action: 'capture-report', projects: state.projects, revision, counts: state.counts, issue });
+    const report = () => post({ action: 'capture-report', projects: state.projects, revision, counts: state.counts, issue,
+      version: helperVersion, loginInstalled: !!config.loginInstalled });
     const before = state.counts.queued;
     const { changed, retryFiles } = await scan(config, state, status, post);
     if (changed || reset) {
@@ -184,7 +190,7 @@ async function run(file, watch) {
       await rename(temp, path);
     }
     const pending = status.pending || state.counts.queued > before;
-    if (!pending && issue) {
+    if ((!pending || issue === 'sync') && issue && !retryFiles) {
       issue = null;
       retry = heartbeat = 0;
     }
@@ -203,8 +209,9 @@ async function run(file, watch) {
   }
   do {
     if (config.expiresAt <= Date.now() || !(await lstat(file).catch(() => null))?.isFile()) return;
-    try { await tick(); }
+    try { if (await tick() === false) return; }
     catch (error) {
+      if (login && error instanceof SyncError) { process.exitCode = 3; return; }
       if (error instanceof SyncError || !watch) throw error;
       heartbeat = 0;
       issue = 'sync';
@@ -221,7 +228,7 @@ try {
     salt = salt.trim();
     check(salt.length >= 32, 'Missing setup key.');
     process.stdout.write(JSON.stringify(await catalog(salt)));
-  } else if (['--watch', '--once'].includes(mode) && path) await run(path, mode === '--watch');
+  } else if (['--watch', '--once', '--login'].includes(mode) && path) await run(path, mode !== '--once', mode === '--login');
   else throw new Error();
 } catch {
   console.error('Inbox sync stopped. Check the connection in Memrize.');

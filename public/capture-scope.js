@@ -2,6 +2,22 @@
 // never supplies the watcher with a directory, file name or glob to open.
 export const providers = ['Codex', 'Claude Code'];
 export const projectLimit = 120;
+// Bump when older installed helpers should be refreshed, independent of app releases.
+export const helperVersion = 2;
+export const syncStates = ['starting', 'active', 'paused', 'files_off', 'organizer_off', 'stale', 'retrying', 'model_retry'];
+
+// Shared by the dashboard and MCP. Only return a connection's own check-in,
+// never project labels, scope, queue sizes or evidence from other agents.
+export function captureHealth({ report, revision, paused, files, requiresFiles, organizer, resumeAtLogin, createdAt, updatedAt }, now = Date.now()) {
+  const current = report?.revision === revision && report;
+  const stale = now - (current?.at ?? updatedAt ?? createdAt) > 10 * 60000;
+  const state = paused ? 'paused' : requiresFiles !== false && !files ? 'files_off'
+    : !organizer ? 'organizer_off' : stale ? 'stale' : !current ? 'starting'
+    : current.issue === 'model' ? 'model_retry' : current.issue ? 'retrying' : 'active';
+  return { state, resumeAtLogin: !!resumeAtLogin,
+    ...(current && { lastCheckAt: current.at, updateAvailable: (current.version ?? 1) < helperVersion,
+      loginInstalled: !!current.loginInstalled }) };
+}
 export const validProjectId = value => typeof value === 'string' && /^[a-f0-9]{24}$/u.test(value);
 export function validProjects(projects) {
   return Array.isArray(projects) && projects.length <= projectLimit && projects.every(p =>

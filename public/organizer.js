@@ -131,7 +131,7 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
     options.open = !!(data.reflect || data.autoPromote);
     panel.replaceChildren(
       choice(enabled, 'Enable for ' + name, schedule(data) + '. Saves lasting facts, skips duplicates and suggests links.'),
-      hint('Your messages from automatic capture and synced or agent-saved chats go to a temporary Inbox. Sync requires file access.'),
+      hint('Captured messages go to a temporary Inbox. Exact duplicates and clearly expired, unedited auto-saves can be archived. Restore them under Filters → Archived.'),
       data.modelOnly ? hint((data.modelName === 'Amazon Bedrock' ? data.modelName : data.modelName + ' on Amazon Bedrock')
         + ' selects memories from filtered Inbox text using relevant saved memories. Model charges may apply.')
         : choice(model, 'Use Amazon Bedrock', data.modelAvailable
@@ -212,9 +212,10 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
       hint('Preview earlier Codex and Claude conversations or matching history files in this profile. A preview never sends text to a model.'),
       group(button('Preview conversations', () => request({ action: 'history', source: 'conversations' })),
         button('Preview history files', () => request({ action: 'history', source: 'archives' })))));
-    function batch({ at, processed, added, duplicates, linked, skipped, proposed, promoted, rotated }) {
+    function batch({ at, processed, added, duplicates, linked, skipped, proposed, promoted, rotated, archived }) {
       return el('div', { class: 'organizer-note' }, heading(dateLong.format(at)), hint([
         processed + ' processed', added + ' saved' + (promoted ? ' (' + promoted + ' corroborated)' : ''),
+        ...(archived ? [archived + ' archived'] : []),
         ...(proposed ? [count(proposed, 'suggestion')] : []), ...(rotated ? [rotated + ' older suggestions expired'] : []), count(duplicates, 'duplicate'), count(linked, 'link'), skipped + ' skipped',
       ].join(' · ')));
     }

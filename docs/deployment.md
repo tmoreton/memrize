@@ -42,7 +42,7 @@ The workflow targets `tmoreton/memrize` and the existing regional deployment. An
 
 ## Optional hosted memory organizer
 
-The Organizer starts when the owner approves full automatic capture or enables it in **Organize**. New activations use model extraction. Automatic capture processes the Inbox while the helper runs, independently of the optional nightly schedule.
+The Organizer starts when the owner approves automatic capture or enables it in **Tools → Organize**. New activations use model extraction. Automatic capture processes the Inbox while the helper runs, independently of the optional nightly schedule.
 
 1. On **memrize.ai**, first release the application through GitHub Actions. The release ZIP must contain `src/consolidation-worker.js`. The workflow preserves the deployed template, so the hosted organizer remains unavailable until an administrator updates the infrastructure.
 2. In a separate, approved CloudFormation change, apply [infra/serverless-stack.yaml](../infra/serverless-stack.yaml) with `CAPABILITY_IAM`. Preserve the current `ReleaseKey` and unrelated parameters. Review the DynamoDB policy and IAM changes. The application receives permission to enroll and remove profiles from the scheduler registry.
@@ -52,7 +52,7 @@ The Organizer starts when the owner approves full automatic capture or enables i
 
 For Ergo, check the US destination Regions with `GetInferenceProfile` from the source Region before deploying. The application and worker can invoke the US profile. Their access to the four US foundation model ARNs requires that profile. The template grants no global inference permission. Review costs, routing, and logging before enabling analysis.
 
-Before removing a model, turn off its associated option in **Organize → Settings**. Pending extraction batches remain queued until success, a settings change or expiry.
+Before removing a model, turn off its associated option in **Tools → Organize → Settings**. Pending extraction batches remain queued until success, a settings change or expiry.
 
 ### Verify the organizer
 

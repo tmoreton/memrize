@@ -396,7 +396,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
               else $('#dialog-description').textContent = 'Return to ' + name + ' for the setup result.';
               if (capture) {
                 const data = await api('/profiles/' + profileId + '/capture/' + id);
-                status.append(element('p', {}, syncStatus(data)));
+                status.append(element('p', {}, [syncStatus(data), data.files ? 'Files and conversations on' : 'Files and conversations off'].join(' · ')));
                 if (!data.report && attempt < 14 && status.isConnected) timer = setTimeout(() => check(attempt + 1), 2000);
                 return;
               }

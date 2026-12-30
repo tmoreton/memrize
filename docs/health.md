@@ -1,6 +1,6 @@
 # Memory health
 
-Open a profile and choose **Organize → Memory health** from List or Graph. The dashboard scans that profile on demand. It counts all memories and shows how many are current. Archived and superseded memories stay out of the current count and suggestions.
+Open a profile and choose **Tools → Organize → Memory health** from List or Graph. The dashboard scans that profile on demand. It counts all memories and shows how many are current. Archived and superseded memories stay out of the current count and suggestions.
 
 ## Review decisions
 

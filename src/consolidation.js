@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { id } from './contracts.js';
 import { captureModel, extractWithBedrock } from './consolidation-model.js';
 import { records, FileError } from './file-storage.js';
-import { stableId } from './workspace-records.js';
+import { contentKey, stableId } from './workspace-records.js';
 import { sameRevision } from './trash.js';
 import { day, expire, inboxKey, messageCount, organizerState, registryKey, unavailable } from './organizer-inbox.js';
 import { active, corroborates, fingerprint, forgottenKeys, historyId, normalize, projectPairs, proposals, safeText, subjectOf, untouched } from './organizer-rules.js';
@@ -172,7 +172,32 @@ function remember(config, plan) {
     .slice(0, 12).map(id => plan.committed(plan.index.get(id)));
 }
 
-async function processBatch(store, profile, db, config, state, extract) {
+// Rows are ordered with owner-authored and corrected memories first. A
+// duplicate must match the whole note, and its keeper must survive commit.
+async function tidy(profile, rows, config, plan, now) {
+  const kept = new Map(), dismissed = new Set(config.dismissed?.map(s => s.id));
+  const cutoff = now - Math.max(config.retentionDays, 7) * day;
+  let archived = 0;
+  for (const row of rows) {
+    if (row.status && !['active', 'pinned'].includes(row.status)) continue;
+    const key = contentKey(row);
+    const keeper = kept.get(key);
+    if (!row.status || row.status === 'active') {
+      const temporary = row.updatedAt < cutoff && /^(?:today only|for today only|for this session only|just for tonight)[,:] [^.!?\n]+[.!]?$/iu.test(row.body);
+      if ((keeper || temporary) && untouched(row) && !row.links?.length && safeText(row.body) &&
+          !dismissed.has(suggestionId(profile, { action: 'archive', from: plan.committed(row) }))) {
+        await plan.archive(row, keeper);
+        if (++archived === 4) break;
+        continue;
+      }
+    }
+    if (!keeper) kept.set(key, row);
+  }
+  config.lastCleanup = now;
+  return archived;
+}
+
+async function processBatch(store, profile, db, config, state, extract, scheduled) {
   const queue = structuredClone(config.queue);
   const batch = await readBatch(store, profile, db, config);
   const rows = await store.organizerRows(profile);
@@ -191,6 +216,8 @@ async function processBatch(store, profile, db, config, state, extract) {
   }
   // Prefer keeping explicitly saved notes when flagging historical duplicates.
   rows.sort((a, b) => Number(!!untouched(a)) - Number(!!untouched(b)) || b.updatedAt - a.updatedAt);
+  const archived = await tidy(profile, rows, config, plan, stats.at);
+  if (archived) stats.archived = archived;
   rows.forEach(track);
   config.suggestions = config.suggestions.filter(s => current(index, s));
   const seen = new Set([...config.suggestions, ...(config.dismissed ?? [])].map(s => s.id));
@@ -354,14 +381,17 @@ async function processBatch(store, profile, db, config, state, extract) {
     batch.changes = [];
   }
   remember(config, plan);
-  if (config.lastRun) config.previousRuns = [config.lastRun, ...(config.previousRuns ?? [])].slice(0, 6);
-  config.lastRun = stats;
+  // Empty nightly checks should not displace real activity in the dashboard.
+  if (!scheduled || !config.lastRun || stats.processed || archived) {
+    if (config.lastRun) config.previousRuns = [config.lastRun, ...(config.previousRuns ?? [])].slice(0, 6);
+    config.lastRun = stats;
+  }
   delete config.modelIssue;
   await db.commit(state, [...batch.changes, ['organizer', config]], undefined, undefined, plan.writes());
   return { ...stats, pending: messageCount(config) };
 }
 
-// With profile analysis off, an idle scheduled profile skips memory reads.
+// Idle profiles only need a daily pass for time-limited captures.
 // Consent, the queue and the reviewed graph revisions must all still match
 // when the transaction commits. Failed runs leave the source batch intact.
 export async function runConsolidation(store, profile, { extract = extractWithBedrock, scheduled = false, organize, finalBatch = false } = {}) {
@@ -378,8 +408,8 @@ export async function runConsolidation(store, profile, { extract = extractWithBe
     ({ state, config } = await organizerState(db));
     if (!config.enabled) throw unavailable();
   }
-  const result = scheduled && !config.queue.length && config.lastRun ? { pending: 0 }
-    : await processBatch(store, profile, db, config, state, extract);
+  const result = scheduled && !config.queue.length && config.lastCleanup > Date.now() - day ? { pending: 0 }
+    : await processBatch(store, profile, db, config, state, extract, scheduled);
   // Run once after the sweep. Keep the interactive inbox request and
   // manual overview action separate to respect the hosted request timeout.
   if (scheduled && config.reflect && (!result.pending || finalBatch)) {

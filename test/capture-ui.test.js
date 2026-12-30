@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { allThreads } from '../public/capture-scope.js';
+import { allThreads, captureHealth, helperVersion } from '../public/capture-scope.js';
 import { captureApproval as approval } from '../src/capture.js';
 
 // The workspace's shared dialog registers its event handlers on import.
@@ -34,8 +34,12 @@ test('one approval defaults to both histories, supports individual projects and 
   assert.ok(!customize.open);
   assert.match(customize.children[0].textContent, /Codex and Claude Code.*current and future projects and projectless chats/u);
   assert.deepEqual(approval.parse(form.value()), {
-    scope: allThreads(), projects, includeExisting: true, model: true, files: true, organizer: true,
+    scope: allThreads(), projects, includeExisting: true, model: true, files: false, resumeAtLogin: true, organizer: true,
   });
+  change(nodes.find(n => n.name === 'shareFiles'), 'checked', true);
+  change(nodes.find(n => n.name === 'resumeAtLogin'), 'checked', false);
+  assert.equal(form.value().files, true);
+  assert.equal(form.value().resumeAtLogin, false);
   change(control('Codex projects'), 'value', 'selected');
   assert.throws(() => form.value(), /Select a Codex project/u);
   assert.ok(customize.open);
@@ -57,6 +61,18 @@ test('one approval defaults to both histories, supports individual projects and 
   assert.equal(lower.hidden, false);
   assert.equal(nodes.find(n => n.className === 'capture-options').hidden, true);
   assert.equal(form.value(), undefined);
+});
+
+test('health reports missed check-ins, new scopes and old helpers without exposing project or message details', () => {
+  const now = Date.now(), old = now - 11 * 60000;
+  const info = { files: false, requiresFiles: false, organizer: true, revision: 'v1', createdAt: old,
+    resumeAtLogin: true, projects: [{ name: 'Orchard' }], report: { at: old, revision: 'v1', queued: 7 } };
+  assert.deepEqual(captureHealth(info, now), { state: 'stale', lastCheckAt: old, updateAvailable: true,
+    resumeAtLogin: true, loginInstalled: false });
+  assert.equal(captureHealth({ ...info, revision: 'v2', updatedAt: now }, now).state, 'starting');
+  const report = { ...info.report, at: now, version: helperVersion, loginInstalled: true };
+  assert.deepEqual(captureHealth({ ...info, report }, now), { state: 'active', lastCheckAt: now,
+    updateAvailable: false, resumeAtLogin: true, loginInstalled: true });
 });
 
 test('capture status distinguishes an idle installer, a paused grant and a failed model', () => {

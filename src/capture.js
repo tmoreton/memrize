@@ -4,7 +4,7 @@ import { projectLimit, validProjectId, validProjects, validSelection } from '../
 import { sensitive } from '../public/history-read.js';
 import { organizerAvailable, organizerScheduled, registryChange, runConsolidation } from './consolidation.js';
 import { FileError, records } from './file-storage.js';
-import { captureState, captureStatement, messageCount, organizerState } from './organizer-inbox.js';
+import { captureState, captureStatement, commitWatcher, messageCount, organizerState } from './organizer-inbox.js';
 
 export const projectId = z.string().refine(validProjectId);
 export const projectCatalog = z.custom(value => validProjects(value) && value.every(p => !sensitive(p.name)));
@@ -12,13 +12,15 @@ const choice = z.strictObject({
   projects: z.union([z.literal('all'), z.array(projectId).max(projectLimit)]), projectless: z.boolean(),
 });
 const scope = z.strictObject({ Codex: choice, 'Claude Code': choice });
-export const captureApproval = z.strictObject({ projects: projectCatalog, scope, files: z.literal(true), organizer: z.literal(true),
+export const captureApproval = z.strictObject({ projects: projectCatalog, scope, files: z.boolean(), organizer: z.literal(true),
+  resumeAtLogin: z.boolean().optional(),
   includeExisting: z.boolean(), model: z.literal(true) })
   .refine(value => validSelection(value.scope, value.projects), 'Choose at least one project or projectless chats.');
 export const captureChange = z.strictObject({ revision: z.uuid(), scope, paused: z.boolean(), includeExisting: z.boolean().default(false) });
 const count = z.int().nonnegative();
 export const captureReport = z.strictObject({
   action: z.literal('capture-report'), revision: z.uuid(), projects: projectCatalog,
+  version: z.int().positive().optional(), loginInstalled: z.boolean().optional(),
   issue: z.enum(['model', 'review', 'sync']).nullable(),
   counts: z.strictObject({ baseline: count, withheld: count, excluded: count, ignored: count, queued: count, duplicates: count }),
 });
@@ -46,14 +48,15 @@ const writableAutoSave = grant => grant.autoSave && ['write', 'edit'].includes(g
 export async function approveCapture(store, grant, now, expiresAt, receipt) {
   const { profileId, permission, capture, client, label, id = randomUUID() } = grant;
   if (capture && (grant.session || !['codex', 'claude'].includes(client) || permission !== 'edit' || !grant.autoSave)) {
-    throw new FileError('Automatic history capture requires full native access.');
+    throw new FileError('Automatic history capture requires a native connection with memory editing and auto-save.');
   }
   if (!capture && (!grant.modelAutoSave || !writableAutoSave(grant))) throw new FileError('Choose auto-save with write access.');
   // Writable MCP clients can submit statements. Only a native approval
-  // explicitly including history receives a file grant and watcher scope.
+  // explicitly including history receives a watcher scope. File access is separate.
   const changes = capture ? [
-    ['access#' + id, { id, permission, createdAt: now }],
+    ...(capture.files ? [['access#' + id, { id, permission, createdAt: now }]] : []),
     ['capture#' + id, { client, createdAt: now, since: capture.includeExisting ? 0 : now,
+      requiresFiles: false, resumeAtLogin: !!capture.resumeAtLogin,
       revision: randomUUID(), scope: capture.scope, projects: capture.projects }],
   ] : [];
   const remote = !store.db && store.remoteConnectionWrites(grant, grant.hash, now, expiresAt, id, receipt);
@@ -119,7 +122,7 @@ export async function ownerCapture(store, userId, profileId, id, change) {
     if (!validSelection(change.scope, record.projects)) throw new FileError('Choose at least one available project or projectless chats.');
     const now = Date.now();
     const backfill = change.includeExisting || (!grant.autoSave && !change.paused && record.since === 0);
-    Object.assign(record, { revision: randomUUID(), scope: change.scope, since: backfill ? 0 : now });
+    Object.assign(record, { revision: randomUUID(), updatedAt: now, scope: change.scope, since: backfill ? 0 : now });
     const enabled = !change.paused;
     const extra = store.db ? { local() {
       if (!store.setAutoSave(userId, id, enabled, now)) throw new FileError('This connection is no longer active.', 409);
@@ -127,7 +130,8 @@ export async function ownerCapture(store, userId, profileId, id, change) {
     await db.commit(state, [['capture#' + id, record]], undefined, undefined, extra);
     grant.autoSave = enabled;
   }
-  return { ...record, paused: !grant.autoSave, files, organizer: config.enabled, scheduled: organizerScheduled(store) };
+  return { ...record, paused: !grant.autoSave, files, organizer: !!(config.enabled && config.model && config.modelOnly),
+    scheduled: organizerScheduled(store) };
 }
 
 export async function watcherStatus(store, grant, input) {
@@ -150,9 +154,11 @@ export async function watcherStatus(store, grant, input) {
     const projects = new Map(record.projects.map(p => [p.id, p]));
     for (const p of input.projects) if (!projects.has(p.id) && projects.size < projectLimit) projects.set(p.id, p);
     record.projects = [...projects.values()];
-    record.report = { at: Date.now(), revision: record.revision, issue: input.issue, ...input.counts };
-    await db.commit(state, [['capture#' + grant.id, record]], grant);
+    record.report = { at: Date.now(), revision: record.revision, issue: input.issue, version: input.version ?? 1,
+      loginInstalled: !!input.loginInstalled, ...input.counts };
+    await commitWatcher(store, db, state, [['capture#' + grant.id, record]], grant);
   }
   return { profileId: grant.profileId, connectionId: grant.id, active, revision: record.revision, since,
+    resumeAtLogin: !!record.resumeAtLogin,
     pending: messageCount(config), scope: record.scope };
 }

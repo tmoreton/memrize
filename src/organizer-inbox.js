@@ -25,12 +25,33 @@ export async function captureState(db, config, grant) {
   const [record, access] = await Promise.all([db.read('capture#' + grant.id), db.read('access#' + grant.id)]);
   if (!record || record.createdAt !== grant.createdAt) throw new FileError('Check the capture connection.', 403);
   const files = access?.createdAt === grant.createdAt && access.permission === grant.permission;
-  const active = Boolean(files && config.enabled && config.model && config.modelOnly && grant.autoSave && grant.permission === 'edit');
-  const since = Math.max(record.since, config.enabledAt > grant.createdAt ? config.enabledAt : 0, access?.enabledAt ?? 0);
+  // A legacy file-backed watcher must still stop on file revocation.
+  const independent = record.requiresFiles === false;
+  const active = Boolean((independent || files) && config.enabled && config.model && config.modelOnly && grant.autoSave && grant.permission === 'edit');
+  const since = Math.max(record.since, config.enabledAt > grant.createdAt ? config.enabledAt : 0, independent ? 0 : access?.enabledAt ?? 0);
   const choice = record.scope[record.client === 'codex' ? 'Codex' : 'Claude Code'];
   // MCP statements have no verifiable working directory. Only the local
   // watcher can submit a capture for a restricted set of chats.
   return { record, active, files, since, direct: active && choice.projects === 'all' && choice.projectless };
+}
+
+// Called only after captureState and scope/revision checks. The library
+// generation guards the capture and file settings, and this guard protects
+// the grant in the same transaction without granting any file access.
+export function commitWatcher(store, db, state, changes, grant) {
+  const guard = !store.db && store.connectionCheck(grant);
+  if (guard) {
+    guard.ConditionCheck.ConditionExpression += ' AND autoSave = :on AND managedCapture = :on AND createdAt = :created';
+    Object.assign(guard.ConditionCheck.ExpressionAttributeValues, { ':on': true, ':created': grant.createdAt });
+  }
+  return db.commit(state, changes, undefined, undefined, {
+    hosted: [guard],
+    local() {
+      if (!store.db.prepare(`SELECT 1 FROM grants WHERE id=? AND profile_id=? AND created_at=? AND permission='write'
+        AND can_edit=1 AND auto_save=1 AND revoked_at IS NULL AND expires_at>?`)
+        .get(grant.id, grant.profileId, grant.createdAt, Date.now())) throw new FileError('Check the capture connection.', 403);
+    },
+  });
 }
 
 export function expire(config, now = Date.now()) {
@@ -92,7 +113,8 @@ export async function stageSync(store, profile, op, grant, request) {
   const { state, config } = await organizerState(db);
   const capture = op.action === 'capture';
   if (grant?.managedCapture) {
-    const { record, active, direct, since } = await captureState(db, config, grant);
+    const { record, active, direct, since, files } = await captureState(db, config, grant);
+    if (record.requiresFiles !== false && !files) throw new FileError('File access is disabled.', 403);
     if (capture && !direct) throw new FileError('Automatic capture is restricted to the selected chats.', 403);
     if (!capture && (!active || op.action !== 'inbox' || op.revision !== record.revision ||
       !providers.includes(op.provider) || !includesThread(record.scope[op.provider], op.project) ||
@@ -136,7 +158,8 @@ export async function stageSync(store, profile, op, grant, request) {
     },
     hosted: store.db ? [] : [guard, ...(request ? [request.hosted(outcome)] : [])],
   };
-  await db.commit(state, changes, notes ? undefined : grant, undefined, check || undefined);
+  if (!notes && grant?.managedCapture) await commitWatcher(store, db, state, changes, grant);
+  else await db.commit(state, changes, notes ? undefined : grant, undefined, check || undefined);
   return notes ? { added: 0, staged: added, ids: items.map(() => null) } : { added };
 }
 

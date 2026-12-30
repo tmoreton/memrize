@@ -433,7 +433,6 @@ dialog::backdrop { background: var(--overlay); }
   .graph-branch:first-child { padding-top: 12px; }
   .row-badges { max-width: 100px; }
   .list-meta { row-gap: 2px; }
-  .list-tools { margin-inline-start: auto; }
 }
 
 /* Profile workspace */
@@ -455,10 +454,12 @@ dialog::backdrop { background: var(--overlay); }
 :is(.view-switch, .setup-methods, .history-switch) button[aria-pressed=true] {
   color: var(--ink); background: var(--surface); border-color: var(--edge); box-shadow: 0 1px 3px rgb(0 0 0 / 7%);
 }
-.view-switch svg, .map-tools svg {
+#view-menu button { gap: 9px; }
+#view-menu button[aria-pressed=true] { background: var(--selected); font-weight: 600; }
+#view-menu svg, .view-switch svg, .map-tools svg {
   width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
 }
-.view-bar .toolbar { flex: 1; max-width: 490px; min-width: 0; }
+.view-bar .toolbar { flex: 1; min-width: 0; }
 #memories-page .list-meta { margin: 8px 0; gap: 4px; }
 #memories-page .list-label { font-size: 13px; font-variant-numeric: tabular-nums; }
 .list-results #more { text-decoration: underline; text-underline-offset: 3px; }
@@ -805,7 +806,6 @@ dialog::backdrop { background: var(--overlay); }
   .file-details .file-link, .reference-chip { min-height: var(--compact-height); }
 }
 @container (max-width: 360px) {
-  .view-switch:has(#files-view:not([hidden])) svg { display: none; }
   .file-toolbar .search-field { flex-basis: 100%; }
   .file-toolbar select { max-width: none; }
   .file-toolbar .file-actions { flex-wrap: wrap; }
@@ -817,7 +817,7 @@ dialog::backdrop { background: var(--overlay); }
 }
 
 /* Profile search, review and source selection */
-.list-tools { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.list-tools { flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin-inline-start: auto; }
 .list-tools .text-button { white-space: nowrap; }
 .discovery-list, .review-pair, .discovery-hit { display: grid; min-width: 0; gap: 8px; }
 .discovery-hit { width: 100%; padding: 12px; text-align: left; background: var(--surface); border: 1px solid var(--edge); border-radius: 10px; color: var(--ink); overflow-wrap: anywhere; }

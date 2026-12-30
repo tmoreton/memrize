@@ -315,10 +315,13 @@ test('public search pages are discoverable on the official host and keep session
   const setup = await get('/connect');
   assert.equal(setup.statusCode, 200);
   assert.match(setup.body, /<body data-direct-setup>/u);
+  assert.match(setup.body, /id="search"[\s\S]*?id="view-menu"[\s\S]*?id="list-view"[\s\S]*?id="graph"/u);
+  assert.match(setup.body, /id="file-menu"[\s\S]*?id="projects"[\s\S]*?id="organizer"/u);
   const instructions = await get('/agents.md');
   assert.equal(instructions.statusCode, 200);
   assert.match(instructions.headers['content-type'], /^text\/markdown/u);
   assert.ok(instructions.body.includes(official + '/connect.py') && instructions.body.includes('prepare_handoff'));
+  assert.ok(instructions.body.includes('manage_memory') && instructions.body.includes('--repair-capture'));
   const installerDigest = createHash('sha256').update((await get('/connect.py')).body).digest('hex');
   assert.ok(instructions.body.includes('if actual != "' + installerDigest + '":'));
   const guide = await readFile(new URL('../docs/agents.md', import.meta.url), 'utf8');

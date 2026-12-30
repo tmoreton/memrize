@@ -209,7 +209,8 @@ function resetView() {
   $('#json-panel').hidden = $('.json-actions').hidden = !json;
   $('#copy-json').disabled = $('#download-json').disabled = true;
   $('.view-bar .toolbar').hidden = json || library;
-  $('.list-meta').hidden = library;
+  $('.list-results').hidden = $('#file-menu').hidden = library;
+  $('#status-filter').options[0].textContent = app.view === 'list' ? 'Current' : 'All statuses';
   showFilters(false);
   updateFilters();
   $('#memories-page').classList.remove('empty-profile');
@@ -218,8 +219,10 @@ function resetView() {
   if (app.view === 'graph') $('.list-results').append(more);
   else $('#memories-page').append(more);
   more.className = app.view === 'graph' ? 'text-button' : 'button secondary load-more';
-  for (const tab of document.querySelectorAll('.view-switch [data-view]')) {
+  $('#view-menu summary').textContent = json ? 'JSON' : 'List';
+  for (const tab of document.querySelectorAll('#view-menu [data-view]')) {
     tab.setAttribute('aria-pressed', String(tab.dataset.view === app.view));
+    if (tab.dataset.view === app.view) $('#view-menu summary').textContent = tab.textContent;
   }
   $('#list-label').textContent = 'Loading…';
 }
@@ -419,11 +422,14 @@ function renderList(complete = true) {
   app.drawnOverview = null;
   if (graph) rows = graphRows(rows, query, filtered, detail);
   const visible = graph ? rows : rows.slice(0, app.visibleCount);
-  $('#memories-page').classList.toggle('empty-profile', complete && !filtered && !hasItems);
+  const retiredOnly = !graph && !filtered && !hasItems && app.hasRetired;
+  $('#memories-page').classList.toggle('empty-profile', complete && !filtered && !hasItems && !retiredOnly);
   const more = rows.length > visible.length || app.nextOffset !== null;
   const unit = skills.length || visible.some(row => row.resource)
     ? (visible.length === 1 ? 'item' : 'items') : (visible.length === 1 ? 'memory' : 'memories');
-  $('#list-label').textContent = `${visible.length}${more ? '+' : ''} ${unit}`;
+  $('#list-label').textContent = !graph && !filtered
+    ? `Recent ${unit === 'memory' || unit === 'memories' ? 'memories' : 'items'} · ${visible.length}${more ? '+' : ''}`
+    : `${visible.length}${more ? '+' : ''} ${unit}`;
   $('#more').hidden = !more;
   const draw = graph && Boolean(rows.length || (!filtered && hasItems));
   $('#map').hidden = $('#map-hint').hidden = !draw;
@@ -464,6 +470,7 @@ function renderList(complete = true) {
       return;
     }
     const blank = more ? empty('No matches yet', 'Load more to check the remaining memories.')
+      : retiredOnly ? empty('No current memories', 'Use Filters to see archived or superseded memories.')
       : filtered ? empty('No matches', 'Try a different search or clear your filters.') : emptyProfile();
     list.replaceChildren(blank);
     if (focusedRow) $('#page-action').focus();
@@ -730,7 +737,8 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
   const isCurrent = () => request === listRequest && app.page === 'memories' && app.profileId === profileId
     && query === $('#search').value.trim() && kind === $('#kind-filter').value && status === $('#status-filter').value
     && automatic === $('#auto-filter').checked;
-  const matches = row => (!kind || row.kind === kind) && (!status || (row.status ?? 'active') === status)
+  const matches = row => (!kind || row.kind === kind) &&
+    (status ? (row.status ?? 'active') === status : graph || !['archived', 'superseded'].includes(row.status))
     && (!automatic || row.synced || isSyncedHistory(row));
   async function memoryPage() {
     const items = [];
@@ -758,18 +766,20 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
     }
     // Sparse filters should never read an entire large profile in one interaction.
     const stop = Math.max(offset + 250, preserveCount && listKey === app.listKey ? app.statusEnd ?? 0 : 0);
+    let hasRetired = append && app.hasRetired;
     do {
-      params.set('limit', sparse ? 50 : Math.min(50, target - items.length));
+      params.set('limit', sparse || hasRetired ? 50 : Math.min(50, target - items.length));
       params.set('offset', offset);
       const page = await api(`${memoriesPath(profileId)}?${params}`);
       for (const item of page.items) {
+        if (item.status === 'archived' || item.status === 'superseded') hasRetired = true;
         if (!matches(item)) continue;
         if (historical && query && !(item.title + ' ' + item.preview).toLowerCase().includes(query.toLowerCase())) continue;
         items.push(item);
       }
       offset = page.nextOffset;
-    } while (isCurrent() && items.length < target && offset !== null && (!sparse || offset < stop));
-    return { items, offset, stop };
+    } while (isCurrent() && items.length < target && offset !== null && offset < stop);
+    return { items, offset, stop, hasRetired };
   }
   const wantSkills = app.skills && !sparse && (!kind || kind === 'Skill');
   // File metadata is supplemental. A slow or unavailable library cannot
@@ -789,7 +799,8 @@ async function refreshList({ append = false, preserveCount = false } = {}) {
   if (append) app.visibleCount += 16;
   else if (!sameList || !preserveCount) app.visibleCount = 16;
   if (memories.status === 'fulfilled') {
-    const { items, offset } = memories.value;
+    const { items, offset, hasRetired } = memories.value;
+    app.hasRetired = hasRetired;
     const rows = append ? [...app.items, ...items] : items;
     app.items = [...new Map(rows.map(row => [row.id, row])).values()];
     app.nextOffset = offset;
@@ -1218,7 +1229,7 @@ function showSkillInstall(profile, { name, version }) {
 $('#export-json').addEventListener('click', () => exportProfile('json'));
 $('#export-markdown').addEventListener('click', () => exportProfile('markdown'));
 $('#json-view').addEventListener('click', () => changeView('json'));
-for (const tab of document.querySelectorAll('.view-switch [data-view]')) {
+for (const tab of document.querySelectorAll('#view-menu [data-view]')) {
   tab.addEventListener('click', () => changeView(tab.dataset.view));
 }
 // The same disclosure behavior for the workspace toolbar and memory actions.

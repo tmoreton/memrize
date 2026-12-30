@@ -7,7 +7,7 @@ You can close the page. The agent finishes setup and verifies a lookup, then rep
 
 A local installation of Codex or Claude Code with writable settings can use the connection across chats and projects on that computer for 30 days. A shell that can only write temporary files can connect for one hour. For [tab sharing or a text snapshot](#chatgpt-desktop-and-text-only-chats), follow the prompt’s alternative for that host. The host may ask for permission to run the installer or use a tool.
 
-Native setup with Node.js 22.13+ and Inbox support preselects **Full access + automatic capture**. This allows memory lookup, saves and edits, plus file and conversation access throughout the shared profile. Choose Codex or Claude Code projects and projectless chats on the same screen. Both sources, all projects and **Include older messages** start selected. Approval enables the Organizer with model extraction for that profile. Finishing setup starts [Inbox sync](history-sync.md#automatic-capture) on the agent’s computer. Open **Agent connections → Capture** to check the results, pause capture or change the scope.
+Native setup with Node.js 22.13+ and Inbox support preselects **Memories + automatic capture**. This allows memory lookup, saves and edits throughout the shared profile. Sharing files and conversations is optional and starts off. Choose Codex or Claude Code projects and projectless chats on the same screen. Both sources, all projects and **Include older messages** start selected. Approval enables the Organizer with model extraction for that profile. Finishing setup starts [Inbox sync](history-sync.md#automatic-capture) on the agent’s computer. Open **Agent connections → Capture** to check the results, pause capture or change the scope.
 
 Choose **Lower access** to connect without file access or history sync. **Look up memories** lets the agent read every memory in the profile. **Look up and save memories** adds new notes. **Look up, save and edit memories** also allows updates. Writable native connections preselect **Auto-save useful memories** across chats. Clear it for saves only on request. Other MCP clients and shared tabs need to call the auto-save tool. Manage settings and revoke connections in **Agent connections**.
 
@@ -15,9 +15,15 @@ Choose **Lower access** to connect without file access or history sync. **Look u
 
 A connection can retrieve older memories already saved in the approved profile. To inspect individual items before importing earlier chats, [review and import history](history.md).
 
+## Manage memories in chat
+
+Ask “Is my memory working?” to check the current connection, or “What do you remember about me?” to summarize recent notes in this profile. See [health and recovery](../public/agents.md#check-or-repair-capture) for the lookup and repair commands.
+
+An agent with edit access can correct a note, archive it when you say “Forget that,” and restore it later. Archived memories stay available by ID and under **Filters → Status → Archived**. Edits keep version history. See [memory commands](../public/agents.md#manage-a-memory-in-chat).
+
 ## Verify the cloud installer
 
-The SHA-256 checksum of `https://memrize.ai/connect.py` is `130c777a29f8c092f09be58697141aba7d90bc901ff740ba7c0125234d8960b5`. Save the download to a file and run `shasum -a 256 FILE` on macOS or `sha256sum FILE` on Linux. Compare the entire digest before running the file. Each self-hosted installer contains its workspace address, so this checksum applies only to the public cloud.
+The SHA-256 checksum of `https://memrize.ai/connect.py` is `9cc069e3844d8919695a0be972ece8751af25fdf775312b8a9fbb897c82640f4`. Save the download to a file and run `shasum -a 256 FILE` on macOS or `sha256sum FILE` on Linux. Compare the entire digest before running the file. Each self-hosted installer contains its workspace address, so this checksum applies only to the public cloud.
 
 You can also review the [installer source](../public/connect.py), the [MCP client it includes](../public/agent_client.py) and the [code that assembles the download](../src/agent-scripts.js).
 
@@ -180,13 +186,13 @@ printf '%s\n' '{"query":"release approvals","project":true,"forPrompt":true}' | 
 
 In Claude, say **Remember this decision: We use pnpm for this project.** In Codex, ask **How should I install dependencies here?** The prompt hook searches the linked profile and supplies relevant notes before the agent answers. Exact repeats reuse the saved decision. If a related note exists, the hook offers to update it or save a separate decision. Editing requires edit permission. To capture a statement without saying “remember,” keep **Auto-save useful memories** selected during setup. Change it later under **Agent connections**. Existing connections keep their saved setting. Run project setup again to update an older helper.
 
-On workspaces with Organizer support, approving auto-save enables model extraction for this profile. This also applies to new MCP connections, project hooks and ChatGPT tabs. They submit short user statements such as “My cat’s name is Juniper” or “I prefer dark mode.” Each new submission can trigger a batch. Filtered Inbox text and relevant saved memories go to Amazon Bedrock. Model charges may apply. Check **Organize** for saves, skipped items and proposals. If the model is unavailable, the batch stays queued until retry or expiry.
+On workspaces with Organizer support, approving auto-save enables model extraction for this profile. This also applies to new MCP connections, project hooks and ChatGPT tabs. They submit short user statements such as “My cat’s name is Juniper” or “I prefer dark mode.” Each new submission can trigger a batch. Filtered Inbox text and relevant saved memories go to Amazon Bedrock. Model charges may apply. Check **Tools → Organize** for saves, skipped items and proposals. If the model is unavailable, the batch stays queued until retry or expiry.
 
 With auto-save enabled and edit access, `auto_save_memory` also accepts short, standalone project statements. Send the user's own words, one statement at a time. Name the project in every update, for example “For Project Atlas, we chose PostgreSQL.” The Organizer checks for repeated facts and suggests changes to existing memories for review.
 
 To resume days later, call `get_context` with `{"projectName":"Atlas"}`. It returns the project note and up to two current, confirmed members, favoring the latest next step and decision. Include `query` to prioritize a topic within that project. A supplied `projectId` still limits access to that specific project. Ask for clarification if a name cannot be resolved. A saved next step records a plan and gives no authority to execute it.
 
-If you enable the [memory organizer](history-sync.md#memory-organizer) on this profile, automatic captures can return `pending` while they wait in the inbox. Only report a completed save when the tool returns `saved`. Explicit saves through `remember` stay immediate. You can inspect suggestions or archive recent additions in **Organize**.
+If you enable the [memory organizer](history-sync.md#memory-organizer) on this profile, automatic captures can return `pending` while they wait in the inbox. Only report a completed save when the tool returns `saved`. Explicit saves through `remember` stay immediate. You can inspect suggestions or archive recent additions in **Tools → Organize**.
 
 In ChatGPT Work, **Look up and auto-save memories** is preselected. Choose a profile and select **Share in this tab** to start, or choose a different access level first. Keep the tab open. Capture happens when ChatGPT calls the site tool, so it can miss a statement. Closing the tab stops sharing and leaves the profile’s queue in place. Text-only chats support pasted snapshots.
 

@@ -391,7 +391,7 @@ test('hosted MCP verifies Cognito and limits each revocable connection to its pr
   });
   assert.equal(lookup.status, 200);
   assert.equal(lookup.data.result.structuredContent.profile.id, tokenGrant.data.connection.profileId);
-  assert.deepEqual(tokenTools.data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', 'get_context', 'list_projects', 'get_project_brief', 'auto_save_memory', 'remember', 'ingest_memory', 'get_save_status', 'edit_memory', 'link_memories', 'supersede_memory']);
+  assert.deepEqual(tokenTools.data.result.tools.map(tool => tool.name), ['search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context', 'get_context', 'list_projects', 'get_project_brief', 'auto_save_memory', 'remember', 'ingest_memory', 'get_save_status', 'edit_memory', 'link_memories', 'supersede_memory', 'manage_memory']);
   assert.equal((await call(`mz_${user.id}.${workConnection.key}`)).status, 403);
   assert.equal((await call(tokenGrant.data.key.replace(user.id, other.id))).status, 403);
   assert.equal((await request(`${path}/${tokenGrant.data.connection.id}`, { browser, method: 'DELETE' })).status, 204);

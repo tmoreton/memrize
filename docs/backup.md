@@ -1,6 +1,6 @@
 # Back up and restore a profile
 
-Use **Import / export → Backup / restore** in the Memories view. You can move a profile between a local workspace and the hosted workspace, or keep a copy for recovery.
+Use **Tools → Backup / restore** in the Memories view. You can move a profile between a local workspace and the hosted workspace, or keep a copy for recovery.
 
 ## Download
 

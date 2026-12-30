@@ -566,6 +566,10 @@ export class DynamoStore {
     return keys.map(key => visibleMemory(rows.get(key), true)).filter(Boolean);
   }
 
+  memoryCheck(profileId, row) {
+    return { ConditionCheck: { TableName: this.table, Key: this.key(memoryKey(profileId, row.id)), ...revisionCheck(row) } };
+  }
+
   graphWrite(profileId, row) {
     const check = revisionCheck(row);
     return { Update: { TableName: this.table, Key: this.key(memoryKey(profileId, row.id)), ...check,

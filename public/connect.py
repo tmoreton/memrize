@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
+import plistlib
 from pathlib import Path
 import re
 import secrets
@@ -274,7 +275,7 @@ def history_helper(root):
     for name, source in HISTORY_MODULES.items():
         atomic_write(root / name, source.encode())
     save(root / "package.json", {"type": "module"})
-    return [node, str(root / "scripts" / "native-sync.mjs")]
+    return [str(Path(node).absolute()), str(root / "scripts" / "native-sync.mjs")]
 
 
 def prepare_history(state, cwd):
@@ -295,6 +296,71 @@ def prepare_history(state, cwd):
     print("Inbox sync is unavailable. Check Node.js 22.13 or later. You can still approve memory access.")
 
 
+def login_item(root):
+    """One per-user sign-in item. Its only argument is a local launcher, never a credential."""
+    label = "ai.memrize.capture." + root.name
+    argv = [sys.executable, "-I", str(root.resolve() / "startup.py"), "--resume-capture"]
+    if sys.platform == "darwin":
+        path = Path.home() / "Library" / "LaunchAgents" / (label + ".plist")
+        return path, plistlib.dumps(dict(Label=label, ProgramArguments=argv, RunAtLoad=True)), None
+    if sys.platform == "linux" and Path("/run/systemd/system").is_dir():
+        config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        if not config.is_absolute() or any(not arg.isprintable() for arg in argv):
+            return None
+        path = config / "systemd" / "user" / (label + ".service")
+        command = " ".join(json.dumps(arg, ensure_ascii=False).replace("%", "%%").replace("$", "$$") for arg in argv)
+        unit = "[Unit]\nDescription=Memrize capture\n[Service]\nExecStart=" + command + "\n[Install]\nWantedBy=default.target\n"
+        return path, unit.encode(), path.parent / "default.target.wants" / path.name
+
+
+def configure_login(root, node, homes):
+    item = login_item(root)
+    if not item:
+        return False
+    path, data, link = item
+    if path.is_symlink() or (path.exists() and path.read_bytes() != data):
+        return False
+    if link and os.path.lexists(link) and (not link.is_symlink() or link.readlink() != path):
+        return False
+    save(root / "startup.json", dict(node=node, homes=homes))
+    atomic_write(root / "startup.py", Path(__file__).read_bytes())
+    atomic_write(path, data)
+    if link and not link.is_symlink():
+        link.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        link.symlink_to(path)
+    return True
+
+
+def resume_capture():
+    root = Path(__file__).resolve().parent
+    if root.parent != (Path.home() / ".memrize" / "history-sync").resolve() or not re.fullmatch(r"[a-f0-9-]{36}", root.name):
+        return
+    with (root / "watch.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        path = root / "connection.json"
+        config = read_json(path, {})
+        if config.get("loginInstalled") and config.get("expiresAt", 0) > time.time() * 1000:
+            startup = read_json(root / "startup.json", {})
+            env = dict(os.environ, **startup["homes"])
+            # The helper rechecks the server grant, scope and pause before each scan.
+            result = subprocess.run([startup["node"], str(root / "scripts/native-sync.mjs"), "--login", str(path)],
+                                    cwd=root, env=env, pass_fds=(lock.fileno(),), stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if result.returncode not in (0, 3):
+                return
+        # Remove only our own unchanged registration after expiry or revocation.
+        item = login_item(root)
+        if item:
+            entry, data, link = item
+            if entry.is_file() and not entry.is_symlink() and entry.read_bytes() == data:
+                if link and link.is_symlink() and link.readlink() == entry:
+                    link.unlink()
+                entry.unlink()
+
+
 def start_history(state, result):
     if not result["access"].get("managedCapture"):
         return
@@ -307,11 +373,18 @@ def start_history(state, result):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             print("Inbox sync is already running. Manage capture in Agent connections.")
+            if result["access"].get("capture", {}).get("updateAvailable"):
+                print("An older helper is still running. Run the repair command after restarting your computer.")
             return
         command = history_helper(root)
+        login = False
+        if result["access"].get("capture", {}).get("resumeAtLogin"):
+            with contextlib.suppress(OSError, ValueError):
+                login = configure_login(root, command[0], state["historyHomes"])
+            print("Capture will resume at sign-in." if login else "Sign-in startup unavailable. Resume capture after restarting.")
         path = root / "connection.json"
         save(path, dict(url=ORIGIN + "/mcp", token=state["token"], salt=state["salt"],
-                        id=state["id"], profileId=result["profile"]["id"], expiresAt=result["access"]["expiresAt"]))
+                        id=state["id"], profileId=result["profile"]["id"], loginInstalled=login, expiresAt=result["access"]["expiresAt"]))
         # Inheriting the lock prevents duplicate watchers on continuation
         # retries. Never put credentials or session contents in argv or logs.
         process = subprocess.Popen(command + ["--watch", str(path)], cwd=root, start_new_session=True,
@@ -322,6 +395,29 @@ def start_history(state, result):
         if process.poll() is not None:
             raise RuntimeError("Inbox sync could not start. Check access and rerun this continuation.")
     print("Started the Inbox sync helper. Check activity or pause capture in Agent connections.")
+
+
+def repair_capture(agent, server):
+    if agent not in ("codex", "claude") or not re.fullmatch("memory-[a-f0-9]{16}", server):
+        raise RuntimeError("Choose the existing native MCP server name.")
+    devices = Path.home() / ".memrize" / "devices"
+    found = []
+    for path in devices.glob("request-*.json"):
+        request = path.stem[8:]
+        if re.fullmatch("[a-f0-9-]{36}", request) and "memory-" + request.replace("-", "")[:16] == server:
+            state = read_json(path, {})
+            if (state.get("id") == request and state.get("workspace") == ORIGIN and state.get("installed")
+                    and state.get("options", {}).get("client") == agent and not state.get("replacedBy")):
+                found.append(state)
+    if len(found) != 1:
+        raise RuntimeError("No unique installation matched. Check this agent's connection.")
+    state = found[0]
+    access = verified_access(state, state["options"])
+    if not access["access"].get("managedCapture"):
+        raise RuntimeError("This connection does not have capture approval.")
+    if access["access"].get("capture", {}).get("state") in ("paused", "files_off", "organizer_off"):
+        raise RuntimeError("Capture is disabled for this connection.")
+    start_history(state, access)
 
 
 def setup_agent(options, cwd, args):
@@ -646,6 +742,12 @@ def session_action(argv):
 
 if __name__ == "__main__":
     os.umask(0o077)
+    if sys.argv[1:] == ["--resume-capture"]:
+        try:
+            resume_capture()
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            sys.exit(1)
+        sys.exit(0)
     if sys.argv[1:2] in (["finish"], ["tools"], ["call"], ["close"], ["test-preference"]):
         try:
             session_action(sys.argv[1:])
@@ -660,11 +762,20 @@ if __name__ == "__main__":
     parser.add_argument("--access", choices=["read", "write", "edit"])
     parser.add_argument("--begin", action="store_true", help="Print the approval URL and resume command, then exit")
     parser.add_argument("--resume", metavar="REQUEST_ID", help="Finish the specific native approval printed by --begin")
+    parser.add_argument("--repair-capture", metavar="SERVER", help="Restart an existing approved helper without a new connection")
     parser.add_argument("--wait", action="store_true", help="Keep polling the same approval when resuming")
     parser.add_argument("--no-browser", action="store_true", help="Print the link without opening the system browser")
     parser.add_argument("--test-preference", action="store_true", help="Save and recall one user-supplied preference from stdin on an installed request")
     parser.add_argument("--session", action="store_true", help="Use a one-hour private helper without changing native settings")
     args = parser.parse_args()
+    if args.repair_capture:
+        if len(sys.argv) != 4:
+            parser.error("Use the native client and --repair-capture SERVER alone.")
+        try:
+            repair_capture(args.agent, args.repair_capture)
+        except (ValueError, OSError, RuntimeError, KeyError, subprocess.SubprocessError):
+            sys.exit("Could not resume capture. Check the installed connection and its expiry.")
+        sys.exit(0)
     if args.test_preference and not args.resume:
         parser.error("Use --test-preference with the installed request’s --resume command.")
     if args.agent == "agent" and not args.session:

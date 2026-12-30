@@ -54,7 +54,7 @@ else:
 `, { mode: 0o700 });
   async function run(args, onApproval, { input = '', env = {}, file = bootstrap } = {}) {
     const child = spawn('python3', ['-I', file, ...options, ...args], {
-      env: { ...process.env, HOME: dir, CODEX_HOME: join(dir, '.codex'), CLAUDE_CONFIG_DIR: dir,
+      env: { ...process.env, HOME: dir, XDG_CONFIG_HOME: join(dir, '.config'), CODEX_HOME: join(dir, '.codex'), CLAUDE_CONFIG_DIR: dir,
         PATH: dir + ':' + process.env.PATH, BROWSER: '/usr/bin/true %s', ...env },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -307,7 +307,7 @@ for line in sys.stdin:
     print(json.dumps({"id": request["id"], "result": result}), flush=True)
 `, { mode: 0o700 });
   await writeFile(join(dir, 'node'), `#!/bin/sh
-if [ "$2" = "--watch" ]; then echo $$ >> "$HOME/watchers"; fi
+if [ "$2" = "--watch" ] || [ "$2" = "--login" ]; then echo $$ >> "$HOME/watchers"; fi
 exec "${process.execPath}" "$@"
 `, { mode: 0o700 });
   const sent = [];
@@ -349,26 +349,41 @@ exec "${process.execPath}" "$@"
   await assert.rejects(stat(join(dir, 'watchers')), { code: 'ENOENT' });
   const scope = allThreads();
   scope.Codex.projects = [parsed.projects.find(p => p.name === 'Orchard').id];
-  const capture = { scope, projects: parsed.projects, includeExisting: true, model: true, files: true, organizer: true };
+  const capture = { scope, projects: parsed.projects, includeExisting: true, model: true, files: false, organizer: true, resumeAtLogin: true };
   await approve(request, user, 'edit', true, capture);
   const args = ['--access', 'edit', '--resume', request.id];
   const pids = async () => (await readFile(join(dir, 'watchers'), 'utf8')).trim().split('\n').map(Number);
   const root = join(dir, '.memrize', 'history-sync', request.id);
+  const repair = ['--repair-capture', 'memory-' + request.id.replaceAll('-', '').slice(0, 16)];
+  const supportsLogin = process.platform === 'darwin' || process.platform === 'linux' && await stat('/run/systemd/system').then(s => s.isDirectory(), () => false);
+  const label = 'ai.memrize.capture.' + request.id;
+  const entry = process.platform === 'darwin' ? join(dir, 'Library/LaunchAgents', label + '.plist')
+    : join(dir, '.config/systemd/user', label + '.service');
+  const start = () => spawn('python3', ['-I', join(root, 'startup.py'), '--resume-capture'],
+    { stdio: 'ignore', env: { HOME: dir, PATH: process.env.PATH, XDG_CONFIG_HOME: join(dir, '.config') } });
   try {
     // A different shell resumes approval. It must use the same history
     // roots that supplied the project picker.
     const result = await run(args, undefined, { env: { CLAUDE_CONFIG_DIR: join(dir, 'elsewhere') } });
     assert.equal(result.code, 0, result.error);
     assert.match(result.output, /Started the Inbox sync helper/u);
-    assert.match(result.output, /Files and conversations on/u);
+    assert.match(result.output, /Files and conversations off/u);
     for (let i = 0; i < 80 && !sent.length; i++) await delay(50);
     assert.deepEqual(sent.sort(), ['I prefer dark mode.', 'I prefer short answers.', 'I use Neovim.']);
     const { report } = await ownerCapture(store, user.id, user.profile.id, request.id);
+    assert.equal(report.loginInstalled, supportsLogin);
+    if (supportsLogin) {
+      const item = await readFile(entry, 'utf8');
+      assert.match(item, /startup\.py/u);
+      assert.doesNotMatch(item, /connection\.json|token|Bearer|\.codex|projects/iu);
+      assert.deepEqual(await once(start(), 'close'), [0, null]);
+    }
     assert.deepEqual([report.queued, report.withheld, report.excluded, report.ignored], [3, 1, 1, 3]);
     assert.equal((await organizer(store, user.profile.id)).lastRun.added, 3);
     assert.equal((await stat(join(root, 'connection.json'))).mode & 0o777, 0o600);
     assert.doesNotMatch(await readFile(join(root, 'checkpoint.json'), 'utf8'), /I prefer|password|\/example/u);
     assert.match((await run(args)).output, /already running/u);
+    assert.match((await run(repair)).output, /already running/u);
     assert.equal((await pids()).length, 1);
   } finally {
     for (const pid of await pids().catch(() => [])) {
@@ -388,6 +403,7 @@ exec "${process.execPath}" "$@"
   await tick();
   assert.deepEqual(sent.slice(3), ['I prefer single quotes.']);
   const paused = await settings({ revision: (await settings()).revision, scope, paused: true });
+  assert.notEqual((await run(repair)).code, 0);
   await appendFile(join(codex, 'first.jsonl'), current('I use a folding desk.'));
   await tick();
   assert.equal(sent.length, 4);
@@ -398,4 +414,27 @@ exec "${process.execPath}" "$@"
   await tick();
   assert.deepEqual(sent.slice(4), ['I use a standing desk.']);
   assert.ok((await settings()).projects.some(p => p.name === 'New'));
+  await writeFile(join(root, 'checkpoint.json'), '{');
+  await tick();
+  assert.equal(sent.length, 5);
+  assert.ok(JSON.parse(await readFile(join(root, 'checkpoint.json'), 'utf8')).revision);
+  if (supportsLogin) {
+    await appendFile(join(codex, 'new.jsonl'), current('I prefer blue chairs.'));
+    const login = start();
+    const closed = once(login, 'close');
+    try {
+      for (let i = 0; i < 100 && sent.length < 6; i++) await delay(50);
+      assert.deepEqual(sent.slice(5), ['I prefer blue chairs.']);
+      assert.equal((await pids()).length, 2);
+    } finally {
+      const latest = (await pids())[1];
+      if (latest) process.kill(latest);
+      else login.kill();
+      await closed;
+    }
+    store.revokeGrant(user.id, request.id);
+    assert.deepEqual(await once(start(), 'close'), [0, null]);
+    await assert.rejects(stat(entry), { code: 'ENOENT' });
+    assert.notEqual((await run(repair)).code, 0);
+  }
 });

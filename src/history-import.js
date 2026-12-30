@@ -133,7 +133,7 @@ export async function historyImport(store, profile, input, grant) {
     if (!result.ok) throw new FileError(result.error, result.code);
     return { added: result.unchanged ? 0 : 1 };
   }
-  if (grant) requireAccess(await fileAccess(store, grant));
+  if (grant && !grant.managedCapture) requireAccess(await fileAccess(store, grant));
   if (op.action === 'inbox') {
     requireAccess(grant);
     return stageSync(store, scope, op, grant);

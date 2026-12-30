@@ -1,6 +1,6 @@
 # Bring earlier conversations into Memrize
 
-Choose the destination profile, then open **Import / export → AI history**. Start with a dedicated profile if you want to review imported material before connecting any agents. An agent can search notes in its approved profile regardless of when you saved them. File and conversation access is a separate setting.
+Choose the destination profile, then open **Tools → AI history**. Start with a dedicated profile if you want to review imported material before connecting any agents. An agent can search notes in its approved profile regardless of when you saved them. File and conversation access is a separate setting.
 
 ## Choose inputs
 
@@ -36,7 +36,7 @@ With the [memory organizer](history-sync.md#memory-organizer) enabled, **Graph**
 
 **Highlights** is the default when the organizer is off. Use its topic menu to focus on current memories and skills. Only confirmed links appear here. **All items** also shows files, conversations, retired notes and older captures. Searches and filters look beyond the grouped views.
 
-For earlier automatic captures, open **Organize → Memory health → Temporary or unclear**. This queue checks active, unedited sync excerpts without confirmed memory links. Archiving a note removes it from ordinary agent recall and keeps its source history. To restore it, filter by Archived and change its status to Active. Choose **Edit** to give a memory a custom title.
+For earlier automatic captures, open **Tools → Organize → Memory health → Temporary or unclear**. This queue checks active, unedited sync excerpts without confirmed memory links. Archiving a note removes it from ordinary agent recall and keeps its source history. To restore it, filter by Archived and change its status to Active. Choose **Edit** to give a memory a custom title.
 
 ## Review queues
 
@@ -60,4 +60,4 @@ A message over 8,000 characters is split. A long thread continues in another con
 
 Connect Claude Code and Codex to the same profile and ask the receiving agent to search for a specific saved decision. Enable **Files → Access & retention** for each connection that needs to search messages or files. This shares context through Memrize. The original chat providers' accounts and native memory settings stay unchanged.
 
-Full native approval starts [automatic capture](history-sync.md#automatic-capture) of older and new messages after setup finishes. Control it in **Agent connections → Capture**. For a separate command-line watcher, open **AI history → Continuous sync**. Run **Preview in Terminal** and check your paths before expanding **Start continuous sync**. The helper only transfers eligible items while it runs. **Review offline or use a local model** creates a one-time review file. [Local AI suggestions](history-sync.md#local-review-with-optional-ollama) require a separate command.
+Approving native capture starts [automatic capture](history-sync.md#automatic-capture) of older and new messages after setup finishes. Control it in **Agent connections → Capture**. For a separate command-line watcher, open **AI history → Continuous sync**. Run **Preview in Terminal** and check your paths before expanding **Start continuous sync**. The helper only transfers eligible items while it runs. **Review offline or use a local model** creates a one-time review file. [Local AI suggestions](history-sync.md#local-review-with-optional-ollama) require a separate command.
