@@ -27,6 +27,7 @@
             <li><a href="#workspace">Local or hosted?</a></li>
             <li><a href="#connect">Connect an agent</a></li>
             <li><a href="#manual">Other MCP clients</a></li>
+            <li><a href="#kiro-crew">Kiro Crew</a></li>
             <li><a href="#tools">Tools and permissions</a></li>
             <li><a href="#verify">Verify a lookup</a></li>
           </ul>
@@ -59,6 +60,15 @@
             <li>Use your client’s private credential settings for the <strong>Authorization header</strong>. The value already includes <code>Bearer</code> and a space. Keep it out of chat, logs and repositories.</li>
           </ol>
           <p>The connection lasts 30 days. If you lose the credential or share it by mistake, go to <strong>Agent connections → Manage → Revoke</strong> and create a new one.</p>
+        </section>
+        <section class="guide-section">
+          <h2 id="kiro-crew" tabindex="-1">Add Memrize to Kiro Crew</h2>
+          <p>On macOS or Linux, Kiro Crew 0.17.1 can use a private member’s own memory alongside notes from one memrize.ai profile. This app reads relevant notes at chat startup and during <code>memory_recall</code>. It cannot write memories or import chats.</p>
+          <ol>
+            <li><a href="https://memrize.ai/download/memrize-kiro-crew.zip" download>Download the Kiro Crew app</a>, unzip it and install the <code>memrize</code> folder from Crew’s Library.</li>
+            <li>Create a dedicated <strong>Background service</strong> connection with <strong>Look up memories</strong> access. Save the private connection file and copy the <strong>Profile ID for setup</strong>. Follow the <a href="https://github.com/tmoreton/memrize/blob/main/integrations/kiro-crew/README.md">binding instructions</a> to connect one named store, member and profile.</li>
+            <li>Choose <strong>Augment</strong> and approve remote access in Crew. This lets Crew send the beginning of eligible messages and queries to memrize.ai. Start a new chat to check recall.</li>
+          </ol>
         </section>
         <section class="guide-section">
           <h2 id="tools" tabindex="-1">Which MCP tools can my agent use?</h2>

@@ -3,6 +3,10 @@ set -eu
 project=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 destination=$(CDPATH='' cd -- "$(dirname -- "${1:?Provide a new ZIP path}")" && pwd)/$(basename -- "$1")
 [ ! -e "$destination" ] || { echo 'Choose a new archive path.' >&2; exit 1; }
+if [ -n "${2:-}" ]; then
+  crew_zip=$(CDPATH='' cd -- "$(dirname -- "$2")" && pwd)/$(basename -- "$2")
+  [ ! -e "$crew_zip" ] && [ "$crew_zip" != "$destination" ] || { echo 'Choose a new Crew archive path.' >&2; exit 1; }
+fi
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 folder="$stage/memeriz"
@@ -24,4 +28,16 @@ cp public/handoff-demo.mp4 public/handoff-poster.jpg public/email-wordmark.png p
 cp scripts/*.sh scripts/*.mjs "$folder/scripts/"
 cp infra/*.yaml "$folder/infra/"
 cp test/*.js "$folder/test/"
+# Never copy installed.json, private bindings or other files from a Crew home.
+kit=integrations/kiro-crew
+mkdir -p "$folder/$kit/app" "$folder/$kit/tests"
+cp "$kit/.gitignore" "$kit/README.md" "$kit/BENCHMARK.md" "$folder/$kit/"
+cp "$kit/tests/verify.py" "$kit/tests/fixture.mjs" "$folder/$kit/tests/"
+cp "$kit/app/app.json" "$kit/app/server.py" "$kit/app/memrize.py" "$kit/app/bindings.py" "$folder/$kit/app/"
+if [ -n "${2:-}" ]; then
+  mkdir "$stage/memrize"
+  cp "$folder/$kit/app/"* "$folder/LICENSE" "$stage/memrize/"
+  chmod 644 "$stage/memrize/"*
+  (cd "$stage" && zip -q -X "$crew_zip" memrize/*)
+fi
 (cd "$stage" && zip -q -r "$destination" memeriz)

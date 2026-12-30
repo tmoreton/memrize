@@ -472,19 +472,19 @@ export function createApp(defaultStore, { hosted } = {}) {
       if (accountHeadings.has(path) || ['/app', '/connect', '/chatgpt', '/email-link'].includes(path) || (!hosted && path === '/')) {
         response.setHeader('X-Robots-Tag', 'noindex');
       }
-      if (method === 'GET') {
-        if (path === '/skill.py' || ((!hosted || hosted.remote) && ['/connect.py', '/project.py'].includes(path))) {
-          response.setHeader('Content-Type', 'text/plain; charset=utf-8');
-          return response.end(await agentScript(path.slice(1), origin));
-        }
-        if (hosted && path === '/download/memeriz.zip') {
-          const body = await readFile(new URL('memeriz.zip', root));
-          response.setHeader('Content-Type', 'application/zip');
-          response.setHeader('Content-Disposition', 'attachment; filename="memeriz.zip"');
-          return response.end(body);
-        }
+      if (method === 'GET' && (path === '/skill.py' || ((!hosted || hosted.remote) && ['/connect.py', '/project.py'].includes(path)))) {
+        response.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        return response.end(await agentScript(path.slice(1), origin));
       }
       if (method === 'GET' || method === 'HEAD') {
+        if (hosted && ['/download/memeriz.zip', '/download/memrize-kiro-crew.zip'].includes(path)) {
+          const filename = parts.at(-1);
+          const body = await readFile(new URL(filename, root));
+          response.setHeader('Content-Type', 'application/zip');
+          response.setHeader('Content-Disposition', 'attachment; filename="' + filename + '"');
+          response.setHeader('Content-Length', body.length);
+          return response.end(method === 'HEAD' ? undefined : body);
+        }
         const asset = assets.get(!hosted && path === '/' ? '/app' : path);
         if (asset && (!hosted || path !== '/app')) {
           if (hosted?.origin === siteOrigin && hosted.publicSignup && publicAssets.has(path)) {

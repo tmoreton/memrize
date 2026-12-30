@@ -1,0 +1,26 @@
+{
+  "name": "memrize",
+  "displayName": "Memrize",
+  "version": "0.1.0",
+  "minKiroCrewVersion": "0.17.1",
+  "description": "Add read-only context and search from a bound Memrize profile to a Crew member’s own memory.",
+  "author": "Memrize",
+  "platform": { "os": ["macos", "linux"] },
+  "backend": {
+    "type": "python",
+    "entryPoint": "server.py",
+    "port": "auto",
+    "healthCheck": "/health"
+  },
+  "credentialMasks": ["private/"],
+  "contributes": {
+    "memoryProviders": [
+      {
+        "id": "recall",
+        "displayName": "Memrize",
+        "description": "Augment only. Sends a bounded query to memrize.ai for an explicitly bound member and store. No writes or transcript ingestion.",
+        "route": "/memory"
+      }
+    ]
+  }
+}

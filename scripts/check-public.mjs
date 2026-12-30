@@ -194,6 +194,17 @@ assert.deepEqual(await privateGrant.json(), { error: 'invalid_client' });
 const metadata = await (await check('/.well-known/oauth-protected-resource/mcp', 200)).json();
 assert.equal(metadata.resource, origin + '/mcp');
 const source = Buffer.from(await (await check('/download/memeriz.zip', 200)).arrayBuffer());
+if (process.env.MEMRIZE_EXPECTED_CREW_SHA256 !== undefined) {
+  const path = '/download/memrize-kiro-crew.zip';
+  assert.ok(publicPages.get('/integrations/mcp').includes(path));
+  const crew = await check(path, 200);
+  assert.equal(crew.headers.get('content-type'), 'application/zip');
+  assert.equal(crew.headers.get('content-disposition'), 'attachment; filename="memrize-kiro-crew.zip"');
+  const bytes = Buffer.from(await crew.arrayBuffer());
+  assert.equal(bytes.readUInt32LE(0), 0x04034b50);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), process.env.MEMRIZE_EXPECTED_CREW_SHA256,
+    'Live Kiro Crew download differs from the packaged release');
+}
 if (process.env.MEMRIZE_EXPECTED_SOURCE_SHA256 !== undefined) {
   const helperDigest = text => createHash('sha256').update(text).digest('hex');
   assert.equal(helperDigest(installer), helperDigest(await agentScript('connect.py', origin)),

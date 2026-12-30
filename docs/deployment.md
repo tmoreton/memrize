@@ -17,7 +17,7 @@ Open [Actions → Deploy to AWS](https://github.com/tmoreton/memrize/actions/wor
 
 1. GitHub runs the local tests and both Docker checks, then packages the tested commit on a separate runner without AWS credentials.
 2. The production job rejects stale commits, obtains temporary AWS credentials and verifies the current deployment. It uploads a checksum-verified ZIP and updates only `ReleaseKey` in the existing `Memeriz` stack in `us-east-2`. It reuses the deployed template and retains all other parameters, including masked settings.
-3. Check that **verify** passes. The workflow verifies the Lambda code hashes for `Workspace`, `SignInMessage` and, when enabled, `ConsolidationWorker`. A runner without AWS credentials then checks public pages, sign-in screens, private route access controls and the live source ZIP.
+3. Check that **verify** passes. The workflow verifies the Lambda code hashes for `Workspace`, `SignInMessage` and, when enabled, `ConsolidationWorker`. A runner without AWS credentials then checks public pages, sign-in screens, private route access controls and the hashes of the live source and [Kiro Crew](../integrations/kiro-crew/README.md) ZIPs.
 
 If the stack update fails, check CloudFormation events and wait for rollback to finish. A failed public check after a successful update leaves the new code live. To revert an application change, revert it on `main` and start a fresh deployment. For template changes, migrations or changes to sign-in settings, plan a separate administrator release.
 

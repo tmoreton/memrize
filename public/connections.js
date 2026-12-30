@@ -242,7 +242,10 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
       extra: app.profiles.some(p => p.id !== connection.profileId) ? [next] : [],
       controls: [element('strong', {}, connection.label), element('p', {}, scope.join(' · ')),
         element('p', { class: 'muted' }, 'Connection ending in ' + connection.id.slice(-8) + '. Check the same ending on your downloaded file.'),
-        save, element('p', { class: 'muted' },
+        save,
+        ...(profile ? [element('details', { class: 'setup-details' }, element('summary', {}, 'Profile ID for setup'),
+          element('div', {}, copyField('Profile ID', profile.id)))] : []),
+        element('p', { class: 'muted' },
         'The service requests one-hour access tokens. Access ends after 30 days without renewal or when you revoke this connection.')] });
   }
 

@@ -25,7 +25,7 @@ cp "$project/public/agents.md" "$project/public/memory-benchmark.json" "$project
 cp "$project/public/orchard-claude-code.jsonl" "$project/public/orchard-codex.jsonl" "$staging/public/"
 cp "$project"/public/*.py "$staging/public/"
 cp "$project/public/handoff-demo.mp4" "$project/public/handoff-poster.jpg" "$project/public/email-wordmark.png" "$project/public/recall-receipt.png" "$project/public/social-preview.png" "$project/public/favicon.ico" "$staging/public/"
-sh "$project/scripts/package-source.sh" "$staging/public/memeriz.zip"
+sh "$project/scripts/package-source.sh" "$staging/public/memeriz.zip" "$staging/public/memrize-kiro-crew.zip"
 
 (
   cd "$staging"

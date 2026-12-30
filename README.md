@@ -33,6 +33,8 @@ For [Cursor or VS Code](https://memrize.ai/integrations/cursor-vscode) and [othe
 
 Open **Agent connections → Capture** to see saved, skipped and pending items, pause or resume, or change the scope. Use **Manage** to change file access, check expiration or revoke a connection.
 
+**Kiro Crew** can add read-only Memrize context and recall alongside a member’s own memory. [Download the app](https://memrize.ai/download/memrize-kiro-crew.zip) and [bind a private store to one hosted profile](integrations/kiro-crew/README.md). The Crew owner controls remote access.
+
 To try a handoff, paste this into Claude Code or Codex.
 
 > Help me hand off a memory using https://memrize.ai/guides/share-memory-claude-code-codex#start-in-your-agent. If setup is needed, follow https://memrize.ai/agents.md and wait for my approval. Ask which note to share and give me the handoff prompt.

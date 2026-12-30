@@ -216,6 +216,10 @@ test('public search pages are discoverable on the official host and keep session
       assert.ok(guides.some(guide => guide !== path && page.body.includes('href="' + guide + '"')), path);
     } else if (path === '/integrations') {
       for (const route of integrations) assert.ok(page.body.includes('href="' + route + '"'), route);
+      assert.ok(page.body.includes('href="/integrations/mcp#kiro-crew"'));
+    } else if (path === '/integrations/mcp') {
+      assert.ok(page.body.includes('id="kiro-crew"'));
+      assert.ok(page.body.includes('href="' + official + '/download/memrize-kiro-crew.zip" download'));
     }
     const head = await get(path, { method: 'HEAD' });
     assert.equal(head.statusCode, 200, path);
