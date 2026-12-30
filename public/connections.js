@@ -65,6 +65,8 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     actions.append(manage);
     row.append(panel);
 
+    if (active) controls.append(button('Open profile', () => changeProfile(profileId), 'secondary',
+      { 'aria-label': 'Open profile ' + profileName + ' for ' + label }));
     if (active && app.files) controls.append(button('File access', () => files.settings(profileId, id)));
     if (active && connection.managedCapture) {
       actions.prepend(button('Capture', () => manageCapture(profileId, id), 'secondary', { 'aria-haspopup': 'dialog' }));
@@ -205,12 +207,22 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
   }
 
   function showServiceSetup({ connection, key, setup }) {
+    const profile = app.profiles.find(p => p.id === connection.profileId);
+    const scope = [profile?.name ?? 'Profile unavailable', permissions[connection.permission],
+      ...(connection.permission !== 'read' ? [connection.autoSave ? 'Auto-save on' : 'Auto-save off'] : [])];
+    const filename = 'memrize-' + connection.id + '.json';
+    const next = button('Connect another profile', () => connectionForm(false, 'service', connection.profileId));
+    next.disabled = true;
     const save = button('Save private connection file', () => {
-      downloadJSON('memrize-' + connection.id + '.json', { ...setup, credential: key });
+      downloadJSON(filename, { ...setup, credential: key });
+      next.disabled = false;
     }, 'primary');
     dialog({ title: 'Connect your service',
       description: 'Import this file into your service’s secure settings. It contains a private credential and is available only here. Keep it out of chats and source control.',
-      controls: [save, element('p', { class: 'muted' },
+      extra: app.profiles.some(p => p.id !== connection.profileId) ? [next] : [],
+      controls: [element('strong', {}, connection.label), element('p', {}, scope.join(' · ')),
+        element('p', { class: 'muted' }, 'Connection ending in ' + connection.id.slice(-8) + '. Check the same ending on your downloaded file.'),
+        save, element('p', { class: 'muted' },
         'The service requests one-hour access tokens. Access ends after 30 days without renewal or when you revoke this connection.')] });
   }
 
@@ -386,18 +398,23 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
   }
 
   // Older hosted workspaces without approval receipts still pair an existing dashboard grant.
-  function connectionForm(first = false, method) {
+  function connectionForm(first = false, method, previousProfile) {
     const types = [['project', 'Coding project · Codex or Claude Code'], ['chatgpt', 'ChatGPT desktop'],
       ...(app.directSetup ? agents.slice(2) : agents)];
     if (app.remote) types.push(['service', 'Background service · automatic renewal']);
     const picker = select('client', types, method);
-    const profile = select('profileId', profileOptions(), app.profileId);
+    const profile = select('profileId', previousProfile
+      ? [['', 'Choose another profile'], ...profileOptions().filter(([id]) => id !== previousProfile)]
+      : profileOptions(), previousProfile ? '' : app.profileId);
     const profileField = field('Profile', profile);
     const label = input('label', '', { maxlength: '60', placeholder: 'e.g. Work laptop' });
     label.required = false;
     const name = element('details', { class: 'setup-details' }, element('summary', {}, 'Name this connection'),
       element('div', {}, field('Connection name (optional)', label)));
     const permission = permissionField('Permission', 'permission', 'autoSave');
+    // A different service profile always gets a fresh review of its access.
+    const serviceAccess = () => permissionField('Permission', 'permission', 'autoSave',
+      { initial: 'read', automatic: false });
     const hint = element('p', { class: 'muted', 'aria-live': 'polite' });
     const instructions = element('div', { class: 'setup-content' });
     const fields = [method ? picker : field('Agent', picker), profileField, hint, instructions];
@@ -436,7 +453,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
         if (first) controls[0].append(skip);
         instructions.replaceChildren(...controls);
       } else {
-        instructions.replaceChildren(permission, name);
+        instructions.replaceChildren(picker.value === 'service' ? serviceAccess() : permission, name);
         if (first) instructions.append(element('div', { class: 'onboarding-actions' }, submit, skip));
       }
       if (!first) {
@@ -445,7 +462,10 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
       }
     }
     picker.addEventListener('change', update);
-    profile.addEventListener('change', () => { if (picker.value === 'project') update(); });
+    profile.addEventListener('change', () => {
+      if (picker.value === 'service') label.value = '';
+      if (picker.value === 'project' || picker.value === 'service') update();
+    });
     update();
   }
 
@@ -485,7 +505,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     } catch (error) { notice(error.message, true); }
   }
 
-  function permissionField(label, name, captureName, { access, initial, allowDisconnect = false } = {}) {
+  function permissionField(label, name, captureName, { access, initial, allowDisconnect = false, automatic = true } = {}) {
     const levels = Object.entries(permissions);
     const choices = access ? levels.slice(0, levels.findIndex(([value]) => value === access) + 1) : levels;
     if (allowDisconnect) choices.push(['off', 'Leave disconnected']);
@@ -493,7 +513,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     const capture = element('input', { name: captureName, type: 'checkbox' });
     const choice = element('label', { class: 'capture-choice' }, capture, 'Auto-save useful memories from short facts and preferences');
     const disclosure = app.capture && !allowDisconnect && element('p', { class: 'muted' }, modelDisclosure(app.captureModel));
-    let preferred = true;
+    let preferred = automatic;
     capture.addEventListener('change', () => { preferred = capture.checked; updateCapture(); });
     function updateCapture() {
       capture.disabled = !['write', 'edit'].includes(permission.value);
