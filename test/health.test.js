@@ -259,12 +259,13 @@ test('local and hosted history rotate at the same bound and distinguish sample s
     assert.equal(events.length, historyLimit);
     assert.deepEqual(events.map(row => row.memoryId), ids.slice(2).reverse());
     assert.deepEqual((await readHistory(db, other.id)).events, []);
-    await db.recordRead(grant.id, work.id, null, ids[0], [ids[0]]);
+    await recordResults(db, grant.id, work.id, [{ id: ids[0], version: 1 }], ids[0]);
     const connections = [{ id: grant.id }, { id: randomUUID() }];
     await attachReceipts(db, work.id, connections, ids[0]);
     assert.equal(connections[0].openReceipt, 0);
     assert.equal(connections[0].sampleReceipt, ids.length + 1);
     assert.equal(connections[1].sampleReceipt, 0);
+    assert.deepEqual((await readHistory(db, work.id)).events, events.slice(0, -1));
     await recordResults(db, grant.id, work.id, [{ id: ids[1], version: 7, body: 'private fixture' }], null, true);
     const [event] = (await readHistory(db, work.id)).events;
     assert.equal(event.delivery, 'context');

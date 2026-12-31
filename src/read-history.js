@@ -9,6 +9,9 @@ export function recordGraphResults(store, connection, profile, data, sample) {
 // Only identifiers and revision numbers leave the response builder. A full
 // note included in context is not a direct open for a recall test.
 export function recordResults(store, connection, profile, rows, sample, context = false) {
+  // A connection test needs a receipt, but its generated answer has no
+  // memory ID or revision to display in the owner's reading history.
+  if (sample) return store.recordRead(connection, profile, null, sample, []);
   const revisions = rows.filter(row => Number.isSafeInteger(row.version)).map(row => [row.id, row.version]);
   return store.recordRead(connection, profile, null, sample, rows.map(row => row.id), { revisions, context });
 }
@@ -68,15 +71,21 @@ async function hostedReceipt(store, profile, event) {
   }
 }
 
-export async function readHistory(store, profile) {
+async function recentReceipts(store, profile) {
   const rows = await records(store, profile).list('read#');
-  const events = rows.filter(row => row?.sequence && row.connectionId)
+  return rows.filter(row => row?.sequence && row.connectionId)
     .sort((a, b) => b.sequence - a.sequence).slice(0, historyLimit);
+}
+
+export async function readHistory(store, profile) {
+  const rows = await recentReceipts(store, profile);
+  // Keep historical searches that included real notes alongside a sample.
+  const events = rows.filter(row => !row.sampleId || row.matches.some(id => id !== row.sampleId));
   return { limit: historyLimit, events };
 }
 
 export async function attachReceipts(store, profile, connections, memoryId) {
-  const { events } = await readHistory(store, profile);
+  const events = await recentReceipts(store, profile);
   for (const connection of connections) {
     const reads = events.filter(row => row.connectionId === connection.id);
     connection.openReceipt = reads.find(row => row.memoryId === memoryId)?.sequence ?? 0;

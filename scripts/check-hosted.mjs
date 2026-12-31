@@ -188,6 +188,7 @@ try {
   assert.equal((await search(reader, probe.question)).structuredContent.results[0].id, probe.id);
   await search(reader, 'nonexistent');
   assert.ok((await receipt()).sampleReceipt > 0);
+  assert.ok(!JSON.stringify((await api(path + '/read-history')).events).includes(probe.id));
   assert.ok((await reader.callTool({ name: 'get_memory', arguments: { id: probe.id } })).isError);
   assert.deepEqual((await api(path + '/memories')).items.map(row => row.id), list.items.map(row => row.id));
   const edited = await api(path + '/memories/' + id, 'PATCH', { ...input, version: 2, body: 'Dashboard edit.' });

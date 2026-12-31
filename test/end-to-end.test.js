@@ -278,6 +278,8 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   assert.ok(!(await api(accessPath, owner)).data.connections.find(c => c.id === laptopGrant.connection.id).sampleSearchId);
   assert.deepEqual((await search(personalAgent, sample.question)).structuredContent.results, []);
   assert.equal((await search(laptop, sample.question)).structuredContent.results[0].id, sample.id);
+  const readLog = (await api(`/profiles/${work.id}/read-history`, owner)).data;
+  assert.ok(!JSON.stringify(readLog.events).includes(sample.id));
   await search(laptop, 'no matches');
   const receipts = (await api(accessPath, owner)).data.connections;
   assert.equal(receipts.find(c => c.id === laptopGrant.connection.id).sampleSearchId, sample.id);
