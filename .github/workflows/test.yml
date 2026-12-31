@@ -17,7 +17,8 @@ jobs:
       - run: npm ci
       - run: npm test
   crew:
-    runs-on: ubuntu-24.04
+    # Crew needs OS sandboxing. Hosted Ubuntu restricts unprivileged user namespaces.
+    runs-on: macos-15
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,13 +29,16 @@ jobs:
           package-manager-cache: false
           node-version: 22
       - run: npm ci
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
       - name: Verify Kiro Crew and run the isolated provider suite
         shell: bash
         run: |
           wheel="$RUNNER_TEMP/kirocrew-0.17.1-py3-none-any.whl"
           curl -fsSL --retry 3 -o "$wheel" "https://github.com/kirodotdev/KiroCrew/releases/download/v0.17.1/$(basename "$wheel")"
-          echo "39059a894ae86c2cfd1c08f8c89ceacabf63b03377d51c498c6ace88417ff393  $wheel" | sha256sum -c -
-          python3.12 -m venv "$RUNNER_TEMP/crew"
+          echo "39059a894ae86c2cfd1c08f8c89ceacabf63b03377d51c498c6ace88417ff393  $wheel" | shasum -a 256 -c -
+          python -m venv "$RUNNER_TEMP/crew"
           "$RUNNER_TEMP/crew/bin/python" -m pip install --disable-pip-version-check "$wheel"
           "$RUNNER_TEMP/crew/bin/python" -BI integrations/kiro-crew/tests/verify.py -v
   docker:
