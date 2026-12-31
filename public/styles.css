@@ -867,6 +867,8 @@ dialog::backdrop { background: var(--overlay); }
 .organizer-options > :not(summary) { margin-top: 12px; }
 .organizer > details { border-top: 1px solid var(--edge); padding-top: 5px; }
 .organizer-activity > :not(summary), .organizer-suggestions > .muted { margin-block: 12px; }
+.activity-entry { min-width: 0; overflow-wrap: anywhere; }
+.activity-entry .text-button { white-space: normal; text-align: left; max-width: 100%; }
 .organizer-recent .text-button { justify-content: start; color: var(--ink); min-width: 0; overflow-wrap: anywhere; }
 .organizer-recent .secondary { min-height: var(--compact-height); font-size: 13px; padding: 5px 10px; }
 

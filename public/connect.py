@@ -313,7 +313,7 @@ def login_item(root):
         return path, unit.encode(), path.parent / "default.target.wants" / path.name
 
 
-def configure_login(root, node, homes):
+def configure_login(root):
     item = login_item(root)
     if not item:
         return False
@@ -322,13 +322,36 @@ def configure_login(root, node, homes):
         return False
     if link and os.path.lexists(link) and (not link.is_symlink() or link.readlink() != path):
         return False
-    save(root / "startup.json", dict(node=node, homes=homes))
-    atomic_write(root / "startup.py", Path(__file__).read_bytes())
     atomic_write(path, data)
     if link and not link.is_symlink():
         link.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         link.symlink_to(path)
     return True
+
+
+def supervise(root, fd, mode):
+    # The parent and child share the installation's lock. A second setup
+    # cannot race a restart. Never retry a denial, a normal stop or logout.
+    if not os.path.samestat(os.fstat(fd), (root / "watch.lock").stat()):
+        raise ValueError("Wrong lock")
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    startup = read_json(root / "startup.json", {})
+    path = root / "connection.json"
+    failures = 0
+    while path.is_file() and read_json(path, {}).get("expiresAt", 0) > time.time() * 1000:
+        started = time.monotonic()
+        result = subprocess.run([startup["node"], str(root / "scripts/native-sync.mjs"), mode, str(path)],
+                                cwd=root, env=dict(os.environ, **startup["homes"]), pass_fds=(fd,),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if result.returncode in (0, 3, -signal.SIGINT, -signal.SIGTERM, -signal.SIGHUP):
+            return result.returncode
+        if time.monotonic() - started >= 600:
+            failures = 0
+        if failures == 3:
+            return 1
+        time.sleep((2, 10, 60)[failures])
+        failures += 1
+    return 0
 
 
 def resume_capture():
@@ -343,13 +366,7 @@ def resume_capture():
         path = root / "connection.json"
         config = read_json(path, {})
         if config.get("loginInstalled") and config.get("expiresAt", 0) > time.time() * 1000:
-            startup = read_json(root / "startup.json", {})
-            env = dict(os.environ, **startup["homes"])
-            # The helper rechecks the server grant, scope and pause before each scan.
-            result = subprocess.run([startup["node"], str(root / "scripts/native-sync.mjs"), "--login", str(path)],
-                                    cwd=root, env=env, pass_fds=(lock.fileno(),), stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            if result.returncode not in (0, 3):
+            if supervise(root, lock.fileno(), "--login") not in (0, 3):
                 return
         # Remove only our own unchanged registration after expiry or revocation.
         item = login_item(root)
@@ -377,17 +394,20 @@ def start_history(state, result):
                 print("An older helper is still running. Run the repair command after restarting your computer.")
             return
         command = history_helper(root)
+        save(root / "startup.json", dict(node=command[0], homes=state["historyHomes"]))
+        atomic_write(root / "startup.py", Path(__file__).read_bytes())
         login = False
         if result["access"].get("capture", {}).get("resumeAtLogin"):
             with contextlib.suppress(OSError, ValueError):
-                login = configure_login(root, command[0], state["historyHomes"])
+                login = configure_login(root)
             print("Capture will resume at sign-in." if login else "Sign-in startup unavailable. Resume capture after restarting.")
         path = root / "connection.json"
         save(path, dict(url=ORIGIN + "/mcp", token=state["token"], salt=state["salt"],
                         id=state["id"], profileId=result["profile"]["id"], loginInstalled=login, expiresAt=result["access"]["expiresAt"]))
         # Inheriting the lock prevents duplicate watchers on continuation
         # retries. Never put credentials or session contents in argv or logs.
-        process = subprocess.Popen(command + ["--watch", str(path)], cwd=root, start_new_session=True,
+        process = subprocess.Popen([sys.executable, "-I", str(root / "startup.py"), "--watch-capture", str(lock.fileno())],
+                                   cwd=root, start_new_session=True,
                                    env={**os.environ, **state["historyHomes"]},
                                    pass_fds=(lock.fileno(),), stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -742,6 +762,14 @@ def session_action(argv):
 
 if __name__ == "__main__":
     os.umask(0o077)
+    if len(sys.argv) == 3 and sys.argv[1] == "--watch-capture":
+        try:
+            root = Path(__file__).resolve().parent
+            if root.parent != (Path.home() / ".memrize" / "history-sync").resolve() or not re.fullmatch(r"[a-f0-9-]{36}", root.name):
+                sys.exit(1)
+            sys.exit(supervise(root, int(sys.argv[2]), "--watch"))
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            sys.exit(1)
     if sys.argv[1:] == ["--resume-capture"]:
         try:
             resume_capture()

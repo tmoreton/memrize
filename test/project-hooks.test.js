@@ -132,10 +132,11 @@ test('project approval installs both native hook configurations and scopes actua
     return out ? JSON.parse(out).hookSpecificOutput.additionalContext : '';
   }
   const sample = await (await fetch(origin + '/api/profiles/' + work.id + '/recall-sample', {
-    method: 'POST', headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' }, body: '{}',
+    method: 'POST', headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ connectionId: req.agents.find(a => a.client === 'codex').id }),
   })).json();
   assert.doesNotMatch(output, /Test memory|approval tab/iu);
-  assert.match(await hook('codex', sample.question), /Trailhead/u);
+  assert.match(await hook('codex', sample.question), /Connection verified/u);
   const access = await (await fetch(origin + '/api/profiles/' + work.id + '/agent-access', { headers: { Cookie: cookie } })).json();
   assert.equal(access.connections.find(c => c.id === req.agents.find(a => a.client === 'codex').id).sampleSearchId, sample.id);
   const cue = 'Remember this decision: We use pnpm for this project.';

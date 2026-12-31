@@ -31,6 +31,14 @@ If this host only has site tools, offer tab sharing at ${origin}/chatgpt. Withou
 Verify a lookup and report the profile, scope, access, auto-save, sync and expiry. No test note needed.`;
 }
 
+const crewPair = new RegExp('^#crew=(' + uuid + ')\\.([a-f0-9]{64})\\.([0-9]{13})$');
+export function crewRequest(fragment) {
+  const match = crewPair.exec(fragment);
+  if (!match) return null;
+  const [, id, hash, deadline] = match;
+  return { id, hash, deadline: Number(deadline) };
+}
+
 export function agentRequest(fragment) {
   if (!fragment.startsWith('#agent=') || fragment.length > 96000) return null;
   try {

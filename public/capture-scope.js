@@ -3,7 +3,7 @@
 export const providers = ['Codex', 'Claude Code'];
 export const projectLimit = 120;
 // Bump when older installed helpers should be refreshed, independent of app releases.
-export const helperVersion = 2;
+export const helperVersion = 3;
 export const syncStates = ['starting', 'active', 'paused', 'files_off', 'organizer_off', 'stale', 'retrying', 'model_retry'];
 
 // Shared by the dashboard and MCP. Only return a connection's own check-in,

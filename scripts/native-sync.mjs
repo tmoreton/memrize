@@ -166,7 +166,14 @@ async function run(file, watch, login) {
     // Stable server receipts prevent replaying previously submitted messages.
     if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
   }
-  let heartbeat = 0, retry = 0, issue = null;
+  // A valid JSON document can still be a partial or outdated checkpoint.
+  // Rebuild only local cursors. Server-side receipts continue to deduplicate.
+  if (state && (!validProjects(state.projects) || !state.files || typeof state.files !== 'object' ||
+      Array.isArray(state.files) || !Object.keys(counts()).every(key =>
+        Number.isSafeInteger(state.counts?.[key]) && state.counts[key] >= 0) ||
+      !Object.values(state.files).every(row => row && (row.stamp === null || typeof row.stamp === 'string') &&
+        (row.seen === undefined || Array.isArray(row.seen) && row.seen.every(key => typeof key === 'string'))))) state = undefined;
+  let heartbeat = 0, retry = 0, issue = null, failures = 0;
   async function tick() {
     const status = await post({ action: 'capture-status' });
     if (login && !status.resumeAtLogin) return false;
@@ -209,14 +216,18 @@ async function run(file, watch, login) {
   }
   do {
     if (config.expiresAt <= Date.now() || !(await lstat(file).catch(() => null))?.isFile()) return;
-    try { if (await tick() === false) return; }
+    try {
+      if (await tick() === false) return;
+      failures = 0;
+    }
     catch (error) {
-      if (login && error instanceof SyncError) { process.exitCode = 3; return; }
+      if (watch && error instanceof SyncError) { process.exitCode = 3; return; }
       if (error instanceof SyncError || !watch) throw error;
+      failures++;
       heartbeat = 0;
       issue = 'sync';
     }
-    if (watch) await delay(30000);
+    if (watch) await delay(failures ? Math.min(120000, 3000 * 2 ** Math.min(failures - 1, 6)) : 30000);
   } while (watch);
 }
 

@@ -1,6 +1,7 @@
+import { stableId } from './workspace-records.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { projectLimit, validProjectId, validProjects, validSelection } from '../public/capture-scope.js';
+import { captureHealth, projectLimit, validProjectId, validProjects, validSelection } from '../public/capture-scope.js';
 import { sensitive } from '../public/history-read.js';
 import { organizerAvailable, organizerScheduled, registryChange, runConsolidation } from './consolidation.js';
 import { FileError, records } from './file-storage.js';
@@ -80,18 +81,21 @@ export function approveTabSaves(store, userId, profileId, now) {
 export async function submitAutoSave(store, profile, statement, grant, request) {
   const outcome = await captureStatement(store, profile, statement, grant, request);
   // Other agents have no local watcher. Process one batch after staging.
-  // The durable receipt acknowledges the submission only. A later failure
-  // keeps the Inbox item pending for the next run.
+  // Only acknowledge a final outcome for this exact committed input.
   if (outcome?.status === 'pending' && !grant?.managedCapture) {
     const config = await records(store, profile).read('organizer');
-    if (config?.enabled && config.modelOnly) await processInbox(store, profile, config);
+    if (config?.enabled && config.modelOnly) {
+      let final;
+      await processInbox(store, profile, config, results => { final = results.get(stableId([profile, 'note', statement])); });
+      if (final) return final;
+    }
   }
   return outcome;
 }
 
-async function processInbox(store, profileId, config) {
+async function processInbox(store, profileId, config, report) {
   try {
-    const { pending } = await runConsolidation(store, profileId);
+    const { pending } = await runConsolidation(store, profileId, { report });
     return { pending };
   } catch (error) {
     if (![502, 503].includes(error.status)) return { issue: 'sync' };
@@ -107,6 +111,25 @@ async function processInbox(store, profileId, config) {
     }
     return { issue: 'model' };
   }
+}
+
+// The connection list needs only the helper's own status, never the
+// project list, message counts, or other connections' activity.
+export async function withCaptureHealth(store, connections) {
+  const configs = new Map();
+  return Promise.all(connections.map(async grant => {
+    if (!grant.managedCapture || grant.revokedAt || grant.expiresAt <= Date.now()) return grant;
+    try {
+      const db = records(store, grant.profileId);
+      if (!configs.has(grant.profileId)) configs.set(grant.profileId, db.read('organizer'));
+      const config = await configs.get(grant.profileId) ?? {};
+      const { record, files } = await captureState(db, config, grant);
+      return { ...grant, health: captureHealth({ ...record, files, paused: !grant.autoSave,
+        organizer: !!(config.enabled && config.model && config.modelOnly) }) };
+    } catch {
+      return grant; // Allow revocation even if a helper's status cannot be read.
+    }
+  }));
 }
 
 export async function ownerCapture(store, userId, profileId, id, change) {

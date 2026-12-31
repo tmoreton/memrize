@@ -385,6 +385,11 @@ exec "${process.execPath}" "$@"
     assert.match((await run(args)).output, /already running/u);
     assert.match((await run(repair)).output, /already running/u);
     assert.equal((await pids()).length, 1);
+    process.kill((await pids())[0], 'SIGKILL');
+    for (let i = 0; i < 125 && (await pids()).length < 2; i++) await delay(50);
+    assert.equal((await pids()).length, 2);
+    assert.equal(sent.length, 3);
+    assert.match((await run(repair)).output, /already running/u);
   } finally {
     for (const pid of await pids().catch(() => [])) {
       try { process.kill(pid); } catch { /* Already stopped. */ }
@@ -418,6 +423,12 @@ exec "${process.execPath}" "$@"
   await tick();
   assert.equal(sent.length, 5);
   assert.ok(JSON.parse(await readFile(join(root, 'checkpoint.json'), 'utf8')).revision);
+  const checkpoint = join(root, 'checkpoint.json');
+  const broken = JSON.parse(await readFile(checkpoint, 'utf8'));
+  await writeFile(checkpoint, JSON.stringify({ ...broken, files: null }));
+  await tick();
+  assert.ok(JSON.parse(await readFile(checkpoint, 'utf8')).files);
+  assert.equal(sent.length, 5);
   if (supportsLogin) {
     await appendFile(join(codex, 'new.jsonl'), current('I prefer blue chairs.'));
     const login = start();
@@ -425,9 +436,9 @@ exec "${process.execPath}" "$@"
     try {
       for (let i = 0; i < 100 && sent.length < 6; i++) await delay(50);
       assert.deepEqual(sent.slice(5), ['I prefer blue chairs.']);
-      assert.equal((await pids()).length, 2);
+      assert.equal((await pids()).length, 3);
     } finally {
-      const latest = (await pids())[1];
+      const latest = (await pids())[2];
       if (latest) process.kill(latest);
       else login.kill();
       await closed;

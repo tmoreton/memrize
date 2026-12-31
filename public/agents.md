@@ -43,7 +43,7 @@ For Claude Code, replace `codex` with `claude`. For a generic shell use `agent -
   if [ '{{workspaceOrigin}}' = 'https://memrize.ai' ]; then
     python3 -I -c 'import hashlib, pathlib, sys
 actual = hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest()
-if actual != "9cc069e3844d8919695a0be972ece8751af25fdf775312b8a9fbb897c82640f4":
+if actual != "443c1ce0a947b33d00ffb86f392ee1ab59fa18d307eb87d7f069bbdada0678d0":
     sys.exit("Cloud installer checksum mismatch")' "$setup_file" || exit 1
   fi
   python3 -I "$setup_file" codex --begin
@@ -62,7 +62,7 @@ For the optional preference test before a tool reload, append `--test-preference
 For “Is my memory working?” use the verification lookup with `includeAccess: true`. Report the profile and connection expiry. For a managed connection, read `access.capture.state` and `lastCheckAt` (Unix milliseconds). A project-limited helper can be active even when direct `access.autoSave` is false. A successful lookup alone only verifies read access.
 
 - `starting` means no check-in yet. `active` means a recent check-in. `model_retry` and `retrying` mean a pending retry. `stale` means ten minutes without a check-in.
-- Respect `paused`, `files_off` and `organizer_off`. Never widen permissions or restart disabled capture. If `updateAvailable` is true, report that the installed helper is older.
+- Respect `paused`, `files_off` and `organizer_off`. Never widen permissions or restart disabled capture. Transient failures retry automatically. Mention a missed check-in once after rechecking. Only mention an available helper update when asked about sync or when troubleshooting.
 - When asked to repair a stopped helper, use the same computer and exact installed server name. Download and verify the current installer as above. Replace the final command with `python3 -I "$setup_file" codex --repair-capture SERVER`, substituting the original client and server name. Recheck status. A running watcher keeps its lock until it stops.
 
 ## Manage a memory in chat
@@ -93,7 +93,7 @@ For a named task, use `get_context` with `projectName` to resume its decision an
 | Recover project context | Use `get_context` for up to three full notes or `get_project_context` for previews. Include the selected project note's `projectId` to restrict the query to that note and confirmed direct members. Flag conflicts. Use superseded notes for history only. |
 | Save a requested note | Call `remember` with `title`, `body`, `kind` (Note, Preference, Fact or Workflow), `"deduplicate": true` and a new UUID as `requestId`. Reuse the returned note ID. |
 | Extract a note | Use `ingest_memory` with `text`, `source` (type `text` with a title, or `gmail` with message metadata) and one stable `requestId` per source. Exclude secrets. Set `source.assisted` only for approved Gmail analysis with configured Bedrock and set `source.promotional` for promotions. A `review` flag invites human inspection only. `skipped` means no note. Call `get_related_memories` with a saved ID to review link suggestions. |
-| Check a lost save acknowledgement | Use `get_save_status` with the same `requestId` and connection. `pending` confirms delivery to the Organizer. Treat `unknown` as unconfirmed. Avoid repeating the save. |
+| Check a lost save acknowledgement | Use `get_save_status` with the same `requestId` and connection. `pending` confirms delivery to the Organizer. Check again later with the same ID for the final outcome. Treat `unknown` as unconfirmed. Avoid repeating the save. |
 | Edit a note | Read with `get_memory`. Send the ID, current version, title, body and kind to `edit_memory`. If stale, reread and reconcile changes before retrying. |
 | Link or replace | After confirmation, call `link_memories` with `from`, `to` and `type` or `supersede_memory` with `previousId` and `replacementId`. |
 | Hand off a note | Give the user the prompt from `prepare_handoff` with the saved ID. The receiving agent opens that ID with `get_memory`. A loopback address works on the workspace computer. |

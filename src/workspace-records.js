@@ -383,11 +383,21 @@ export function rankMemories(rows, terms, query = '', similarity = () => 0) {
     .map(item => item.row);
 }
 
-export const recallSample = {
-  title: 'Trailhead project check-in', kind: 'Fact', body: 'The Trailhead project check-in is on Thursday.',
-};
-export const recallQuestion = 'When is the Trailhead project check-in?';
+// A challenge is a short-lived synthetic lookup. Its answer never enters
+// memory storage, embeddings, history, suggestions or normal search rankings.
+export function recallChallenge(profile, connection, now = Date.now(), nonce = crypto.randomUUID().slice(0, 8)) {
+  const stamp = now.toString(36);
+  const id = stableId(['connection-test', profile, connection, stamp, nonce]);
+  return { id, question: 'Memrize check ' + stamp + '-' + nonce + '-' + id.slice(-12) };
+}
 
-export function sampleResult(items) {
-  return items.find(item => item.title === recallSample.title && item.kind === recallSample.kind && item.preview === recallSample.body)?.id;
+export function testLookup(profile, connection, query, full = false, now = Date.now()) {
+  const match = /\bmemrize check ([a-z0-9]{8,10})-([a-f0-9]{8})-([a-f0-9]{12})\b/u.exec(query?.toLowerCase());
+  if (!match) return;
+  const at = parseInt(match[1], 36);
+  const { id, question } = recallChallenge(profile, connection ?? 'desktop', at, match[2]);
+  if (at > now || now - at >= 300000 || question.toLowerCase() !== match[0]) return [];
+  const text = 'Connection verified. This temporary check is not a saved memory.';
+  return [{ id, title: 'Memrize connection check', kind: 'Note', source: 'agent', sourceLabel: 'Memrize',
+    createdAt: at, updatedAt: at, version: 1, status: 'active', ...(full ? { body: text } : { preview: text }) }];
 }

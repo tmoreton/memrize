@@ -268,14 +268,14 @@ test('two users, profile CRUD, independent agents, deletion and revocation', asy
   }
   const samplePath = `/profiles/${work.id}/recall-sample`;
   assert.equal((await api(samplePath, { ...member, method: 'POST', body: {} })).status, 404);
-  const sample = (await api(samplePath, { ...owner, method: 'POST', body: {} })).data;
-  assert.equal((await api(samplePath, { ...owner, method: 'POST', body: {} })).data.id, sample.id);
-  const setSampleStatus = status => api(`${workPath}/${sample.id}/related`, { ...owner, method: 'POST', body: { action: 'status', status } });
-  assert.equal((await setSampleStatus('archived')).status, 200);
-  const archived = await api(samplePath, { ...owner, method: 'POST', body: {} });
-  assert.equal(archived.status, 409);
-  assert.match(archived.data.error, /archived.*restore/u);
-  assert.equal((await setSampleStatus('active')).status, 200);
+  const check = async () => (await api(samplePath, { ...owner, method: 'POST', body: { connectionId: laptopGrant.connection.id } })).data;
+  const sample = await check();
+  assert.notEqual((await check()).id, sample.id);
+  assert.equal((await get(laptop, sample.id)).isError, true);
+  assert.deepEqual((await search(desktop, sample.question)).structuredContent.results, []);
+  const browse = await laptop.callTool({ name: 'search_memory', arguments: { view: 'recent' } });
+  assert.ok(!browse.structuredContent.results.some(r => r.id === sample.id));
+  assert.ok(!(await api(accessPath, owner)).data.connections.find(c => c.id === laptopGrant.connection.id).sampleSearchId);
   assert.deepEqual((await search(personalAgent, sample.question)).structuredContent.results, []);
   assert.equal((await search(laptop, sample.question)).structuredContent.results[0].id, sample.id);
   await search(laptop, 'no matches');
@@ -438,7 +438,11 @@ test('only the owner manages consolidation and MCP recall sees explicit saves im
   assert.equal((await search(agent, 'green tea')).structuredContent.results[0].id, explicit.structuredContent.memory.id);
   const result = await update({ action: 'run' });
   assert.equal(result.data.lastRun.added, 1);
-  assert.equal((await search(agent, 'Denver')).structuredContent.results[0].title, 'Location · Denver');
+  const found = (await search(agent, 'Denver')).structuredContent.results[0];
+  assert.equal(found.title, 'Location · Denver');
+  const final = await agent.callTool({ name: 'get_save_status', arguments: { requestId } });
+  assert.deepEqual(final.structuredContent, { status: 'saved', operation: 'auto_save_memory', id: found.id });
+  assert.deepEqual((await submit()).structuredContent, { status: 'saved', id: found.id });
   const { data } = await read();
   assert.equal(data.activity[0].added, 1);
   assert.equal(data.entities.length, 2);

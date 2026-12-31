@@ -83,7 +83,7 @@ export function captureApproval(projects, model, lowerAccess) {
   const option = (input, title, description) => el('label', { class: 'capture-access' }, input,
     el('span', {}, el('strong', {}, title), el('span', { class: 'muted' }, description)));
   const panel = el('div', { class: 'capture-approval' },
-    option(full, 'Memories + automatic capture', 'Read, save and edit memories in this profile. Extract facts from selected chats.'),
+    option(full, 'Memories + automatic capture', 'Read, save and edit memories in this profile. Extract facts from selected chats. Clear corrections can replace an earlier automatic note. You can undo these changes.'),
     option(lower, 'Lower access', 'Choose memory permissions. No files or history sync.'),
     details, lowerAccess);
   function update() {

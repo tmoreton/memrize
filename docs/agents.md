@@ -23,7 +23,7 @@ An agent with edit access can correct a note, archive it when you say “Forget 
 
 ## Verify the cloud installer
 
-The SHA-256 checksum of `https://memrize.ai/connect.py` is `9cc069e3844d8919695a0be972ece8751af25fdf775312b8a9fbb897c82640f4`. Save the download to a file and run `shasum -a 256 FILE` on macOS or `sha256sum FILE` on Linux. Compare the entire digest before running the file. Each self-hosted installer contains its workspace address, so this checksum applies only to the public cloud.
+The SHA-256 checksum of `https://memrize.ai/connect.py` is `443c1ce0a947b33d00ffb86f392ee1ab59fa18d307eb87d7f069bbdada0678d0`. Save the download to a file and run `shasum -a 256 FILE` on macOS or `sha256sum FILE` on Linux. Compare the entire digest before running the file. Each self-hosted installer contains its workspace address, so this checksum applies only to the public cloud.
 
 You can also review the [installer source](../public/connect.py), the [MCP client it includes](../public/agent_client.py) and the [code that assembles the download](../src/agent-scripts.js).
 
@@ -72,11 +72,12 @@ In a **text-only chat**, open a memory in your workspace, choose **Copy for chat
 
 Open [Connect Kiro Crew](https://memrize.ai/connect#kiro-crew) or choose **Agent connections → Connect an agent → Kiro Crew**. Use Kiro Crew 0.17.1 on macOS or Linux. Each private member needs a named store it owns and a separate Memrize profile. Shared Crew and the default store are unsupported.
 
-1. Download the provider ZIP, unzip it and install the `memrize` folder from Crew’s Library. Leave it disabled until you finish linking the profile.
-2. Select a profile and choose **Create read-only connection**. The grant covers all memories in that profile. File access, automatic capture and writes are disabled. The connection renews on use and expires after 30 days without renewal.
-3. Save the private file in Downloads on the Crew computer. Enter the member ID and memory store from Crew to generate a local command. Check the filename and profile before running it as the owner. The command uses the file path. Keep the file and installed bindings private. You can reopen the command in **Manage → Setup guide**. A lost file requires revoking the old connection and creating a new one.
-4. Enable Memrize, choose **Augment** and approve remote access in Crew. Up to 200 characters of a query or opening message can go to Memrize. Crew retains its own memory. The [manual guide](../integrations/kiro-crew/README.md) covers binding a project or a custom installation.
-5. Choose **Test memory** to add a sample note if needed. Paste the question into a fresh chat with that member outside a project. A successful check means Memrize recorded a new lookup of that sample through the selected connection. Check the source and answer in Crew. Revoke access under **Manage**.
+1. Download the ZIP, unzip it and install the `memrize` folder from Crew’s Library. Enable it and open **Memrize** in the owner’s Crew dashboard.
+2. Enter the private member ID and the name of the store it owns. Choose **Pair**, open the link and match the code. Approve read-only access to one profile within 15 minutes. Choose **Finish pairing** in Crew. There is no file to download for the credential.
+3. Choose **Augment** and approve remote access in Crew. Up to 200 characters of a query or opening message can go to Memrize. Crew keeps its own memory. File access, auto-save and writes stay off. Access renews on use and expires after 30 idle days.
+4. To check the connection, choose **Test memory** in Memrize. Paste the prompt into a fresh chat with the member outside a project. The check expires in five minutes and saves no note. Revoke the connection under **Manage**.
+
+If owner pairing is unavailable, choose **Use a file instead**. The [manual guide](../integrations/kiro-crew/README.md) covers private file setup and project-specific bindings.
 
 ## Connect a background service
 
@@ -133,7 +134,7 @@ With read access, use `get_project_context` with `{"query":"Who approves release
 
 For a short answer, `get_context` returns up to three full notes in one request. Use `{"query":"release approvals","project":true}` for confirmed links. Both context tools accept `projectId`, the UUID of a saved project note selected by the owner. This restricts matching and link expansion to that active or pinned note and its confirmed direct `part_of` members. A missing project returns no matches. With `get_context`, supply `projectId` and one to three distinct `ids` in place of a query to recheck exact references. Keep this choice on follow-ups. Project filtering applies to these calls. The connection itself retains its profile permissions.
 
-For `remember` or `auto_save_memory`, generate a fresh `requestId` per intended save (UUID or 64 lowercase hex digits). If the response is lost, call `get_save_status` with that ID on the same connection. It returns the original operation and outcome. `pending` confirms submission to the Organizer only. `unknown` means the outcome is unconfirmed. Avoid automatic resubmission. A repeated request with the same ID cannot create a second note, and changing the inputs under that ID is rejected. Always read the current note before relying on it.
+For `remember` or `auto_save_memory`, generate a fresh `requestId` per intended save (UUID or 64 lowercase hex digits). If the response is lost, call `get_save_status` with that ID on the same connection. It returns the operation and latest outcome. `pending` confirms delivery. Check again later with the same request ID for the processing result. `unknown` means the outcome is unconfirmed. Avoid automatic resubmission. A repeated request with the same ID cannot create a second note, and changing the inputs under that ID is rejected. Always read the current note before relying on it.
 
 With **Look up, save and edit memories**, a user can authorize `link_memories` with `from`, `to` and `type`. Choose `related_to` or `contradicts` for a symmetric link. For `part_of`, `depends_on` and `decided_because`, the relationship reads from the first note to the second. For example, a release decision depends on an approval checklist. Confirm replacements explicitly and call `supersede_memory` with `previousId` and `replacementId`. Remove links or change a note's status in the dashboard.
 

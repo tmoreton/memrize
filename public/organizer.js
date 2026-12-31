@@ -40,7 +40,7 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
         added = data.added;
         data = await api(path);
       }
-      const changed = ['run', 'accept', 'undo', 'settings', 'reflect'].includes(input?.action) || added ||
+      const changed = ['run', 'accept', 'undo', 'undoActivity', 'settings', 'reflect'].includes(input?.action) || added ||
         input?.action === 'dismiss' && !data.suggestions.some(item => item.id === input.id);
       if (changed && currentProfile()?.id === id) refresh();
       if (!active()) return;
@@ -52,7 +52,7 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
         return;
       }
       const message = { settings: data.enabled ? 'Settings saved.' : 'Organizer off. Inbox and suggestions cleared.',
-        run: 'Run complete.', accept: 'Suggestion applied.', dismiss: 'Suggestion dismissed.', undo: 'Memory archived.',
+        run: 'Run complete.', accept: 'Suggestion applied.', dismiss: 'Suggestion dismissed.', undo: 'Memory archived.', undoActivity: 'Change undone.',
         reflect: 'Overview updated.', history: added && count(added, 'message') + ' added to the inbox.' };
       status.replaceChildren(message[input?.action] ?? '');
       if (!data.enabled && !data.recent.length && !data.lastRun && !input) settings(data);
@@ -131,7 +131,7 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
     options.open = !!(data.reflect || data.autoPromote);
     panel.replaceChildren(
       choice(enabled, 'Enable for ' + name, schedule(data) + '. Saves lasting facts, skips duplicates and suggests links.'),
-      hint('Captured messages go to a temporary Inbox. Exact duplicates and clearly expired, unedited auto-saves can be archived. Restore them under Filters → Archived.'),
+      hint('Captured messages go to a temporary inbox. Clear corrections from editors can update untouched auto-saves. Exact duplicates and expired temporary notes can be archived. Undo changes in Recent activity.'),
       data.modelOnly ? hint((data.modelName === 'Amazon Bedrock' ? data.modelName : data.modelName + ' on Amazon Bedrock')
         + ' selects memories from filtered Inbox text using relevant saved memories. Model charges may apply.')
         : choice(model, 'Use Amazon Bedrock', data.modelAvailable
@@ -166,7 +166,19 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
     if (enabled && data.pending) panel.append(hint(count(data.pending, 'message') +
       (automatic && !data.modelIssue ? ' queued for automatic processing.' : ' in the inbox.')));
     if (lastRun) panel.append(hint('Last run · ' + dateLong.format(lastRun.at) + ' · ' + lastRun.added + ' saved'));
-    if (recent.length) {
+    if (data.activity?.length) {
+      const rows = data.activity.map(event => {
+        const label = { saved: 'Saved', archived: 'Archived', updated: 'Updated' }[event.action];
+        const meta = [event.undone ? 'Undone' : label, dateLong.format(event.at)].join(' · ');
+        const action = event.canUndo ? button('Undo', () => request({ action: 'undoActivity', id: event.id }),
+          'secondary', { 'aria-label': 'Undo ' + label.toLowerCase() + ' · ' + event.title }) : null;
+        return el('div', { class: 'health-heading' }, el('div', { class: 'activity-entry' }, hint(meta),
+          button(event.title, () => loadMemory(event.memoryId), 'text-button'),
+          ...(event.previousTitle ? [hint('Replaced “' + event.previousTitle + '”')] : [])), ...(action ? [action] : []));
+      });
+      panel.append(el('section', { class: 'discovery-list organizer-recent' }, heading('Recent activity'),
+        ...rows.slice(0, 5), ...(rows.length > 5 ? [el('details', {}, el('summary', {}, 'Show earlier changes'), ...rows.slice(5))] : [])));
+    } else if (recent.length) {
       const rows = recent.map(item => el('div', { class: 'health-heading' },
         button(item.title, () => loadMemory(item.id), 'text-button'),
         button('Archive', () => request({ action: 'undo', id: item.id }), 'secondary', { 'aria-label': 'Archive ' + item.title })));

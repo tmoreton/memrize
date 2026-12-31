@@ -13,7 +13,18 @@ export const revision = ({ id, version, createdAt, graphVersion = 0 }) => ({ id,
 export function organizerWrites(store, profile, rows) {
   const index = new Map(rows.map(row => [row.id, row]));
   const added = new Set(), dirty = new Set(), keepers = new Map();
-  const assignments = [];
+  const assignments = [], archived = [], corrections = new Map(), editors = new Map();
+  async function authorize(editor) {
+    if (corrections.size >= 3) return false;
+    const grant = store.db
+      ? store.db.prepare('SELECT created_at AS createdAt FROM grants WHERE id=? AND profile_id=? AND can_edit=1 AND auto_save=1 AND expires_at>? AND revoked_at IS NULL')
+        .get(editor.id, profile, Date.now())
+      : await store.remoteConnection(editor.id);
+    if (!grant || grant.createdAt !== editor.createdAt || (!store.db && (grant.profileId !== profile || grant.permission !== 'edit' ||
+      !grant.autoSave || grant.revokedAt || grant.expiresAt <= Date.now()))) return false;
+    editors.set(editor.id, editor);
+    return true;
+  }
   const working = {
     assign: true,
     memory: (_, id) => inlineRow(index.get(id)),
@@ -34,8 +45,18 @@ export function organizerWrites(store, profile, rows) {
     return Boolean(result.ok && !result.unchanged);
   }
   async function archive(row, keeper) {
+    archived.push(row);
     if (keeper) keepers.set(keeper.id, revision(keeper));
     const result = await changeGraph(working, profile, row.id, { action: 'status', status: 'archived' });
+    if (!result.ok || result.unchanged) throw stale();
+  }
+  async function reverse(row, previous, restore) {
+    if (previous) {
+      const undone = await changeGraph(working, profile, row.id,
+        { action: 'unlink', from: row.id, to: previous.id, type: 'supersedes' });
+      if (!undone.ok || undone.unchanged) throw stale();
+    }
+    const result = await changeGraph(working, profile, row.id, { action: 'status', status: restore ? 'active' : 'archived' });
     if (!result.ok || result.unchanged) throw stale();
   }
   function create({ body, title, kind, provider, at }) {
@@ -54,6 +75,10 @@ export function organizerWrites(store, profile, rows) {
   function writes() {
     if (store.db) return {
       local() {
+        for (const editor of editors.values()) {
+          if (!store.db.prepare('SELECT 1 FROM grants WHERE id=? AND profile_id=? AND created_at=? AND can_edit=1 AND auto_save=1 AND expires_at>? AND revoked_at IS NULL')
+            .get(editor.id, profile, editor.createdAt, Date.now())) throw stale();
+        }
         const insert = store.db.prepare('INSERT OR IGNORE INTO library(profile_id,key,record) VALUES(?,?,?)');
         const lookup = store.db.prepare('SELECT 1 FROM library WHERE profile_id=? AND key=?');
         for (const id of added) {
@@ -73,6 +98,12 @@ export function organizerWrites(store, profile, rows) {
       },
     };
     const hosted = assignments.flatMap(ref => hostedMembership(store, profile, ref));
+    for (const editor of editors.values()) {
+      const guard = store.connectionCheck({ id: editor.id, profileId: profile, permission: 'edit' });
+      guard.ConditionCheck.ConditionExpression += ' AND autoSave = :enabled AND createdAt = :created';
+      Object.assign(guard.ConditionCheck.ExpressionAttributeValues, { ':enabled': true, ':created': editor.createdAt });
+      hosted.push(guard);
+    }
     for (const [id, ref] of keepers) if (!dirty.has(id)) hosted.push(store.memoryCheck(profile, ref));
     for (const id of added) {
       const row = index.get(id);
@@ -85,5 +116,5 @@ export function organizerWrites(store, profile, rows) {
     for (const row of updated()) if (!added.has(row.id)) hosted.push(store.graphWrite(profile, row));
     return { hosted };
   }
-  return { index, added, link, archive, create, committed, writes };
+  return { index, added, link, archive, create, committed, writes, archived, corrections, authorize, reverse };
 }

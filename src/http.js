@@ -1,6 +1,6 @@
 import { historyImport } from './history-import.js';
 import { approveCapture, approveProjectSaves, approveTabSaves, captureApproval, captureAvailable, captureChange,
-  ownerCapture, projectCatalog, submitAutoSave } from './capture.js';
+  ownerCapture, projectCatalog, submitAutoSave, withCaptureHealth } from './capture.js';
 import { modelName, organizer, readOverview } from './consolidation.js';
 import { captureModel } from './consolidation-model.js';
 import { attributeUsage } from './usage.js';
@@ -34,7 +34,7 @@ import { email, password, secret, id, query, kind, profileInput, memoryInput, ed
 import { LOCAL_HOST } from './local-config.js';
 import { token, digest, verifyPassword, hashPassword, browserToken, agentToken, sessionCookie,
   SESSION_SECONDS, INVITE_MS, GRANT_MS } from './security.js';
-import { contentKey, recallSample, recallQuestion, sampleResult } from './workspace-records.js';
+import { contentKey, recallChallenge, testLookup } from './workspace-records.js';
 import { serveHostedMcp, serveMcp } from './mcp.js';
 import { installation, issueAccessToken } from './service-connection.js';
 import { activeRemoteConnection, authorizedRemoteConnection, setupReference, publicConnection, remoteMcpPath, remoteMetadataPath } from './remote-connection.js';
@@ -327,8 +327,9 @@ async function serveDesktopApi(request, response, url, hosted) {
   }
   if (operation === 'search') {
     const options = parse(desktopQuery, Object.fromEntries(url.searchParams));
-    const page = await store.listMemories(profile.id, { ...options, offset: 0 });
-    assert(await recordResults(store, null, profile.id, page.items, sampleResult(page.items)), 403, 'The shared profile changed.');
+    const probe = testLookup(profile.id, 'desktop', options.query);
+    const page = probe ? { items: probe } : await store.listMemories(profile.id, { ...options, offset: 0 });
+    assert(await recordResults(store, null, profile.id, page.items, probe?.[0]?.id), 403, 'The shared profile changed.');
     return send(response, 200, desktopSearch.parse({ profile, results: page.items }));
   }
   const memoryPath = /^\/api\/agent\/memories\/([^/]+)$/u.exec(url.pathname);
@@ -390,7 +391,7 @@ async function remoteMcp(request, response, hosted, deviceOnly = false) {
 
 async function remoteConnections(request, response, parts, store, user, remote, now) {
   if (parts.length === 2 && request.method === 'GET') {
-    return send(response, 200, { connections: (await store.remoteConnections()).map(publicConnection) });
+    return send(response, 200, { connections: await withCaptureHealth(store, (await store.remoteConnections()).map(publicConnection)) });
   }
   if (parts.length === 2 && request.method === 'POST') {
     const input = parse(remoteConnectionInput, await readJson(request));
@@ -527,6 +528,17 @@ export function createApp(defaultStore, { hosted } = {}) {
         }
         return send(response, 200, await historyImport(store, profile, await readJson(request, uploadLimit), grant));
       }
+      if (hosted?.remote && hosted.agentSetup && method === 'POST' && path === '/api/crew-setup/status') {
+        const { id: requestId, proof } = parse(z.strictObject({ id, proof: secret }), await readJson(request));
+        const hash = digest(proof);
+        const receipt = await hosted.agentSetup.lookup(requestId, digest('crew:' + hash), now);
+        if (!receipt) return send(response, 202, {});
+        const grant = await hosted.store(receipt.owner).remoteConnection(requestId);
+        assert(grant?.client === 'kiro' && grant.authentication === 'client_credentials' &&
+          grant.permission === 'read' && !grant.revokedAt && !grant.autoSave && grant.expiresAt > now &&
+          grant.tokenHash === hash, 403, 'This connection is no longer active.');
+        return send(response, 200, { owner: receipt.owner, profileId: grant.profileId });
+      }
       if ((!hosted || hosted.remote) && method === 'POST' && path === '/api/agent-setup/status') {
         const { id: requestId, proof, account } = parse(z.strictObject({ id, proof: secret, account: email.optional() }), await readJson(request));
         let owner;
@@ -662,9 +674,10 @@ export function createApp(defaultStore, { hosted } = {}) {
         const { grant, hash } = await requireAgentAccess(request, response, store);
         if (method === 'GET' && parts.length === 3) {
           const options = queryOptions(url);
-          const page = await store.listMemories(grant.profileId, options);
+          const probe = testLookup(grant.profileId, grant.id, options.query);
+          const page = probe ? { items: probe, nextOffset: null } : await store.listMemories(grant.profileId, options);
           assertAgentAccess(response, await recordResults(store, grant.id, grant.profileId, page.items,
-            options.query && sampleResult(page.items)));
+            probe?.[0]?.id));
           return send(response, 200, { ...page, profile: { id: grant.profileId, name: grant.profileName } });
         }
         if (method === 'GET' && parts.length === 4) {
@@ -730,6 +743,20 @@ export function createApp(defaultStore, { hosted } = {}) {
         if (method !== 'GET') assert(request.headers.origin === origin, 403, 'Make changes from your workspace.');
         const body = ['POST', 'PATCH', 'PUT'].includes(method) ? await readJson(request) : undefined;
         return send(response, 200, await teamRequest(store, user, method, parts.slice(2), body));
+      }
+      if (hosted?.remote && hosted.agentSetup && method === 'POST' && path === '/api/crew-setup/approve') {
+        assert(request.headers.origin === origin, 403, 'Approve from your workspace.');
+        const input = parse(z.strictObject({ id, profileId: id, hash: agentRequestFields.hash,
+          deadline: agentRequestFields.deadline }), await readJson(request));
+        assert(input.deadline > now && input.deadline <= now + 16 * 60000, 410, 'This request expired. Start again in Crew.');
+        assert(await store.profile(user.id, input.profileId), 403, 'Choose an available profile.');
+        const receipt = hosted.agentSetup.write(input.id, digest('crew:' + input.hash), user.id,
+          digest(user.email.toLowerCase()), input.deadline);
+        const grant = { profileId: input.profileId, label: 'Kiro Crew', client: 'kiro',
+          authentication: 'client_credentials', permission: 'read', autoSave: false };
+        assert(await store.createRemoteConnection(grant, input.hash, now, now + GRANT_MS, input.id, receipt),
+          409, 'Already approved. Return to Crew to finish.');
+        return send(response, 204);
       }
       if ((!hosted || hosted.remote) && method === 'POST' && path === '/api/agent-setup/approve') {
         assert(request.headers.origin === origin, 403, 'Approve from your workspace.');
@@ -823,7 +850,7 @@ export function createApp(defaultStore, { hosted } = {}) {
         assert(store.invite(email, digest(value), now, expiresAt), 409, 'This account already exists.');
         return send(response, 201, { url: `${origin}/#invite=${value}`, expiresAt });
       }
-      if (method === 'GET' && path === '/api/connections') return send(response, 200, { connections: await store.grants(user.id) });
+      if (method === 'GET' && path === '/api/connections') return send(response, 200, { connections: await withCaptureHealth(store, await store.grants(user.id)) });
       if (method === 'DELETE' && parts[1] === 'connections' && parts.length === 3) {
         assert(await store.revokeGrant(user.id, parse(id, parts[2])), 404, 'Connection not found.');
         return send(response, 204);
@@ -980,23 +1007,9 @@ export function createApp(defaultStore, { hosted } = {}) {
           return send(response, 200, { connections });
         }
         if (parts.length === 4 && parts[3] === 'recall-sample' && method === 'POST') {
-          const added = await store.importMemories(profileId, [recallSample], false, user.email, now);
-          assert(added !== null, 409, 'Retry the sample in a moment.');
-          let offset = 0;
-          do {
-            const page = await store.listMemories(profileId, { query: recallSample.title, limit: 50, offset });
-            const id = sampleResult(page.items);
-            if (id) return send(response, 200, { id, question: recallQuestion });
-            offset = page.nextOffset;
-          } while (offset !== null);
-          if (!added) {
-            const [sampleId] = await store.importMapping(profileId, [recallSample]);
-            const sample = sampleId && await store.memory(profileId, sampleId);
-            if (['archived', 'superseded'].includes(sample?.status)) {
-              throw new HttpError(409, `The “${recallSample.title}” sample is ${sample.status}. Open it with the status filter and restore it before testing.`);
-            }
-          }
-          throw new HttpError(409, 'The sample changed. Try again.');
+          const { connectionId } = parse(z.strictObject({ connectionId: z.union([id, z.literal('desktop'), z.literal('chatgpt')]) }),
+            await readJson(request));
+          return send(response, 200, recallChallenge(profileId, connectionId, now));
         }
         if (parts[3] === 'import-markdown' && parts.length === 4 && method === 'POST') {
           const note = parse(markdownNoteInput, await readJson(request));
@@ -1072,9 +1085,11 @@ export function createApp(defaultStore, { hosted } = {}) {
           if (method === 'GET') {
             const options = queryOptions(url);
             const includeLinks = !siteRead && url.searchParams.get('links') === '1';
-            const page = await store.listMemories(profileId, { ...options, includeEditor: true, includeLinks });
+            const probe = siteRead ? testLookup(profileId, 'chatgpt', options.query) : undefined;
+            const page = probe ? { items: probe, nextOffset: null }
+              : await store.listMemories(profileId, { ...options, includeEditor: true, includeLinks });
             if (includeLinks) await projectPage(store, profileId, page);
-            const found = siteRead && options.query && sampleResult(page.items);
+            const found = probe?.[0]?.id;
             if (siteRead) await recordResults(store, 'chatgpt', profileId, page.items, found);
             return send(response, 200, page);
           }

@@ -8,7 +8,7 @@ import { Store } from '../src/store.js';
 import { digest, token } from '../src/security.js';
 import { changeGraph, getContext, projectContext } from '../src/memory-graph.js';
 import { readHistory } from '../src/read-history.js';
-import { recallSample } from '../src/workspace-records.js';
+const recallSample = { title: 'Trailhead project check-in', body: 'The Trailhead project check-in is on Thursday.' };
 
 function fixture(t) {
   const store = new Store(':memory:');
@@ -244,7 +244,7 @@ test('local MCP full context is grant-bound, audited, bounded and strips editor 
   assert.deepEqual(full.links, [{ type: 'part_of', from: member, to: projectId }]);
   const [receipt] = (await readHistory(store, work)).events;
   assert.equal(receipt.connectionId, reader.grant.id);
-  assert.equal(receipt.sampleId, projectId);
+  assert.equal(receipt.sampleId, undefined);
   assert.deepEqual(receipt.matches, [projectId, member]);
   assert.equal(receipt.delivery, 'context');
   assert.deepEqual(receipt.versions, { [projectId]: 1, [member]: 1 });

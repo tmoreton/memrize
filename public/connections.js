@@ -1,7 +1,7 @@
 import { $, activeDialog, button, copyField, dateLong, dateShort, dialog, downloadJSON, element, empty, field, input, select } from './ui.js';
 import { captureApproval, captureDialog, syncStatus } from './capture-ui.js';
 import { crewAvailable, crewSetup } from './crew-setup.js';
-import { agentClientNames, agentPrompt, agentRequest, chatgptPrompt, modelDisclosure, projectSetup, projectRequest, hostedSetup,
+import { agentClientNames, agentPrompt, agentRequest, crewRequest, chatgptPrompt, modelDisclosure, projectSetup, projectRequest, hostedSetup,
   pairingRequest, privateFilePrompt, promptControl, serverName } from './setup.js';
 
 export function agentConnections({ app, api, files, notice, openConnections, startMemoryTest, changeProfile, organize }) {
@@ -82,11 +82,19 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     const renewable = connection.authentication === 'client_credentials';
     const info = [permissions[permission]];
     if (!label.endsWith(' · ' + profileName)) info.unshift(profileName);
-    if (active && connection.managedCapture) info.push(connection.autoSave ? 'Automatic capture' : 'Capture paused');
-    else if (active && permission !== 'read') info.push(connection.autoSave ? 'Auto-save on' : 'Auto-save off');
+    const health = connection.health;
+    const captureLabel = { starting: 'Waiting for first sync', active: 'Sync active', paused: 'Capture paused',
+      stale: 'Sync overdue', retrying: 'Retrying sync', model_retry: 'Retrying extraction',
+      files_off: 'File access off', organizer_off: 'Organizer off' }[health?.state];
+    if (active && connection.managedCapture && health?.lastCheckAt) info.push('Last sync check ' + dateLong.format(health.lastCheckAt));
+    else if (active && !connection.managedCapture && permission !== 'read') info.push(connection.autoSave ? 'Auto-save on' : 'Auto-save off');
     const { row, details, actions } = accessRow(label, info.join(' · '));
     row.id = 'connection-' + id;
-    details.firstChild.append(element('span', { class: 'connection-status', 'data-active': active }, active ? 'Active' : paused ? 'Profile archived' : 'Expired'));
+    const used = connection.lastSearchAt || connection.lastLookupAt;
+    const labelStatus = !active ? paused ? 'Profile archived' : 'Expired' :
+      connection.managedCapture ? captureLabel ?? 'Sync unknown' : used ? 'Connected' : 'Awaiting first lookup';
+    details.firstChild.append(element('span', { class: 'connection-status',
+      'data-active': !!(active && (connection.managedCapture ? health?.state === 'active' : used)) }, labelStatus));
 
     const dates = [
       connection.lastSearchAt ? 'Last search ' + dateLong.format(connection.lastSearchAt) : 'No recorded search',
@@ -112,7 +120,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
       { 'aria-label': 'Open profile ' + profileName + ' for ' + label }));
     if (active) controls.append(testButton(label, connection));
     if (active && connection.client === 'kiro') {
-      panel.append(element('p', { class: 'muted' }, 'Test memory adds a sample note to this profile if needed.'));
+      panel.append(element('p', { class: 'muted' }, 'This five-minute check saves no memory.'));
       if (crewAvailable(app)) controls.append(button('Setup guide', () => crew.link(connection)));
     } else if (active && app.files) controls.append(button('File access', () => files.settings(profileId, id)));
     if (active && connection.managedCapture) {
@@ -298,6 +306,11 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     const project = projectRequest(fragment);
     const request = pairingRequest(fragment);
     sessionStorage.removeItem('memeriz-pair');
+    const pairing = crewRequest(fragment);
+    if (pairing) {
+      history.replaceState(null, '', location.pathname);
+      return crew.approve(pairing, () => approved('Kiro Crew approved', 'Return to Memrize in Crew to finish linking this member.'));
+    }
     if (onboarding) {
       history.replaceState(null, '', location.pathname);
       return approveAgent(onboarding, fragment);

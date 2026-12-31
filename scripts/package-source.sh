@@ -30,14 +30,16 @@ cp infra/*.yaml "$folder/infra/"
 cp test/*.js "$folder/test/"
 # Never copy installed.json, private bindings or other files from a Crew home.
 kit=integrations/kiro-crew
-mkdir -p "$folder/$kit/app" "$folder/$kit/tests"
+mkdir -p "$folder/$kit/app/ui" "$folder/$kit/tests"
 cp "$kit/.gitignore" "$kit/README.md" "$kit/BENCHMARK.md" "$folder/$kit/"
 cp "$kit/tests/verify.py" "$kit/tests/fixture.mjs" "$folder/$kit/tests/"
+cp "$kit/app/ui/setup.mjs" "$folder/$kit/app/ui/"
 cp "$kit/app/app.json" "$kit/app/server.py" "$kit/app/memrize.py" "$kit/app/bindings.py" "$folder/$kit/app/"
 if [ -n "${2:-}" ]; then
-  mkdir "$stage/memrize"
-  cp "$folder/$kit/app/"* "$folder/LICENSE" "$stage/memrize/"
-  chmod 644 "$stage/memrize/"*
-  (cd "$stage" && zip -q -X "$crew_zip" memrize/*)
+  mkdir -p "$stage/memrize/ui"
+  cp "$folder/$kit/app/ui/setup.mjs" "$stage/memrize/ui/"
+  cp "$folder/$kit/app/"*.py "$folder/$kit/app/app.json" "$folder/LICENSE" "$stage/memrize/"
+  (cd "$stage" && chmod 644 memrize/*.py memrize/*.json memrize/LICENSE memrize/ui/setup.mjs &&
+    zip -q -X "$crew_zip" memrize/*.py memrize/*.json memrize/LICENSE memrize/ui/setup.mjs)
 fi
 (cd "$stage" && zip -q -r "$destination" memeriz)

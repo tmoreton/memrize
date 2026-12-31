@@ -1,12 +1,18 @@
 {
   "name": "memrize",
   "displayName": "Memrize",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minKiroCrewVersion": "0.17.1",
   "description": "Add read-only context and search from a bound Memrize profile to a Crew member’s own memory.",
   "author": "Memrize",
   "platform": { "os": ["macos", "linux"] },
+  "ui": {
+    "entry": "setup.mjs",
+    "pages": [{ "route": "/apps/memrize", "label": "Memrize", "icon": "Brain" }]
+  },
+  "permissions": { "api": ["=/apps/memrize/api/pair"] },
   "backend": {
+    "signedPrincipal": true,
     "type": "python",
     "entryPoint": "server.py",
     "port": "auto",

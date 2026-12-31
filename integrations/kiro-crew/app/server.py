@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
+import secrets
+import time
+import uuid
 import os
 import unicodedata
 from pathlib import Path
@@ -12,7 +17,7 @@ from aiohttp import ClientSession, DummyCookieJar, web
 from kiro_crew.apps import proxy_auth
 from kiro_crew.memory_provider import contract
 
-from bindings import APP, PROVIDER, Binding, decode, load, private_dir, read_file, require, valid_project
+from bindings import APP, PROVIDER, Binding, add_pair, decode, load, private_dir, read_file, require, valid_project
 from memrize import KINDS, SENSITIVE, Client, items
 
 ROOT = Path(__file__).resolve().parent
@@ -147,15 +152,87 @@ def error(code: str, status: int = 200) -> web.Response:
                              status=status, headers={"Cache-Control": "no-store"})
 
 
+PAIR = "/api/pair"
+STATUS = "https://memrize.ai/api/crew-setup/status"
+
+
+async def approval(session: ClientSession, request_id: str, proof: str) -> dict | None:
+    body = json.dumps({"id": request_id, "proof": proof}).encode()
+    async with asyncio.timeout(8):
+        async with session.post(STATUS, data=body, allow_redirects=False,
+                                headers={"Content-Type": "application/json", "Accept-Encoding": "identity"}) as res:
+            if res.status == 202:
+                return None
+            require(res.status == 200 and res.content_type == "application/json")
+            payload = bytearray()
+            async for chunk in res.content.iter_chunked(2048):
+                require(len(payload) + len(chunk) <= 2048)
+                payload.extend(chunk)
+            result = decode(bytes(payload))
+            require(set(result) == {"owner", "profileId"})
+            return result
+
+
+class Pairing:
+    """Only one outstanding owner request. The browser receives no service credential."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.pending = None
+        self.lock = asyncio.Lock()
+
+    async def handle(self, owner: str, data: dict, session: ClientSession) -> dict:
+        async with self.lock:
+            installed = read_file(self.root / "installed.json", private=False)
+            require(installed["name"] == APP and installed["enabled"] is True and installed["version"] == VERSION)
+            if self.pending and self.pending["deadline"] <= time.time() * 1000:
+                self.pending = None
+            if data.get("action") == "start":
+                require(set(data) == {"action", "store", "member"})
+                request_id = str(uuid.uuid4())
+                proof = secrets.token_urlsafe(32)
+                digest = hashlib.sha256(proof.encode()).hexdigest()
+                deadline = int(time.time() * 1000) + 900000
+                store, member = data["store"], data["member"]
+                # Validate slugs and refuse duplicate local scopes before requesting a grant.
+                Binding(store, member, request_id, None, None, f"mzc_{request_id}.{request_id}.{proof}")
+                with private_dir(self.root, create=True) as folder:
+                    try:
+                        rows = load(folder)
+                    except FileNotFoundError:
+                        rows = {}
+                if store in rows or any(row.member == member for row in rows.values()):
+                    return {"state": "duplicate"}
+                self.pending = dict(owner=owner, id=request_id, proof=proof, store=store, member=member, deadline=deadline)
+                return {"state": "ready", "id": request_id, "code": (digest[:4] + "-" + digest[4:8]).upper(),
+                        "url": f"https://memrize.ai/connect#crew={request_id}.{digest}.{deadline}"}
+            require(set(data) == {"action", "id"} and data["action"] == "finish")
+            req = self.pending
+            if not req or req["id"] != data["id"] or owner != req["owner"]:
+                return {"state": "expired"}
+            result = await approval(session, req["id"], req["proof"])
+            if result is None:
+                return {"state": "waiting"}
+            require(req["deadline"] > time.time() * 1000)
+            credential = "mzc_" + result["owner"] + "." + req["id"] + "." + req["proof"]
+            binding = Binding(req["store"], req["member"], result["profileId"], None, None, credential)
+            await asyncio.to_thread(add_pair, self.root, binding)
+            self.pending = None
+            return {"state": "linked"}
+
+
 def application(root: Path, secret: str) -> web.Application:
     require(secret)
     replay = proxy_auth.ProxyPrincipalReplayCache()
     provider = Provider(root)
+    pairing = Pairing(root)
+    principals = proxy_auth.ProxyPrincipalReplayCache()
 
     async def handle(request: web.Request) -> web.Response:
-        op = request.match_info["op"]
+        op = request.match_info.get("op")
+        endpoint = PREFIX + op if op else PAIR
         target = proxy_auth.raw_request_target(request)
-        if (target != PREFIX + op or request.content_type != "application/json"
+        if (target != endpoint or request.content_type != "application/json"
                 or request.content_length is None or request.content_length > MAX_BODY
                 or "Content-Encoding" in request.headers):
             return error("invalid", 400)
@@ -170,7 +247,17 @@ def application(root: Path, secret: str) -> web.Application:
                 secret=secret, replay_cache=replay,
             ):
                 return error("refused", 401)
-            result = await provider.dispatch(op, decode(body))
+            if op is None:
+                claims = headers.getall(proxy_auth.PROXY_PRINCIPAL_HEADER, [])
+                principal = proxy_auth.verify_proxy_principal_claim(
+                    claims[0], method=request.method, target=target, body=body,
+                    secret=secret, replay_cache=principals,
+                ) if len(claims) == 1 else None
+                if not principal or principal.kind != proxy_auth.PRINCIPAL_OWNER_SESSION:
+                    return error("refused", 403)
+                result = await pairing.handle(principal.owner_id, decode(body), provider.session)
+            else:
+                result = await provider.dispatch(op, decode(body))
             return web.json_response({"ok": True, "result": result}, headers={"Cache-Control": "no-store"})
         except contract.ProviderError as exc:
             return error(exc.code)
@@ -185,6 +272,7 @@ def application(root: Path, secret: str) -> web.Application:
     app = web.Application(client_max_size=MAX_BODY, handler_args={"auto_decompress": False})
     app.cleanup_ctx.append(provider.lifetime)
     app.router.add_get("/health", health, allow_head=False)
+    app.router.add_post(PAIR, handle)
     app.router.add_post(PREFIX + "{op:[a-z_]+}", handle)
     return app
 

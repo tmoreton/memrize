@@ -1,15 +1,31 @@
 import { records } from './file-storage.js';
 import { digest } from './security.js';
 
-// A grant can look up its own original acknowledgement after a lost response.
+// A grant can look up its own result after a lost response. The organizer
+// replaces pending in the same transaction as the decision and queue removal.
 // Store no note text, credentials or undo token. Never treat an acknowledgement
 // as permission to read the current note, or pending as proof of a later save.
 function key(connection, requestId) {
   return 'save#' + digest(JSON.stringify([connection.profileId, connection.id, requestId]));
 }
 
-export function saveReceipt(store, connection, requestId) {
-  return records(store, connection.profileId).read(key(connection, requestId));
+export async function saveReceipt(store, connection, requestId) {
+  const db = records(store, connection.profileId);
+  const name = key(connection, requestId);
+  let row = await db.read(name);
+  if (!row?.pageId) return row;
+  const config = await db.read('organizer');
+  const queued = config?.enabled && config.queue.some(p => p.id === row.pageId &&
+    p.at + config.retentionDays * 86400000 > Date.now());
+  if (!queued) {
+    // The worker may have finished between these reads. Disabled or expired
+    // pages are discarded in bulk without rewriting thousands of receipts.
+    row = await db.read(name);
+    if (!row?.pageId) return row;
+    row.status = 'skipped';
+  }
+  const { pageId, ...receipt } = row;
+  return receipt;
 }
 
 export function saveRequest(store, connection, requestId, operation, input) {
@@ -18,9 +34,11 @@ export function saveRequest(store, connection, requestId, operation, input) {
   const name = key(connection, requestId);
   const fingerprint = digest(JSON.stringify([name, operation, input]));
   // Persist only the bounded method and review category, never the source or model output.
-  const row = ({ status, id }) => ({ fingerprint, operation, status, ...(id && { id }),
+  const row = ({ status, id }) => ({ fingerprint, operation, status,
+    ...(status === 'pending' && request.pageId && { pageId: request.pageId }), ...(id && { id }),
     ...(id && request.analysis && { analysis: request.analysis }) });
   const request = {
+    delivery: { name, fingerprint },
     async prior() {
       const prior = await saveReceipt(store, connection, requestId);
       if (!prior) return;

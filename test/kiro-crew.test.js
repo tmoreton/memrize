@@ -15,7 +15,7 @@ test('the hosted Crew download contains only the licensed app and matches the so
   execFileSync('sh', ['scripts/package-source.sh', source, app]);
   const contents = zip => execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).trim().split('\n').sort();
   const file = (zip, name) => execFileSync('unzip', ['-p', zip, name]);
-  const names = ['app.json', 'bindings.py', 'memrize.py', 'server.py'];
+  const names = ['app.json', 'bindings.py', 'memrize.py', 'server.py', 'ui/setup.mjs'];
   const kit = 'integrations/kiro-crew/';
   const prefix = 'memeriz/' + kit;
   assert.deepEqual(contents(app), ['LICENSE', ...names].map(name => 'memrize/' + name));

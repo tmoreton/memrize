@@ -153,6 +153,53 @@ class Integration(unittest.IsolatedAsyncioTestCase):
             async with session.request("POST", self.backend.make_url(target), data=body, headers=headers) as res:
                 return res.status, await res.json()
 
+    async def test_owner_pairing(self):
+        import hashlib
+        import uuid
+        from kiro_crew.apps import proxy_auth
+
+        async def pair(data, kind="owner-session", owner="operator"):
+            raw = json.dumps(data).encode()
+            target = server.PAIR
+            headers = app_client._signed_headers(secret, "POST", target, raw)
+            if kind:
+                headers[proxy_auth.PROXY_PRINCIPAL_HEADER] = proxy_auth.sign_proxy_principal_claim(
+                    kind=kind, owner_id=owner, method="POST", target=target, body=raw, secret=secret)
+            async with ClientSession() as session:
+                async with session.request("POST", self.backend.make_url(target), data=raw, headers=headers) as response:
+                    return response.status, await response.json()
+
+        create = {"action": "start", "member": "cedar", "store": "cedar-private"}
+        self.assertEqual((await pair(create, None))[0], 403)
+        self.assertEqual((await pair(create, "agent-tool", ""))[0], 403)
+        self.assertEqual((await pair(create, "app-token", ""))[0], 403)
+        self.assertEqual((await pair(dict(create, store="default")))[0], 400)
+        status, result = await pair(create)
+        self.assertEqual(status, 200)
+        ready = result["result"]
+        request_id, digest, expires = ready["url"].split("#crew=")[1].split(".")
+        self.assertEqual(ready["id"], request_id)
+        self.assertEqual(ready["code"], (digest[:4] + "-" + digest[4:8]).upper())
+        self.assertGreater(int(expires), time.time() * 1000)
+        finish = {"action": "finish", "id": request_id}
+        self.assertEqual((await pair(finish, owner="other"))[1]["result"]["state"], "expired")
+        with patch.object(server, "approval", return_value=None):
+            self.assertEqual((await pair(finish))[1]["result"]["state"], "waiting")
+        answer = {"profileId": str(uuid.uuid4()), "owner": str(uuid.uuid4())}
+        with patch.object(server, "approval", return_value=answer) as claim:
+            self.assertEqual((await pair(finish))[1], {"ok": True, "result": {"state": "linked"}})
+            proof = claim.call_args.args[2]
+            self.assertEqual(hashlib.sha256(proof.encode()).hexdigest(), digest)
+            self.assertNotIn(proof, json.dumps(ready))
+        self.assertEqual((await pair(finish))[1]["result"]["state"], "expired")
+        self.assertEqual((await pair(create))[1]["result"]["state"], "duplicate")
+        with bindings.private_dir(root) as folder:
+            saved = bindings.load(folder)["cedar-private"]
+        self.assertEqual(saved.profile_id, answer["profileId"])
+        self.assertEqual(saved.connection, request_id)
+        self.assertIsNone(saved.crew_project)
+        self.assertEqual(saved.member, "cedar")
+
     async def test_crew_contract(self):
         manifest = manager.get_app_manifest("memrize")
         self.assertEqual(manifest.validate(app_root=root), [])

@@ -94,15 +94,14 @@ test('ChatGPT reads only the shared profile, stages changes for review, and stop
   assert.equal(drafts[1].previous.version, saved.version);
   assert.deepEqual((await api('/profiles/' + work.id + '/memories')).items.map(m => m.id), [saved.id]);
   assert.equal(store.memory(work.id, saved.id).body, note.body);
-  const sample = await api('/profiles/' + work.id + '/recall-sample', 'POST', {});
+  const sample = await api('/profiles/' + work.id + '/recall-sample', 'POST', { connectionId: 'chatgpt' });
   await api('/profiles/' + work.id + '/memories?q=Trailhead');
-  await api('/profiles/' + work.id + '/memories/' + sample.id);
+  assert.ok(!store.memory(work.id, sample.id));
   assert.equal((await accessRows())[0].sampleSearchAt, null);
   assert.equal((await accessRows())[0].lastLookupId, saved.id);
   await writable.get('search_memory')({ query: sample.question });
   assert.equal((await accessRows())[0].sampleSearchId, sample.id);
-  await writable.get('get_memory')({ id: sample.id });
-  assert.equal((await accessRows())[0].lastLookupId, sample.id);
+  assert.equal((await accessRows())[0].lastLookupId, saved.id);
   assert.deepEqual((await api('/profiles/' + personal.id + '/agent-access')).connections, []);
   assert.equal(writable.has('auto_save_memory'), false);
   assert.equal((await connect(false, true)).tools.has('auto_save_memory'), false);

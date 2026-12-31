@@ -81,6 +81,7 @@ test('Crew setup pins the profile and keeps the secret out of the page and comma
   connect();
   const controls = () => elements.get('#dialog-content').children;
   assert.ok(controls().some(node => node.href === '/download/memrize-kiro-crew.zip'));
+  elements.get('#dialog-extra').children.find(node => node.children.includes('Use a file instead')).dispatchEvent(new Event('click'));
   await assert.rejects(ui.activeDialog.submit({ profileId: crypto.randomUUID() }), /available profile/u);
   await ui.activeDialog.submit({ profileId, permission: 'edit', autoSave: 'on', member: 'private' });
   const data = { profileId, client: 'kiro', authentication: 'client_credentials', permission: 'read', autoSave: false, label: 'Kiro Crew' };
@@ -105,4 +106,16 @@ test('Crew setup pins the profile and keeps the secret out of the page and comma
   assert.ok(!command.includes(key) && !command.includes(app.profileId));
   elements.get('#dialog-extra').children.find(node => node.children.includes('Test memory')).dispatchEvent(new Event('click'));
   assert.deepEqual(created, [grant]);
+  const { crewRequest } = await import('../public/setup.js');
+  const hash = 'a'.repeat(64), deadline = Date.now() + 600000;
+  const fragment = '#crew=' + [id, hash, deadline].join('.');
+  assert.equal(crewRequest(fragment + '.extra'), null);
+  const pairing = crewRequest(fragment);
+  assert.deepEqual(pairing, { id, hash, deadline });
+  let done = false;
+  crewSetup({ app, api }).approve(pairing, () => { done = true; });
+  assert.equal(elements.get('#dialog-submit').textContent, 'Approve read-only access');
+  await ui.activeDialog.submit({ profileId, permission: 'write' });
+  assert.equal(done, true);
+  assert.deepEqual(requests.at(-1), { path: '/crew-setup/approve', method: 'POST', data: { ...pairing, profileId } });
 });

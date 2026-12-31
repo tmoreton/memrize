@@ -1,10 +1,8 @@
 import { UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { records } from './file-storage.js';
-import { sampleResult, summarizeMemory } from './workspace-records.js';
 
-export function recordGraphResults(store, connection, profile, data) {
+export function recordGraphResults(store, connection, profile, data, sample) {
   const rows = data.results ?? [...data.links, ...data.suggestions].map(item => item.memory);
-  const sample = data.results && sampleResult(rows.map(row => row.preview === undefined ? summarizeMemory(row) : row));
   return recordResults(store, connection, profile, rows, sample, rows.some(row => row.body !== undefined));
 }
 

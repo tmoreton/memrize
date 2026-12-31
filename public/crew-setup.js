@@ -1,6 +1,6 @@
 import { $, activeDialog, button, copyField, dialog, downloadJSON, element, field, input, select } from './ui.js';
 
-// The installed provider accepts only the two canonical Memrize endpoints.
+// The manual connection file must point to the hosted MCP and token endpoints.
 const origin = 'https://memrize.ai';
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const slug = /^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$/u;
@@ -31,7 +31,35 @@ export function bindingCommand({ id, profileId }, { member, store }) {
 }
 
 export function crewSetup({ app, api, openConnections, startMemoryTest, notice }) {
+  function approve({ id, hash, deadline }, done) {
+    if (!crewAvailable(app) || deadline <= Date.now()) return notice('Start a fresh pairing request in Kiro Crew.', true);
+    const code = (hash.slice(0, 4) + '-' + hash.slice(4, 8)).toUpperCase();
+    const profile = select('profileId', app.profiles.map(p => [p.id, p.name]), app.profileId);
+    dialog({ title: 'Connect Kiro Crew?', description: 'Only approve a code you just requested in your private Crew app.',
+      controls: [element('strong', { class: 'pairing-code' }, code), note($('#account-email').textContent),
+        field('Profile to share', profile),
+        note('Read-only access to memories. File access, saving and transcript capture stay off. Access renews on use and expires after 30 idle days.'),
+        note('After you approve remote access in Crew, up to 200 characters of an eligible message or recall query can go to Memrize.')],
+      action: 'Approve read-only access', submit: async ({ profileId }) => {
+        if (!app.profiles.some(p => p.id === profileId)) throw new Error('Choose an available profile.');
+        await api('/crew-setup/approve', 'POST', { id, hash, deadline, profileId });
+        done();
+      } });
+  }
+
   function connect() {
+    if (!crewAvailable(app)) return;
+    dialog({ title: 'Connect Kiro Crew', description: 'One private Crew member can look up memories in one profile.',
+      controls: [
+        element('a', { href: '/download/memrize-kiro-crew.zip', download: '', class: 'button primary' }, 'Download provider ZIP'),
+        note('Unzip it and install the memrize folder in Crew’s Library on macOS or Linux. Enable the app.'),
+        element('strong', {}, 'Open Memrize in Kiro Crew'),
+        note('Enter your private member and store. Choose Pair, open the approval link and match the code.'),
+        note('Return to Crew to finish. Select Augment and approve remote access to start recall. ', guide()),
+      ], extra: [button('Use a file instead', manual, 'text-button')] });
+  }
+
+  function manual() {
     if (!crewAvailable(app)) return;
     const profile = select('profileId', app.profiles.map(p => [p.id, p.name]), app.profileId);
     dialog({ title: 'Connect Kiro Crew',
@@ -79,7 +107,7 @@ export function crewSetup({ app, api, openConnections, startMemoryTest, notice }
       description: profile.name + ' · Read-only access · Connection ending in ' + connection.id.slice(-8),
       controls: [
         ...(file ? [note('Save this one-time file to Downloads on the Crew host. It contains a secret. Keep it out of chats and repositories.'), save]
-          : [note('Use the private file you saved earlier. If you lost it, revoke this connection and start again. ', guide())]),
+          : [note('For a paired member, finish linking in Crew. For manual setup, use the private file you saved earlier. If lost, revoke this connection and start again. ', guide())]),
         field('Member ID', input('member', '', { ...fields, placeholder: 'atlas' })),
         field('Memory store', input('store', '', { ...fields, placeholder: 'atlas-store' })),
         note('Copy the member_id and memory_store values from Crew. Check that the member owns the store. Memrize uses these names only in your browser.'),
@@ -94,12 +122,12 @@ export function crewSetup({ app, api, openConnections, startMemoryTest, notice }
             note('For a project or a custom Crew home, review the guide before running the command.', guide()),
             copyField('Link ' + values.member + ' to ' + profile.name, command, true, 'Copy command'),
             note('Enable Memrize in Crew’s Library, select Augment and approve remote access. Start a new chat with this member outside a project.'),
-            note('Testing adds a sample note to ' + profile.name + ' if needed and checks whether this connection retrieves it.'),
+            note('The connection test expires after five minutes. It saves no memory.'),
           ],
           extra: [button('Back', () => link(connection)), button('Test memory', () => startMemoryTest(connection), 'primary')] });
       } });
     $('#dialog-submit').disabled = !saved;
   }
 
-  return { connect, link };
+  return { connect, link, approve };
 }

@@ -130,12 +130,19 @@ export async function stageSync(store, profile, op, grant, request) {
   const items = notes ? op.notes.map(n => ({
     text: n.body, provider: n.provider, at: n.at, id: stableId([profile, 'note', n.body]),
     ...(projectCapture && { projectCapture: true }),
+    ...(capture && request && { delivery: request.delivery }),
   })) : op.messages.map(m => ({
     text: m.text, provider: op.provider, at: m.at, id: stableId([profile, op.provider, op.key, m.key]),
   }));
   if (items.some(m => sensitive(m.text))) throw new FileError('Remove private details before syncing.', 403);
   // Keep only opaque identifiers after consumption. A checkpoint reset
   // must not send previously discarded messages back to a model.
+  for (const item of items) {
+    // Never trust a transcript or imported note to grant correction rights.
+    if (grant?.permission === 'edit' && grant.autoSave && (capture || grant.managedCapture && op.action === 'inbox')) {
+      item.editor = { id: grant.id, createdAt: grant.createdAt };
+    }
+  }
   const unique = [...new Map(items.map(m => [m.id, m])).values()];
   const receipt = item => 'organizer-seen#' + item.id;
   const prior = await Promise.all(unique.map(item => db.read(receipt(item))));
@@ -148,6 +155,7 @@ export async function stageSync(store, profile, op, grant, request) {
     guard.ConditionCheck.ConditionExpression += ' AND autoSave = :enabled';
     guard.ConditionCheck.ExpressionAttributeValues[':enabled'] = true;
   }
+  if (request && added) request.pageId = config.queue.at(-1).id;
   const outcome = { status: added ? 'pending' : 'skipped' };
   const check = notes && grant && {
     local() {

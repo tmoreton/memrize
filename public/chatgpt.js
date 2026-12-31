@@ -102,9 +102,10 @@ el('share').addEventListener('submit', async event => {
 
 el('undo').addEventListener('click', async () => {
   const item = capture;
-  if (!selected || !item?.receipt) return;
+  if (!selected || item?.status !== 'saved') return;
   try {
-    await api('/profiles/' + selected.id + '/auto-save/' + item.id + '/undo', 'POST', { receipt: item.receipt });
+    if (item.receipt) await api('/profiles/' + selected.id + '/auto-save/' + item.id + '/undo', 'POST', { receipt: item.receipt });
+    else await api('/profiles/' + selected.id + '/organizer', 'POST', { action: 'undo', id: item.id });
     if (capture === item) { capture = null; el('capture-actions').hidden = true; }
     el('feedback').textContent = 'Auto-save undone.';
     error();

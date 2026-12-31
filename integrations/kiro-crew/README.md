@@ -6,9 +6,13 @@ Use a dedicated Crew member with a private, named memory store and a dedicated r
 
 ## Guided setup
 
-[Connect Kiro Crew](https://memrize.ai/connect#kiro-crew) or open **Agent connections → Connect an agent → Kiro Crew** in Memrize. Select the profile, save the one-time connection file on the Crew computer, then enter the member ID and private store name to generate the command. Run it as the owner. The command references the file in Downloads and includes the selected profile ID. Follow step 5 below to approve access. Use **Test memory** to verify a lookup in a new chat outside a project. Testing adds a sample note to your profile if needed.
+1. [Download the app](https://memrize.ai/download/memrize-kiro-crew.zip), unzip it and install the `memrize` folder in Crew’s Library. Review, trust and enable this app. Open **Memrize** in a signed-in owner dashboard.
+2. Enter your private member ID and the name of the store it owns. Choose **Pair**. Open the approval link, match the displayed code, choose one profile and approve read-only access. Return to Crew and choose **Finish pairing** within 15 minutes.
+3. Select **Augment** and grant remote access in Crew as in step 5 below. This is a separate decision from approving a profile. Check recall in a new chat outside a project. **Test memory** in Memrize gives you a five-minute query without adding a note.
 
-For a Crew project or custom installation, use the manual steps below. The dedicated Kiro Crew connection works with the same helper. Its profile ID is in the generated command.
+Pairing requires a signed owner session. An agent, app token or shared user cannot link a profile. The browser gets a link with a public challenge. The app keeps the proof in memory until completion, expiry or restart. Finish contacts `https://memrize.ai/api/crew-setup/status` with the request ID and proof. The app saves the resulting credential to the same private file as manual setup. If pairing is interrupted after approval, revoke the unused grant before starting again. The setup page does not send your member or store name to Memrize.
+
+For a project, a custom installation or a host without a signed owner session, use [Connect Kiro Crew → Use a file instead](https://memrize.ai/connect#kiro-crew) and the manual steps below. Keep the file private. The generated command uses the selected profile ID and a file in Downloads.
 
 ## Install and bind
 
@@ -67,11 +71,11 @@ The backend uses the gateway's Python, `aiohttp` and installed `kiro_crew` packa
 | `connect`, `health` | API v1 capabilities and local readiness. Neither contacts Memrize. |
 | `context` | `get_context` with `forPrompt: true`, up to three full notes. Whole notes that exceed the remaining character budget are skipped. |
 | `search` | `search_memory` with `includeAccess: true`, up to 20 previews. Crew kind filtering applies to the returned candidates. |
-| All writes and ingestion | Refused with `read_only`. No capture, transcript ingestion, consolidation, migration, file tools, arbitrary RPC dispatch or settings endpoint. |
+| All writes and ingestion | Refused with `read_only`. No capture, transcript ingestion, consolidation, migration, file tools or arbitrary RPC dispatch. The separate pairing endpoint accepts signed owner requests only. |
 
 Only persistent calls matching the exact **store + member + Crew project** binding may leave the process. Each store, member, profile and connection must be unique across the installation. A bad or ambiguous file blocks all lookups. Temporary, incognito, benchmark, default, missing-member and principal-bearing requests cannot use a binding. The conformance scope has no access to any profile.
 
-The only network destinations are `https://memrize.ai/oauth/token` for client credentials and `https://memrize.ai/mcp` for bearer-authenticated reads. Redirects, environment proxies and cookie storage are disabled. The adapter verifies the owner and connection encoded in the bearer, the returned connection and profile IDs, expiry, read scope and disabled auto-save. It rechecks the profile on each structured MCP result. Tokens are cached in memory per binding until shortly before expiry. A 429 pauses that binding for 30 seconds. An authorization failure drops the cached token. No automatic replay occurs.
+During recall the only network destinations are `https://memrize.ai/oauth/token` for client credentials and `https://memrize.ai/mcp` for bearer-authenticated reads. Redirects, environment proxies and cookie storage are disabled. The adapter verifies the owner and connection encoded in the bearer, the returned connection and profile IDs, expiry, read scope and disabled auto-save. It rechecks the profile on each structured MCP result. Tokens are cached in memory per binding until shortly before expiry. A 429 pauses that binding for 30 seconds. An authorization failure drops the cached token. No automatic replay occurs.
 
 Crew screens queries first. The provider skips common credential patterns, normalizes whitespace and sends up to 200 UTF-16 units of the query, the lookup options and any fixed Memrize project ID. This can include sensitive user text. Screening is best effort. It never forwards the Crew scope object, session history, member IDs, local project path or principal. The adapter keeps no result cache or query logs. Memrize can renew service grants, record read receipts and account for usage. Crew and its model receive the returned data.
 

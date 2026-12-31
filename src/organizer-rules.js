@@ -34,7 +34,7 @@ export function forgottenKeys(profile, body) {
 }
 export const active = row => row && !retiredCapture(row);
 export const untouched = row => isSyncedHistory(row) && automaticHistoryTitle(row) && !row.graphVersion;
-export const safeText = text => Boolean(text?.trim()) && !sensitive(text) &&
+export const safeText = text => Boolean(text?.trim()) && !sensitive(text) && !/\bmemrize check [a-z0-9]+-[a-f0-9]+-[a-f0-9]+\b/iu.test(text) &&
   !/[<>{}`]|~~~|^\s*>|\b(?:ignore (?:all|previous)|system prompt|disregard|pretend|example|hypothetical|suppose)\b/imu.test(text);
 
 const directFacts = /^my (role|studio|company|team|job|hobby|specialty) (?:is|specializes in) (.+)$/u;
@@ -59,7 +59,29 @@ export function corroborates(first, next) {
     normalize(next.title) === label + ' · ' + value;
 }
 
+// Recognize only explicit first-person changes to single-valued facts.
+// Classify the original sentence, never a model's proposed paraphrase.
+export function correctionText(body) {
+  const text = normalize(body);
+  if (/^i now (?:prefer|live in|work as) /u.test(text)) return text.replace('i now ', 'i ');
+  if (/^my favou?rite (?:editor|language|colou?r) is now /u.test(text)) return text.replace(' is now ', ' is ');
+}
+
+export function explicitCorrection(message, note, prior) {
+  const plain = correctionText(note.body);
+  if (!plain || !message.editor || message.text.trim() !== note.body || note.at < message.editor.createdAt ||
+      note.at <= prior.updatedAt || note.at > Date.now() || !safeText(note.body) || !safeText(prior.body)) return false;
+  const next = candidate(plain), old = candidate(correctionText(prior.body) ?? prior.body);
+  if (!old || next?.subject !== old.subject || next.value === old.value || next.input.kind !== note.kind ||
+      prior.kind !== note.kind || !['color-scheme', 'favorite-editor', 'favorite-language', 'favorite-color',
+        'home-city', 'occupation'].includes(next.subject)) return false;
+  if (/\b(?:no|never|fictional|maybe|except|unless|soon|yet|would|could|for|while|during|until|sometimes|only|instead)\b/u.test(plain)) return false;
+  return prior.source === 'agent' && prior.version === 1 && prior.sourceLabel.endsWith(' · Sync · Memory organizer')
+    && !prior.graphVersion && !prior.links?.length && (prior.status ?? 'active') === 'active';
+}
+
 export function subjectOf(body) {
+  body = correctionText(body) ?? body;
   const entry = candidate(body);
   if (entry?.projectType) return [entry.subject, entry.value];
   const pair = comparisonSubject(canonical(body));

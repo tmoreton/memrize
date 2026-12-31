@@ -14,7 +14,7 @@ import { memoryMap } from './memory-map.js';
 import { mapOverview, mapSources } from './map-overview.js';
 import { profileOverview } from './profile-overview.js';
 import { fileWorkspace, fileNodes } from './files.js';
-import { agentRequest, projectRequest, pairingRequest, recallTestPrompt } from './setup.js';
+import { agentRequest, projectRequest, pairingRequest, crewRequest, recallTestPrompt } from './setup.js';
 import { agentConnections } from './connections.js';
 import { $, activeDialog, button, copyField, dateLong, dateShort, dialog, downloadFile, downloadJSON,
   element, empty, field, icon, input, options, select } from './ui.js';
@@ -93,7 +93,7 @@ async function openWorkspace(user) {
   $('#account-email').textContent = user.email;
   $('#auth').hidden = true;
   const fragment = location.hash || sessionStorage.getItem('memeriz-pair') || '';
-  if (agentRequest(fragment) || projectRequest(fragment) || pairingRequest(fragment)) {
+  if (crewRequest(fragment) || agentRequest(fragment) || projectRequest(fragment) || pairingRequest(fragment)) {
     // Approval needs the profile picker, never the dashboard's private content.
     app.page = 'approval';
     document.title = 'Connect an agent · memrize.ai';
@@ -626,9 +626,9 @@ async function testRecall(memory, connection = null, sample = false) {
     }
     const agent = connection?.label ?? 'an agent connected to ' + profile.name;
     const baseline = new Map(recipients.map(c => [c.id, c]));
-    const prompt = sample && connection?.client === 'kiro'
-      ? 'Use memory_recall to look up the Trailhead project check-in. Answer only from a Memrize result. ' + memory.question
-      : sample ? 'Use memrize.ai to answer this question. ' + memory.question
+    const prompt = sample
+      ? 'Use ' + (connection?.client === 'kiro' ? 'memory_recall' : 'Memrize search_memory') +
+        ' with this exact query and report the result. ' + memory.question
       : recallTestPrompt(memory.id, profile.name);
     const status = element('p', { role: 'status', class: 'muted' }, 'Waiting for ' + agent + '…');
     const checkButton = button('Check result', () => check(true));
@@ -658,7 +658,7 @@ async function testRecall(memory, connection = null, sample = false) {
         if (verified) {
           done = true;
           checkButton.hidden = true;
-          status.textContent = sample ? `${verified.label} found the test memory in ${profile.name}.` : `Verified · ${verified.label} opened this memory in ${profile.name}.`;
+          status.textContent = sample ? `${verified.label} verified access to ${profile.name}.` : `Verified · ${verified.label} opened this memory in ${profile.name}.`;
           current.cleanup();
         } else if (manual) status.textContent = sample ? 'No matching search from this agent yet.' : 'No new lookup for this memory yet.';
       } catch (error) { if (activeDialog === current) { checkButton.hidden = false; status.textContent = error.message; } }
@@ -668,6 +668,11 @@ async function testRecall(memory, connection = null, sample = false) {
     const timer = setInterval(() => {
       if (Date.now() < deadline) return resume();
       clearInterval(timer);
+      if (sample && !done) {
+        current.cleanup();
+        status.textContent = 'This check expired. Start a new check to try again.';
+        return;
+      }
       if (!done) { checkButton.hidden = false; status.textContent = 'Still waiting. After your agent answers, choose Check result.'; }
     }, 3000);
     document.addEventListener('visibilitychange', resume);
@@ -688,10 +693,9 @@ async function startMemoryTest(connection) {
   dialog({ title: 'Test memory', description: 'Preparing your test question…' });
   const current = activeDialog;
   try {
-    const sample = await api(`/profiles/${connection.profileId}/recall-sample`, 'POST', {});
+    const sample = await api(`/profiles/${connection.profileId}/recall-sample`, 'POST', { connectionId: connection.id });
     if (current !== activeDialog || !$('#dialog').open) return;
     await testRecall(sample, connection, true);
-    if (app.page === 'memories' && app.profileId === connection.profileId) void refreshList();
   } catch (error) {
     if (current === activeDialog && $('#dialog').open) {
       dialog({ title: 'Test memory', description: error.message, extra: [button('Try again', () => startMemoryTest(connection))] });
@@ -1387,7 +1391,7 @@ async function initialize() {
     if (!location.hash && document.body.hasAttribute('data-direct-setup')) return agents.start();
     if (!location.hash) sessionStorage.setItem('memrize-connect', '1');
     if (location.hash === '#kiro-crew') sessionStorage.setItem('memrize-connect', 'kiro');
-    if (agentRequest(location.hash) || projectRequest(location.hash) || pairingRequest(location.hash)) sessionStorage.setItem('memeriz-pair', location.hash);
+    if (crewRequest(location.hash) || agentRequest(location.hash) || projectRequest(location.hash) || pairingRequest(location.hash)) sessionStorage.setItem('memeriz-pair', location.hash);
     const memory = /^#memory=([a-f0-9-]{36}\.[a-f0-9-]{36})$/u.exec(location.hash);
     if (memory) sessionStorage.setItem('memrize-open-memory', memory[1]);
     location.replace('/app');
@@ -1424,7 +1428,7 @@ void initialize();
 
 window.addEventListener('hashchange', () => {
   if (location.pathname === '/connect') { void initialize(); return; }
-  if (agentRequest(location.hash) || projectRequest(location.hash) || (app.remote && pairingRequest(location.hash))) { void agents.checkPairing(); return; }
+  if (crewRequest(location.hash) || agentRequest(location.hash) || projectRequest(location.hash) || (app.remote && pairingRequest(location.hash))) { void agents.checkPairing(); return; }
   const nextInvite = new URLSearchParams(location.hash.slice(1)).get('invite');
   if (!app.hosted && nextInvite && nextInvite !== invitation) {
     invitation = nextInvite;

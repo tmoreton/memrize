@@ -179,6 +179,36 @@ function endpoint(handler) {
   };
 }
 
+test('Crew pairing needs an owner approval and the original proof and can only grant read access', async () => {
+  const { auth } = authFixture();
+  const { client } = tableFixture();
+  const store = new DynamoStore(client, 'fixture', user.id);
+  const request = endpoint(createGatewayHandler({ apiId: 'workspace', apiDomain,
+    hosted: { ...auth, agentSetup: agentSetupReceipts(client, 'receipts'), store: () => store,
+      user: req => req.headers.cookie === 'fixture=owner' ? user : null } }));
+  const id = randomUUID(), proof = 'x'.repeat(43), hash = createHash('sha256').update(proof).digest('hex');
+  const input = { id, hash, profileId: work, deadline: Date.now() + 900000 };
+  const approve = (body = input, browser = 'fixture=owner', requestOrigin = origin) =>
+    request('/api/crew-setup/approve', { method: 'POST', browser, requestOrigin, body });
+  const read = (key = proof) => request('/api/crew-setup/status', { method: 'POST', body: { id, proof: key } });
+  assert.equal((await read()).status, 202);
+  assert.equal((await approve(input, 'anonymous')).status, 401);
+  assert.equal((await approve(input, undefined, 'https://other.example')).status, 403);
+  assert.equal((await approve({ ...input, permission: 'write' })).status, 400);
+  assert.equal((await approve({ ...input, profileId: otherProfile })).status, 403);
+  assert.equal((await approve({ ...input, deadline: Date.now() - 1 })).status, 410);
+  assert.equal((await approve()).status, 204);
+  assert.equal((await approve()).status, 409);
+  const grant = await store.remoteConnection(id);
+  assert.equal(grant.authentication, 'client_credentials');
+  assert.equal(grant.client, 'kiro');
+  assert.equal(grant.permission, 'read');
+  assert.ok(!grant.autoSave && !grant.managedCapture);
+  assert.equal((await read('z'.repeat(43))).status, 202);
+  assert.deepEqual((await read()).data, { owner: user.id, profileId: work });
+  assert.equal((await request('/api/agent-setup/status', { method: 'POST', body: { id, proof } })).status, 202);
+});
+
 test('a new agent can claim only its authenticated profile approval with the original proof', async () => {
   const { auth } = authFixture();
   const { client, rows } = tableFixture();

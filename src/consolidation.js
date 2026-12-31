@@ -5,7 +5,7 @@ import { records, FileError } from './file-storage.js';
 import { contentKey, stableId } from './workspace-records.js';
 import { sameRevision } from './trash.js';
 import { day, expire, inboxKey, messageCount, organizerState, registryKey, unavailable } from './organizer-inbox.js';
-import { active, corroborates, fingerprint, forgottenKeys, historyId, normalize, projectPairs, proposals, safeText, subjectOf, untouched } from './organizer-rules.js';
+import { active, corroborates, explicitCorrection, fingerprint, forgottenKeys, historyId, normalize, projectPairs, proposals, safeText, subjectOf, untouched } from './organizer-rules.js';
 import { organizerWrites, stale } from './organizer-writes.js';
 import { durableHistory } from '../public/history-read.js';
 import { historyRequest, currentArchive, forgottenClaims, revisitHistory } from './organizer-history.js';
@@ -18,7 +18,7 @@ const request = z.discriminatedUnion('action', [
     reflect: z.boolean().default(false), autoPromote: z.boolean().default(false),
     retentionDays: z.union([z.literal(1), z.literal(7), z.literal(30)]) }),
   z.strictObject({ action: z.enum(['run', 'reflect']) }),
-  z.strictObject({ action: z.enum(['accept', 'dismiss', 'undo', 'confirmLink', 'dismissLink']), id }),
+  z.strictObject({ action: z.enum(['accept', 'dismiss', 'undo', 'undoActivity', 'confirmLink', 'dismissLink']), id }),
   historyRequest,
 ]);
 
@@ -101,7 +101,18 @@ async function overview(store, profile) {
   const prior = config.suggestions.length;
   const expired = expire(config);
   await validSuggestions(store, profile, db, config);
-  const index = await rowsById(store, profile, [...config.recent, ...config.suggestions.flatMap(s => [s.from, s.to])]);
+  const events = config.activity ?? [];
+  const index = await rowsById(store, profile, [...config.recent, ...config.suggestions.flatMap(s => [s.from, s.to]),
+    ...events.flatMap(event => [event.memory, event.previous])]);
+  const activity = events.flatMap(event => {
+    const row = index.get(event.memory.id);
+    if (!row || row.createdAt !== event.memory.createdAt) return [];
+    const previous = event.previous && index.get(event.previous.id);
+    const canUndo = !event.undone && sameRevision(row, event.memory) &&
+      (!event.previous || sameRevision(previous, event.previous));
+    return [{ id: event.id, at: event.at, action: event.action, memoryId: row.id, title: row.title,
+      canUndo: !!canUndo, undone: !!event.undone, ...(previous && sameRevision(previous, event.previous) && { previousTitle: previous.title }) }];
+  });
   if (expired.length || config.suggestions.length !== prior) await db.commit(state, [...expired, ['organizer', config]]);
   const recent = config.recent.filter(r => match(index, r) && index.get(r.id).status !== 'conflicting')
     .map(({ id }) => ({ id, title: index.get(id).title }));
@@ -122,11 +133,11 @@ async function overview(store, profile) {
     profileModelAvailable: !!profileModel(), profileModelName: modelName(profileModel()),
     profileModelUS: profileModel() === 'us.amazon.ergo-1.0',
     reflect: !!config.reflect, autoPromote: !!config.autoPromote, lastReflection: config.lastReflection ?? null,
-    retentionDays, lastRun, previousRuns, recent, suggestions, pending: messageCount(config) };
+    retentionDays, lastRun, previousRuns, recent, activity, suggestions, pending: messageCount(config) };
 }
 
 async function readBatch(store, profile, db, config) {
-  const messages = [], changes = [], threads = new Map();
+  const consumed = [], messages = [], changes = [], threads = new Map();
   const forgotten = config.queue.length ? await forgottenClaims(store, profile) : null;
   let processed = 0, characters = 0;
   // Limit model context, graph writes, and the number of pages touched by
@@ -146,6 +157,7 @@ async function readBatch(store, profile, db, config) {
       if (text && characters + text.length > 16000) break;
       items.shift();
       processed++;
+      consumed.push(m);
       if (!safeText(text) || forgotten(text)) continue;
       characters += text.length;
       messages.push({ ...m, text, received: page.at });
@@ -158,13 +170,26 @@ async function readBatch(store, profile, db, config) {
     config.queue.shift();
     changes.push([key]);
   }
-  return { messages, changes, processed };
+  return { messages, changes, processed, consumed };
 }
 
 async function blocked(db, profile, note) {
   const id = historyId(profile, note.body);
   const keys = ['history-note#' + id, ...forgottenKeys(profile, note.body)];
   return (await Promise.all(keys.map(key => db.read(key)))).some(Boolean);
+}
+
+// Keep only identifiers and revisions. Deleted notes disappear and later
+// edits or graph changes disable Undo, even in an already-open browser tab.
+function recordChanges(config, plan, at) {
+  const events = [...plan.added].map(id => {
+    const row = plan.index.get(id), prior = plan.corrections.get(id);
+    return { action: prior ? 'updated' : 'saved', memory: plan.committed(row),
+      ...(prior && { previous: plan.committed(prior) }) };
+  });
+  for (const row of plan.archived) events.push({ action: 'archived', memory: plan.committed(row) });
+  if (events.length) config.activity = [...events.reverse().map(e => ({ ...e, at, id: crypto.randomUUID() })),
+    ...config.activity ?? []].slice(0, 24);
 }
 
 function remember(config, plan) {
@@ -197,7 +222,7 @@ async function tidy(profile, rows, config, plan, now) {
   return archived;
 }
 
-async function processBatch(store, profile, db, config, state, extract, scheduled) {
+async function processBatch(store, profile, db, config, state, extract, scheduled, report) {
   const queue = structuredClone(config.queue);
   const batch = await readBatch(store, profile, db, config);
   const rows = await store.organizerRows(profile);
@@ -290,7 +315,12 @@ async function processBatch(store, profile, db, config, state, extract, schedule
   // An unusually dense turn may contain more facts than fit in one DynamoDB
   // transaction. Retain its source and resume after already committed facts.
   let complete = true;
-  for (const { note, review, relation, target } of candidates) {
+  const outcomes = new Map();
+  for (const { message, note, review, relation, target } of candidates) {
+    const source = batch.messages[message];
+    function decide(status, id) {
+      if (outcomes.get(source)?.status !== 'saved') outcomes.set(source, { status, ...(id && { id }) });
+    }
     const key = fingerprint(note.body);
     const pair = subjectOf(note.body), prior = pair && subjects.get(pair[0]);
     const priorSuggestion = repeated.get(key);
@@ -304,10 +334,31 @@ async function processBatch(store, profile, db, config, state, extract, schedule
     const resolved = clear && earlier && ['save', 'related_to', 'part_of'].includes(earlier.action) && !earlier.note.archive &&
       normalize(earlier.note.body) === normalize(note.body);
     if (existing.has(key) || earlier && !promote && !resolved) {
+      const match = existing.get(key);
+      if (match && active(match) && match.status !== 'conflicting') decide('duplicate', match.id);
       stats.duplicates++;
       continue;
     }
+    // Match a single, untouched organizer fact and a single user update.
+    // Model-only conflicts and older imports stay optional suggestions.
+    const correct = conflict && config.modelOnly && (!relation || relation === 'supersedes' && target?.id === prior.row.id) &&
+      explicitCorrection(source, note, prior.row) && !plan.added.has(prior.row.id) &&
+      candidates.filter(c => subjectOf(c.note.body)?.[0] === pair[0]).length === 1 &&
+      rows.filter(r => active(r) && subjectOf(r.body)?.[0] === pair[0]).length === 1 &&
+      !unsaved.some(s => subjectOf(s.note.body)?.[0] === pair[0]) && await plan.authorize(source.editor);
     let proposal;
+    if (correct) {
+      if (await blocked(db, profile, note)) { stats.duplicates++; continue; }
+      if (plan.added.size >= 12) { complete = false; break; }
+      const row = plan.create(note);
+      if (!await plan.link(row, prior.row, 'supersedes')) throw stale();
+      plan.corrections.set(row.id, prior.row);
+      track(row);
+      decide('saved', row.id);
+      stats.updated = (stats.updated ?? 0) + 1;
+      stats.added++;
+      continue;
+    }
     if (conflict) {
       const replacement = note.at > prior.row.createdAt && /\b(?:now|instead of|switched|replaced|migrated|no longer)\b/iu.test(note.body);
       proposal = replacement ? 'supersedes' : 'contradicts';
@@ -323,6 +374,7 @@ async function processBatch(store, profile, db, config, state, extract, schedule
       continue;
     }
     if (proposal) {
+      if (conflict) decide('conflict', prior.row.id);
       const before = suggestions.length;
       suggest(proposal, null, conflict ? prior.row : target, note);
       if (proposal === 'save' && config.autoPromote && config.model && note.thread &&
@@ -336,13 +388,16 @@ async function processBatch(store, profile, db, config, state, extract, schedule
       if (!original || !original.text.split(/(?<=[.!?])\s+|[\r\n]+/u).some(s => s.trim() === priorSuggestion.note.body)) continue;
       removeProposal(priorSuggestion);
       repeated.delete(key);
-      track(plan.create(note));
+      const saved = plan.create(note);
+      track(saved);
+      decide('saved', saved.id);
       stats.added++;
       stats.promoted = (stats.promoted ?? 0) + 1;
     } else {
       if (resolved) removeProposal(earlier);
       const row = plan.create(note);
       track(row);
+      decide('saved', row.id);
       if (target && relation) optionalLinks.set(row, { relation, target });
       stats.added++;
     }
@@ -380,6 +435,19 @@ async function processBatch(store, profile, db, config, state, extract, schedule
     config.queue = queue;
     batch.changes = [];
   }
+  const results = new Map();
+  if (complete) {
+    for (const source of batch.consumed) {
+      const message = batch.messages.find(m => m.id === source.id);
+      const outcome = outcomes.get(message) ?? { status: 'skipped' };
+      results.set(source.id, outcome);
+      if (source.delivery) {
+        const { name, fingerprint } = source.delivery;
+        batch.changes.push([name, { operation: 'auto_save_memory', fingerprint, ...outcome }]);
+      }
+    }
+  }
+  recordChanges(config, plan, stats.at);
   remember(config, plan);
   // Empty nightly checks should not displace real activity in the dashboard.
   if (!scheduled || !config.lastRun || stats.processed || archived) {
@@ -388,13 +456,14 @@ async function processBatch(store, profile, db, config, state, extract, schedule
   }
   delete config.modelIssue;
   await db.commit(state, [...batch.changes, ['organizer', config]], undefined, undefined, plan.writes());
+  report?.(results);
   return { ...stats, pending: messageCount(config) };
 }
 
 // Idle profiles only need a daily pass for time-limited captures.
 // Consent, the queue and the reviewed graph revisions must all still match
 // when the transaction commits. Failed runs leave the source batch intact.
-export async function runConsolidation(store, profile, { extract = extractWithBedrock, scheduled = false, organize, finalBatch = false } = {}) {
+export async function runConsolidation(store, profile, { extract = extractWithBedrock, scheduled = false, organize, report, finalBatch = false } = {}) {
   const db = records(store, profile);
   let { state, config } = await organizerState(db);
   if (!config.enabled) {
@@ -409,7 +478,7 @@ export async function runConsolidation(store, profile, { extract = extractWithBe
     if (!config.enabled) throw unavailable();
   }
   const result = scheduled && !config.queue.length && config.lastCleanup > Date.now() - day ? { pending: 0 }
-    : await processBatch(store, profile, db, config, state, extract, scheduled);
+    : await processBatch(store, profile, db, config, state, extract, scheduled, report);
   // Run once after the sweep. Keep the interactive inbox request and
   // manual overview action separate to respect the hosted request timeout.
   if (scheduled && config.reflect && (!result.pending || finalBatch)) {
@@ -444,6 +513,23 @@ async function reviewLink(store, profile, input) {
 async function review(store, profile, input) {
   const db = records(store, profile);
   const { config, state } = await organizerState(db);
+  if (input.action === 'undoActivity') {
+    const event = config.activity?.find(e => e.id === input.id);
+    if (!event || event.undone) throw stale();
+    const rows = await rowsById(store, profile, [event.memory, event.previous]);
+    const row = rows.get(event.memory.id), previous = event.previous && rows.get(event.previous.id);
+    if (!sameRevision(row, event.memory) || (event.previous && !sameRevision(previous, event.previous))) throw stale();
+    const plan = organizerWrites(store, profile, [...rows.values()]);
+    await plan.reverse(row, previous, event.action === 'archived');
+    event.undone = true;
+    config.recent = config.recent.filter(r => !rows.has(r.id));
+    await db.commit(state, [['organizer', config]], undefined, undefined, plan.writes());
+    return;
+  }
+  if (input.action === 'undo') {
+    const correction = config.activity?.find(e => e.action === 'updated' && e.memory.id === input.id && !e.undone);
+    if (correction) return review(store, profile, { action: 'undoActivity', id: correction.id });
+  }
   const item = config.suggestions.find(s => s.id === input.id);
   const undo = input.action === 'undo';
   const from = undo ? config.recent.find(r => r.id === input.id) : item?.from;
@@ -473,6 +559,7 @@ async function review(store, profile, input) {
     }
   }
   refreshSuggestions(profile, config, plan);
+  recordChanges(config, plan, Date.now());
   config.recent = [...plan.added].map(id => plan.committed(plan.index.get(id)))
     .concat(config.recent.filter(r => !rows.has(r.id) || match(rows, r)).map(r => rows.has(r.id) ? plan.committed(rows.get(r.id)) : r)).slice(0, 12);
   await db.commit(state, [['organizer', config]], undefined, undefined, plan.writes());

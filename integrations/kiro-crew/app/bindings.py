@@ -149,6 +149,17 @@ def _save(folder: int, rows: list[Binding]) -> None:
         raise
 
 
+def add_pair(root: Path, binding: Binding) -> None:
+    """Owner pairing uses the same private file, lock and uniqueness checks as the CLI."""
+    with private_dir(root, create=True) as folder:
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        try:
+            rows = load(folder)
+        except FileNotFoundError:
+            rows = {}
+        _save(folder, [*rows.values(), binding])
+
+
 def configure(root: Path, args: argparse.Namespace) -> int:
     # Never put credentials in a source directory. Run the installed copy.
     installed = read_file(root / "installed.json", private=False)

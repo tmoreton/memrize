@@ -15,7 +15,7 @@ For a stack already running the AgentCore publisher, [migrate its existing memor
 
 Open [Actions → Deploy to AWS](https://github.com/tmoreton/memrize/actions/workflows/deploy.yml), choose **Run workflow**, select **main** and run. From a GitHub-authenticated terminal in this repository, use `gh workflow run deploy.yml --ref main`. Pushes and pull requests run tests only. No local AWS session is needed for a release.
 
-1. GitHub runs the local tests and both Docker checks, then packages the tested commit on a separate runner without AWS credentials.
+1. GitHub runs the local tests, the isolated Python suite against a checksum-pinned Kiro Crew release and both Docker checks, then packages the tested commit on a separate runner without AWS credentials.
 2. The production job rejects stale commits, obtains temporary AWS credentials and verifies the current deployment. It uploads a checksum-verified ZIP and updates only `ReleaseKey` in the existing `Memeriz` stack in `us-east-2`. It reuses the deployed template and retains all other parameters, including masked settings.
 3. Check that **verify** passes. The workflow verifies the Lambda code hashes for `Workspace`, `SignInMessage` and, when enabled, `ConsolidationWorker`. A runner without AWS credentials then checks public pages, sign-in screens, private route access controls and the hashes of the live source and [Kiro Crew](../integrations/kiro-crew/README.md) ZIPs.
 

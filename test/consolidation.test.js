@@ -104,7 +104,7 @@ for (const cloud of [false, true]) test('model auto-save works without file gran
   assert.ok(failed.modelIssue);
   assert.equal(failed.pending, 1);
   assert.equal(failed.recent.length, 0);
-  assert.equal((await submitAutoSave(store, id, 'I prefer dark mode.')).status, 'pending');
+  assert.equal((await submitAutoSave(store, id, 'I prefer dark mode.')).status, 'skipped');
   const done = await manage();
   assert.equal(calls, 2);
   assert.equal(done.pending, 0);
@@ -340,7 +340,14 @@ for (const cloud of [false, true]) test('save receipts commit with the original 
   await check(key, 'auto_save_memory', ack);
   await check(queued, 'auto_save_memory', { status: 'pending' });
   assert.equal((await manage(run)).lastRun.added, 1);
-  assert.deepEqual(await auto(queued, text).prior(), { status: 'pending' });
+  const final = await auto(queued, text).prior();
+  assert.equal(final.status, 'saved');
+  assert.equal((await store.memory(id, final.id)).body, text);
+  await check(queued, 'auto_save_memory', final);
+  const discarded = randomUUID();
+  await capture(discarded, 'I prefer green tea.');
+  await manage({ ...options, enabled: false });
+  await check(discarded, 'auto_save_memory', { status: 'skipped' });
 });
 
 for (const cloud of [false, true]) test('organizer works across capture, graph, review and forgetting on ' +
@@ -434,7 +441,10 @@ for (const cloud of [false, true]) test('cleanup archives only exact automatic c
   for (const key of keep) assert.notEqual((await store.memory(id, key)).status, 'archived');
   for (const key of [expired, duplicate]) {
     assert.equal((await store.memory(id, key)).status, 'archived');
-    assert.ok((await changeGraph(store, id, key, { action: 'status', status: 'active' })).ok);
+    const event = (await manage()).activity.find(row => row.memoryId === key);
+    assert.ok(event.canUndo && event.action === 'archived');
+    await manage({ action: 'undoActivity', id: event.id });
+    assert.equal((await store.memory(id, key)).status ?? 'active', 'active');
   }
   assert.equal((await manage(run)).lastRun.archived, undefined);
   for (const key of [expired, duplicate]) assert.equal((await store.memory(id, key)).version, 1);
@@ -1076,4 +1086,51 @@ test('turning off analysis during the last evidence read stops the outgoing requ
   } }), { status: 409 });
   assert.equal(requests, 0);
   assert.equal((await manage()).reflect, false);
+});
+
+for (const cloud of [false, true]) test('explicit updates are scoped, reversible and revision guarded on ' +
+  (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
+  const { store, id, manage, grant, other } = await fixture(t, cloud, 'edit');
+  await manage({ ...options, modelOnly: true, model: true });
+  const submit = async (text, review = false) => {
+    const request = saveRequest(store, grant, randomUUID(), 'auto_save_memory', text);
+    assert.equal((await captureStatement(store, id, text, grant, request)).status, 'pending');
+    await runConsolidation(store, id, { extract: async () => [{ message: 0, quote: text, title: text, kind: 'Preference', review }] });
+    return request.prior();
+  };
+  const first = await submit('I prefer dark mode.');
+  assert.equal(first.status, 'saved');
+  await new Promise(resolve => setTimeout(resolve, 5)); // A correction must be strictly newer.
+  const update = await submit('I now prefer light mode.', true);
+  assert.equal(update.status, 'saved');
+  const [latest, earlier] = (await manage()).activity;
+  assert.equal(latest.action, 'updated');
+  assert.ok(latest.canUndo && !earlier.canUndo);
+  assert.equal((await store.memory(id, first.id)).status, 'superseded');
+  assert.equal(latest.previousTitle, 'I prefer dark mode.');
+  const undo = { action: 'undoActivity', id: latest.id };
+  await assert.rejects(organizer(store, other.id, undo), { status: 409 });
+  await assert.rejects(manage({ ...undo, id: earlier.id }), { status: 409 });
+  assert.ok((await manage(undo)).activity[0].undone);
+  assert.equal((await store.memory(id, update.id)).status, 'archived');
+  assert.equal((await store.memory(id, first.id)).status ?? 'active', 'active');
+  await assert.rejects(manage(undo), { status: 409 });
+  const third = await submit('I prefer Vim.');
+  const saved = (await manage()).activity[0];
+  await changeGraph(store, id, third.id, { action: 'status', status: 'pinned' });
+  assert.equal((await submit('I now prefer Emacs.')).status, 'conflict');
+  assert.equal((await store.memory(id, third.id)).status, 'pinned');
+  await assert.rejects(manage({ ...undo, id: saved.id }), { status: 409 });
+});
+
+test('a change from a write-only grant cannot supersede another fact', async t => {
+  const { store, id, manage, grant } = await fixture(t);
+  await manage({ ...options, modelOnly: true, model: true });
+  for (const text of ['I live in London.', 'I now live in Toronto.']) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await captureStatement(store, id, text, grant);
+    await runConsolidation(store, id, { extract: async () => [{ message: 0, quote: text, title: text, kind: 'Fact', review: false }] });
+  }
+  assert.deepEqual((await manage()).activity.map(r => r.action), ['saved']);
+  assert.equal((await manage()).suggestions[0].action, 'supersedes');
 });
