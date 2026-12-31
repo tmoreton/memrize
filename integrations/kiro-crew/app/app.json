@@ -1,7 +1,7 @@
 {
   "name": "memrize",
   "displayName": "Memrize",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minKiroCrewVersion": "0.17.1",
   "description": "Add read-only context and search from a bound Memrize profile to a Crew member’s own memory.",
   "author": "Memrize",

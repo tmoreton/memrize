@@ -10,14 +10,14 @@ December 30, 2026 · Compared with revision `20a9bfa`
 | --- | --- |
 | Copying the prompt required a session on the setup route. Approval also opened the dashboard and loaded its graph. | The public prompt works before sign-in. Approval loads the profile picker and shows the verification result on its own page. |
 | Setup prompted for a test write after the installer had already verified access. | Setup ends after a verified lookup. An optional test remains under **Agent connections → Manage**. |
-| The dashboard counted possible links on entry and prompted for more after a save. | The default List view shows saved memories. **Tools → Organize → Memory health** runs the scan on request. |
+| The dashboard counted possible links on entry and prompted for more after a save. | The default List view shows saved memories. **Tools → Settings → Memory health** runs the scan on request. |
 | A full list of 40 unsaved suggestions could halt subsequent batches. A dense message could replay indefinitely. | New proposals can displace older unsaved proposals. A batch can defer actual memory writes to the next pass. Suggestions alone cannot force a replay. |
 | A possible link could hold back a clear fact. | The Organizer can save the quoted fact and leave the inferred link optional. A unique, explicitly named project can still link automatically. |
-| Older captures could be hard to distinguish from manually entered notes. | **Filters → Unedited auto-saves** isolates untouched captures. Each list row has edit and delete controls. **Undo** and **Trash** support recovery. |
+| Older captures could be hard to distinguish from manually entered notes. | **Filters → Unedited auto-saves** isolates untouched captures. Each list row has Edit and Forget controls. **Undo** and **Trash** support recovery. |
 
 ## What gets saved
 
-With model extraction approved, the Organizer uses a short AI-generated title to summarize each selected fact. It checks the original sentence against the user’s message and keeps that wording in the note. For example, a note titled **Database · SQLite** can contain “We use SQLite for Orchard.” **Tools → Organize** shows recent saves first. Selecting a note opens its details. Archiving it removes it from ordinary agent recall.
+With model extraction approved, the Organizer uses a short AI-generated title to summarize each selected fact. It checks the original sentence against the user’s message and keeps that wording in the note. For example, a note titled **Database · SQLite** can contain “We use SQLite for Orchard.” **Activity** shows recent saves first. Selecting a note opens its details. Archiving it removes it from ordinary agent recall.
 
 An uncertain statement, a possible duplicate or a proposed correction can remain under **Optional suggestions**. A new, clear statement with the same wording can resolve an earlier uncertain proposal. Conflicting claims cannot silently replace a saved fact. The retention period for unsaved evidence defaults to seven days. The 40-item limit on unsaved suggestions is separate from the 40 suggestions about existing notes. Rotation leaves saved notes and original conversations alone.
 
@@ -49,7 +49,7 @@ The [agent commands](agents.md#manage-memories-in-chat) cover checking sync, sum
 
 ## Where automation ends
 
-- New native approvals offer profile-wide file and conversation access separately. By default the agent can manage memories only. Both sources and older chats are selected initially. Narrow the sources or choose **Lower access** before approval. [Agent permissions](agents.md)
-- Capture needs the helper running on the agent’s computer. On supported systems it can resume at sign-in. Ask the agent to check its last sync or resume a stopped helper. Native grants last up to 30 days. **Agent connections → Capture** shows status and lets the owner pause or change scope. [Automatic capture](history-sync.md#automatic-capture)
+- New native approvals offer profile-wide file and conversation access separately. By default the agent can manage memories only. Both sources and older chats are selected initially. Narrow the sources or choose **Choose permissions** before approval. [Agent permissions](agents.md)
+- Capture needs the helper running on the agent’s computer. On supported systems it can resume at sign-in. Ask the agent to check its last sync or resume a stopped helper. Native grants last up to 30 days. **Agent connections → Manage → Automatic capture** shows status and lets the owner pause or change scope. [Automatic capture](history-sync.md#automatic-capture)
 - A pending tool result confirms delivery only. Model failures leave a batch queued until retry or expiry. Other MCP clients can submit only the statements available to them. Tab sharing ends on close or reload.
-- Profile-wide AI analysis and automatic promotion of corroborated facts remain separate choices under **Tools → Organize → Settings → More settings**. Manual history imports still offer a preview before saving.
+- Profile-wide AI analysis and automatic promotion of corroborated facts remain separate choices under **Tools → Settings → Automatic memory → More settings**. Manual history imports still offer a preview before saving.

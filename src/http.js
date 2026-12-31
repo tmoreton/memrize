@@ -1,7 +1,7 @@
 import { historyImport } from './history-import.js';
 import { approveCapture, approveProjectSaves, approveTabSaves, captureApproval, captureAvailable, captureChange,
   ownerCapture, projectCatalog, submitAutoSave, withCaptureHealth } from './capture.js';
-import { modelName, organizer, readOverview } from './consolidation.js';
+import { correctionFor, modelName, organizer, readOverview } from './consolidation.js';
 import { captureModel } from './consolidation-model.js';
 import { attributeUsage } from './usage.js';
 import { manageProfile, profileAction } from './profiles.js';
@@ -952,7 +952,7 @@ export function createApp(defaultStore, { hosted } = {}) {
           return send(response, 200, await backupRoute(store, user, profile, await readJson(request, 4 * 1024 * 1024)));
         }
         if (parts.length === 4 && parts[3] === 'search' && method === 'GET') {
-          const input = parse(desktopQuery, Object.fromEntries(url.searchParams));
+          const input = parse(desktopQuery.extend({ resourcesOnly: z.literal('1').optional() }), Object.fromEntries(url.searchParams));
           return send(response, 200, await searchWorkspace(store, profile, input));
         }
         if (['files', 'file-uploads', 'conversations', 'file-graph', 'file-settings'].includes(parts[3])) {
@@ -1004,7 +1004,8 @@ export function createApp(defaultStore, { hosted } = {}) {
           if (url.searchParams.has('receipt')) {
             await attachReceipts(store, profileId, connections, parse(id, url.searchParams.get('receipt')));
           }
-          return send(response, 200, { connections });
+          return send(response, 200, { connections: url.searchParams.has('health')
+            ? await withCaptureHealth(store, connections) : connections });
         }
         if (parts.length === 4 && parts[3] === 'recall-sample' && method === 'POST') {
           const { connectionId } = parse(z.strictObject({ connectionId: z.union([id, z.literal('desktop'), z.literal('chatgpt')]) }),
@@ -1106,7 +1107,8 @@ export function createApp(defaultStore, { hosted } = {}) {
           assert(memory, 404, 'Memory not found.');
           if (method === 'GET') {
             if (siteRead) await recordOpen(store, 'chatgpt', profileId, memory);
-            return send(response, 200, { memory });
+            const correction = !siteRead && url.searchParams.has('actions') && await correctionFor(store, profileId, memory);
+            return send(response, 200, { memory, ...(correction && { correction }) });
           }
           if (method === 'PATCH') {
             const edited = await store.editMemory(profileId, memoryId, parse(editInput, await readJson(request)), now, user.email);
@@ -1116,7 +1118,12 @@ export function createApp(defaultStore, { hosted } = {}) {
           }
           if (method === 'DELETE') {
             assert(request.headers.origin === origin, 403, 'Delete from your workspace.');
-            const result = await removeMemory(store, profileId, memoryId, parse(deletion, await readJson(request)));
+            const expected = parse(deletion, await readJson(request));
+            if (expected.previous) {
+              const correction = await correctionFor(store, profileId, memory);
+              assert(correction?.previous?.id === expected.previous.id, 409, 'This update changed. Reopen the memory.');
+            }
+            const result = await removeMemory(store, profileId, memoryId, expected);
             await recordActivity(store, profileId, { action: 'memory.deleted', resourceId: memoryId });
             return result ? send(response, 200, result) : send(response, 204);
           }

@@ -11,13 +11,14 @@ import time
 import uuid
 import os
 import unicodedata
+from collections import Counter
 from pathlib import Path
 
 from aiohttp import ClientSession, DummyCookieJar, web
 from kiro_crew.apps import proxy_auth
 from kiro_crew.memory_provider import contract
 
-from bindings import APP, PROVIDER, Binding, add_pair, decode, load, private_dir, read_file, require, valid_project
+from bindings import APP, PROVIDER, SLUG, Binding, add_pair, decode, load, private_dir, read_file, require, valid_project
 from memrize import KINDS, SENSITIVE, Client, items
 
 ROOT = Path(__file__).resolve().parent
@@ -173,6 +174,42 @@ async def approval(session: ClientSession, request_id: str, proof: str) -> dict 
             return result
 
 
+def private_pairs(root: Path) -> set[tuple[str, str]] | None:
+    """Read the local roster only for signed owner setup. Never load or rewrite Crew settings."""
+    try:
+        config = read_file(root.parents[1] / "config.json", private=False)
+    except (OSError, ValueError, RecursionError):
+        return None
+    agents, stores = config.get("agents"), config.get("memory_stores")
+    if not isinstance(agents, dict) or not isinstance(stores, dict):
+        return None
+
+    def ids(rows, key):
+        return Counter(row[key] for row in rows if isinstance(row, dict) and isinstance(row.get(key), str))
+
+    members = ids(agents.values(), "member_id")
+    if not members:
+        return None  # Host omits immutable IDs. Do not guess from agent names.
+    usage = ids(agents.values(), "memory_store")
+    owners = ids(stores.values(), "owner_member_id")
+    pairs = set()
+    for alias, agent in agents.items():
+        if not isinstance(agent, dict):
+            continue
+        member, store = agent.get("member_id"), agent.get("memory_store")
+        if not all(isinstance(v, str) and SLUG.fullmatch(v) and v not in ("default", "conformance", "shared")
+                   for v in (member, store)):
+            continue
+        if members[member] != 1 or usage[store] != 1 or owners[member] != 1 or store == config.get("default_memory_store"):
+            continue
+        record = stores.get(store)
+        if (isinstance(record, dict) and record.get("memory_version") == 2 and not record.get("former_owner")
+                and record.get("owner_member_id") == member and record.get("owner_member", "") in ("", alias)
+                and record.get("provider_mode", "inherit") == "inherit"):
+            pairs.add((member, store))
+    return pairs
+
+
 class Pairing:
     """Only one outstanding owner request. The browser receives no service credential."""
 
@@ -187,8 +224,21 @@ class Pairing:
             require(installed["name"] == APP and installed["enabled"] is True and installed["version"] == VERSION)
             if self.pending and self.pending["deadline"] <= time.time() * 1000:
                 self.pending = None
-            if data.get("action") == "start":
-                require(set(data) == {"action", "store", "member"})
+            if data == {"action": "choices"} or data.get("action") == "start":
+                pairs = private_pairs(self.root)
+                with private_dir(self.root, create=True) as folder:
+                    try:
+                        rows = load(folder)
+                    except FileNotFoundError:
+                        rows = {}
+                used = {row.member for row in rows.values()}
+                if data["action"] == "choices":
+                    if pairs is None:
+                        return {"state": "manual"}
+                    return {"state": "choices", "pairs": [{"member": m, "store": s} for m, s in sorted(pairs)
+                                                          if s not in rows and m not in used]}
+                detected = data.get("detected", False)
+                require(isinstance(detected, bool) and set(data) - {"detected"} == {"action", "store", "member"})
                 request_id = str(uuid.uuid4())
                 proof = secrets.token_urlsafe(32)
                 digest = hashlib.sha256(proof.encode()).hexdigest()
@@ -196,24 +246,29 @@ class Pairing:
                 store, member = data["store"], data["member"]
                 # Validate slugs and refuse duplicate local scopes before requesting a grant.
                 Binding(store, member, request_id, None, None, f"mzc_{request_id}.{request_id}.{proof}")
-                with private_dir(self.root, create=True) as folder:
-                    try:
-                        rows = load(folder)
-                    except FileNotFoundError:
-                        rows = {}
-                if store in rows or any(row.member == member for row in rows.values()):
+                if store in rows or member in used:
                     return {"state": "duplicate"}
-                self.pending = dict(owner=owner, id=request_id, proof=proof, store=store, member=member, deadline=deadline)
+                if (detected or pairs is not None) and (member, store) not in (pairs or set()):
+                    return {"state": "changed"}
+                self.pending = dict(owner=owner, id=request_id, proof=proof, store=store, member=member,
+                                    detected=pairs is not None, deadline=deadline)
                 return {"state": "ready", "id": request_id, "code": (digest[:4] + "-" + digest[4:8]).upper(),
                         "url": f"https://memrize.ai/connect#crew={request_id}.{digest}.{deadline}"}
             require(set(data) == {"action", "id"} and data["action"] == "finish")
             req = self.pending
             if not req or req["id"] != data["id"] or owner != req["owner"]:
                 return {"state": "expired"}
+            def still_owned():
+                pairs = private_pairs(self.root)
+                return pairs is None and not req["detected"] or (req["member"], req["store"]) in (pairs or set())
+
+            if not still_owned():
+                self.pending = None
+                return {"state": "changed"}
             result = await approval(session, req["id"], req["proof"])
             if result is None:
                 return {"state": "waiting"}
-            require(req["deadline"] > time.time() * 1000)
+            require(req["deadline"] > time.time() * 1000 and still_owned())
             credential = "mzc_" + result["owner"] + "." + req["id"] + "." + req["proof"]
             binding = Binding(req["store"], req["member"], result["profileId"], None, None, credential)
             await asyncio.to_thread(add_pair, self.root, binding)

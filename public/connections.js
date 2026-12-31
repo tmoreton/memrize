@@ -1,5 +1,5 @@
 import { $, activeDialog, button, copyField, dateLong, dateShort, dialog, downloadJSON, element, empty, field, input, select } from './ui.js';
-import { captureApproval, captureDialog, syncStatus } from './capture-ui.js';
+import { captureApproval, captureDialog, syncLabels, syncStatus } from './capture-ui.js';
 import { crewAvailable, crewSetup } from './crew-setup.js';
 import { agentClientNames, agentPrompt, agentRequest, crewRequest, chatgptPrompt, modelDisclosure, projectSetup, projectRequest, hostedSetup,
   pairingRequest, privateFilePrompt, promptControl, serverName } from './setup.js';
@@ -21,7 +21,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
         button('Coding project', () => connectionForm('project')),
         button('Other MCP client', () => connectionForm('token')),
         ...(app.remote ? [button('Background service', () => connectionForm('service'))] : []),
-        element('p', { class: 'muted' }, 'For text-only chats, open a memory and choose Copy for chat.')));
+        element('p', { class: 'muted' }, 'For text-only chats, open a memory and choose More actions → Copy for chat.')));
     other.open = options === true;
     dialog({ title: 'Connect an agent', controls: [...instructions(),
       ...(crewAvailable(app) ? [button('Kiro Crew', crew.connect)] : []), other], dismiss: false });
@@ -83,9 +83,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     const info = [permissions[permission]];
     if (!label.endsWith(' · ' + profileName)) info.unshift(profileName);
     const health = connection.health;
-    const captureLabel = { starting: 'Waiting for first sync', active: 'Sync active', paused: 'Capture paused',
-      stale: 'Sync overdue', retrying: 'Retrying sync', model_retry: 'Retrying extraction',
-      files_off: 'File access off', organizer_off: 'Organizer off' }[health?.state];
+    const captureLabel = syncLabels[health?.state];
     if (active && connection.managedCapture && health?.lastCheckAt) info.push('Last sync check ' + dateLong.format(health.lastCheckAt));
     else if (active && !connection.managedCapture && permission !== 'read') info.push(connection.autoSave ? 'Auto-save on' : 'Auto-save off');
     const { row, details, actions } = accessRow(label, info.join(' · '));
@@ -124,7 +122,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
       if (crewAvailable(app)) controls.append(button('Setup guide', () => crew.link(connection)));
     } else if (active && app.files) controls.append(button('File access', () => files.settings(profileId, id)));
     if (active && connection.managedCapture) {
-      actions.prepend(button('Capture', () => manageCapture(profileId, id), 'secondary', { 'aria-haspopup': 'dialog' }));
+      controls.prepend(button('Automatic capture', () => manageCapture(profileId, id), 'secondary', { 'aria-haspopup': 'dialog' }));
     } else if (active && permission !== 'read') {
       const toggle = button(connection.autoSave ? 'Turn off auto-save' : 'Turn on auto-save', async () => {
         toggle.disabled = true;
@@ -368,7 +366,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     const existing = app.profiles.find(matchesProfile);
     const profiles = profile ? [existing ? [existing.id, existing.name] : ['create', 'Create profile “' + profile + '”']]
       : profileOptions();
-    const scope = session ? 'This chat only · 1 hour' : name + ' across chats on the agent’s computer · 30 days';
+    const scope = session ? 'This chat only · 1 hour' : name + ' chats on this computer · 30 days';
     const automatic = projects && app.capture && captureApproval(projects, app.captureModel,
       permissionField('Memory permissions', 'permission', 'autoSave', { initial: 'read' }));
     const identity = element('span', { class: 'account-choice' }, location.host + ' · ' + email,

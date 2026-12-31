@@ -72,7 +72,7 @@ export function select(name, values, value) {
 export function dialog({ title, description = '', controls = [], extra = [], action = 'Save', danger = false, submit, cancel, dismiss = true }) {
   const modal = $('#dialog');
   activeDialog?.cleanup?.();
-  activeDialog = { submit, cancel };
+  activeDialog = { submit, cancel, returnTo: modal.open && activeDialog?.returnTo };
   $('#dialog-title').textContent = title;
   $('#dialog-description').replaceChildren(description);
   $('#dialog-description').hidden = !description;
@@ -138,10 +138,12 @@ $('#dialog-cancel').addEventListener('click', () => {
 $('#dialog').addEventListener('close', () => {
   if ($('#dialog').open) return;
   activeDialog?.cleanup?.();
+  const returnTo = activeDialog?.returnTo;
   activeDialog = null;
   $('#dialog-description').replaceChildren();
   $('#dialog-content').replaceChildren();
   $('#dialog-extra').replaceChildren();
+  if (returnTo && !$('#workspace').hidden) return void returnTo();
   if (document.activeElement === document.body && !$('#workspace').hidden) {
     (document.getElementById($('#dialog').dataset.returnRow) ?? $('#page-title')).focus({ preventScroll: true });
   }

@@ -7,8 +7,10 @@ Use a dedicated Crew member with a private, named memory store and a dedicated r
 ## Guided setup
 
 1. [Download the app](https://memrize.ai/download/memrize-kiro-crew.zip), unzip it and install the `memrize` folder in Crew’s Library. Review, trust and enable this app. Open **Memrize** in a signed-in owner dashboard.
-2. Enter your private member ID and the name of the store it owns. Choose **Pair**. Open the approval link, match the displayed code, choose one profile and approve read-only access. Return to Crew and choose **Finish pairing** within 15 minutes.
+2. Select the private member and store. If Crew does not expose the roster, enter the immutable member ID and the exact store name. Choose **Pair**. Open the approval link, match the displayed code, choose one profile and approve read-only access. Return to Crew and choose **Finish pairing** within 15 minutes.
 3. Select **Augment** and grant remote access in Crew as in step 5 below. This is a separate decision from approving a profile. Check recall in a new chat outside a project. **Test memory** in Memrize gives you a five-minute query without adding a note.
+
+For signed owner setup, app 0.3.0 reads the installed Crew home's local `config.json` when accessible. The picker shows only unused, uniquely owned version 2 stores that inherit the provider. It checks ownership again before finishing. It returns only member IDs and store names to the owner page. When the roster is unavailable, verify the two IDs yourself before pairing. After upgrading the app, renew Crew's version-specific remote access approval.
 
 Pairing requires a signed owner session. An agent, app token or shared user cannot link a profile. The browser gets a link with a public challenge. The app keeps the proof in memory until completion, expiry or restart. Finish contacts `https://memrize.ai/api/crew-setup/status` with the request ID and proof. The app saves the resulting credential to the same private file as manual setup. If pairing is interrupted after approval, revoke the unused grant before starting again. The setup page does not send your member or store name to Memrize.
 

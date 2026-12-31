@@ -3,7 +3,7 @@ import { id } from './contracts.js';
 import { captureModel, extractWithBedrock } from './consolidation-model.js';
 import { records, FileError } from './file-storage.js';
 import { contentKey, stableId } from './workspace-records.js';
-import { sameRevision } from './trash.js';
+import { correctionPair, sameRevision } from './trash.js';
 import { day, expire, inboxKey, messageCount, organizerState, registryKey, unavailable } from './organizer-inbox.js';
 import { active, corroborates, explicitCorrection, fingerprint, forgottenKeys, historyId, normalize, projectPairs, proposals, safeText, subjectOf, untouched } from './organizer-rules.js';
 import { organizerWrites, stale } from './organizer-writes.js';
@@ -95,6 +95,20 @@ export async function readOverview(store, profile) {
   return profileOverview(profile, await store.organizerRows(profile), config);
 }
 
+// Owner-only action metadata. The activity event, both revision stamps and
+// the shape of the link must agree before offering to forget two notes.
+export async function correctionFor(store, profile, memory) {
+  if (!memory.links?.some(l => l.type === 'supersedes' && l.from === memory.id)) return;
+  const config = await records(store, profile).read('organizer');
+  const event = config?.activity?.find(e => e.action === 'updated' && !e.undone &&
+    e.memory.id === memory.id && e.previous && sameRevision(memory, e.memory));
+  if (!event) return;
+  const previous = await store.memory(profile, event.previous.id, true);
+  if (!sameRevision(previous, event.previous)) return;
+  return { id: event.id, previousTitle: previous.title,
+    ...(correctionPair(memory, previous) && { previous: event.previous }) };
+}
+
 async function overview(store, profile) {
   const db = records(store, profile);
   const { state, config } = await organizerState(db);
@@ -111,7 +125,7 @@ async function overview(store, profile) {
     const canUndo = !event.undone && sameRevision(row, event.memory) &&
       (!event.previous || sameRevision(previous, event.previous));
     return [{ id: event.id, at: event.at, action: event.action, memoryId: row.id, title: row.title,
-      canUndo: !!canUndo, undone: !!event.undone, ...(previous && sameRevision(previous, event.previous) && { previousTitle: previous.title }) }];
+      canUndo: !!canUndo, undone: !!event.undone, ...(previous && sameRevision(previous, event.previous) && { previousTitle: previous.title, previousId: previous.id }) }];
   });
   if (expired.length || config.suggestions.length !== prior) await db.commit(state, [...expired, ['organizer', config]]);
   const recent = config.recent.filter(r => match(index, r) && index.get(r.id).status !== 'conflicting')

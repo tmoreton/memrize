@@ -25,7 +25,7 @@ function open(data, respond = () => data) {
       assert.equal(method, 'POST');
       return respond(input);
     },
-    element, currentProfile: () => profile, refresh() { refreshes++; },
+    element, settingsOnly: !data.enabled, currentProfile: () => profile, refresh() { refreshes++; },
     dialog: args => { controls = [...args.controls, ...args.extra]; },
     health: () => opened.push('health'), loadMemory: id => opened.push(id),
     button: (text, click) => element('button', { click }, text),
@@ -39,6 +39,21 @@ function open(data, respond = () => data) {
     text: () => walk(controls).filter(s => typeof s === 'string').join(' '),
     check(key, value) { const node = get(key); node.checked = value; node.dispatchEvent(new Event('change')); } };
 }
+
+test('Activity shows the previous title once beside its correction and restores both entries after Undo', async () => {
+  const old = { id: 'a', action: 'saved', memoryId: 'before', title: 'Denver', at: 1 };
+  const change = { id: 'b', action: 'updated', memoryId: 'after', title: 'Seattle', at: 2,
+    previousId: 'before', previousTitle: old.title, canUndo: true };
+  const data = { ...settings, enabled: true, activity: [change, old] };
+  const ui = open(data, () => ({ ...data, activity: [{ ...change, undone: true, canUndo: false }, old] }));
+  await ui.ready;
+  assert.match(ui.text(), /Replaced “Denver”/u);
+  assert.equal(ui.get('Denver'), undefined);
+  ui.get('Seattle').click();
+  assert.deepEqual(ui.opened, ['after']);
+  await ui.get('Undo').click();
+  assert.ok(ui.get('Denver'));
+});
 
 test('new Organizer activations disclose the default model and preserve it on save', async () => {
   const data = { ...settings, modelOnly: true, modelName: 'Amazon Nova Lite' };

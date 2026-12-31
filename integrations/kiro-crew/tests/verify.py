@@ -169,7 +169,40 @@ class Integration(unittest.IsolatedAsyncioTestCase):
                 async with session.request("POST", self.backend.make_url(target), data=raw, headers=headers) as response:
                     return response.status, await response.json()
 
-        create = {"action": "start", "member": "cedar", "store": "cedar-private"}
+        choose = {"action": "choices"}
+        self.assertEqual((await pair(choose, None))[0], 403)
+        self.assertEqual((await pair(choose, "agent-tool", ""))[0], 403)
+        self.assertEqual((await pair(choose))[1]["result"], {"state": "manual"})
+        path = home / "config.json"
+        saved_config = path.read_bytes()
+        self.addCleanup(path.write_bytes, saved_config)
+        roster = json.loads(saved_config)
+        roster["agents"] = {
+            "bot": {"member_id": "cedar", "memory_store": "cedar-private", "extra": "never included"},
+            "alone": {"member_id": "birch", "memory_store": "built-in"},
+            "someone": {"member_id": "other", "memory_store": "mismatch"},
+        }
+        roster["memory_stores"] = {
+            "cedar-private": {"memory_version": 2, "owner_member_id": "cedar", "owner_member": "bot"},
+            "built-in": {"memory_version": 2, "owner_member_id": "birch", "provider_mode": "builtin"},
+            "mismatch": {"memory_version": 2, "owner_member_id": "different"},
+        }
+        path.write_text(json.dumps(roster))
+        match = {"member": "cedar", "store": "cedar-private"}
+        self.assertEqual((await pair(choose))[1]["result"], {"state": "choices", "pairs": [match]})
+        create = dict(match, action="start", detected=True)
+        self.assertEqual((await pair(dict(create, member="other")))[1]["result"]["state"], "changed")
+        stale = (await pair(create))[1]["result"]["id"]
+        roster["agents"]["duplicate"] = {"member_id": "spare", "memory_store": match["store"]}
+        path.write_text(json.dumps(roster))
+        self.assertEqual((await pair(choose))[1]["result"]["pairs"], [])
+        with patch.object(server, "approval") as claim:
+            self.assertEqual((await pair({"action": "finish", "id": stale}))[1]["result"]["state"], "changed")
+            claim.assert_not_called()
+        path.write_bytes(saved_config)
+        self.assertEqual((await pair(create))[1]["result"]["state"], "changed")
+        del roster["agents"]["duplicate"]
+        path.write_text(json.dumps(roster))
         self.assertEqual((await pair(create, None))[0], 403)
         self.assertEqual((await pair(create, "agent-tool", ""))[0], 403)
         self.assertEqual((await pair(create, "app-token", ""))[0], 403)
@@ -193,6 +226,7 @@ class Integration(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(proof, json.dumps(ready))
         self.assertEqual((await pair(finish))[1]["result"]["state"], "expired")
         self.assertEqual((await pair(create))[1]["result"]["state"], "duplicate")
+        self.assertEqual((await pair(choose))[1]["result"]["pairs"], [])
         with bindings.private_dir(root) as folder:
             saved = bindings.load(folder)["cedar-private"]
         self.assertEqual(saved.profile_id, answer["profileId"])

@@ -2,8 +2,8 @@ import { hostedMembership, joinedRows, membership, memberships } from './project
 import { embeddingText } from './mail-recall.js';
 import { profileGuards } from './profiles.js';
 import { projectLookup } from './memory-graph.js';
-import { sameRevision, trashEntry } from './trash.js';
-import { forgottenKey } from './organizer-rules.js';
+import { correctionPair, sameRevision, trashEntry } from './trash.js';
+import { forgetCaptureKey, forgottenKey } from './organizer-rules.js';
 import { keywordMatches, keywordRevision } from './keyword-index.js';
 import { recordReceipt } from './read-history.js';
 import { embeddings, listVectorMemories, loadRows, suggestVectorMemories, timelineItem, timelineKey } from './vector-memory.js';
@@ -443,7 +443,10 @@ export class DynamoStore {
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
         const saved = { status: 'saved', id, receipt };
-        const writes = [...checks, put, ...receiptWrites(saved)];
+        const forgotten = 'LIBRARY#' + profileId + '#' + forgetCaptureKey(profileId, statement);
+        const writes = [...checks, put, ...receiptWrites(saved), { ConditionCheck: {
+          TableName: this.table, Key: this.key(forgotten), ConditionExpression: 'attribute_not_exists(sk)',
+        } }];
         let revision, named;
         if (project) {
           revision = (await this.read('KEYWORD_REV#' + profileId))?.revision ?? null;
@@ -466,6 +469,7 @@ export class DynamoStore {
           } });
         }
         if (await this.transact(writes, undefined, revision)) return saved;
+        if (await this.read(forgotten)) return finish({ status: 'skipped' });
         if (await request?.prior()) return null; // Return the winning receipt through the authenticated caller.
         if (checks.length && !await this.transact(checks)) return null;
         const winner = await this.memory(profileId, id);
@@ -748,15 +752,22 @@ export class DynamoStore {
       check.ConditionExpression += ' AND autoReceipt = :receipt';
       check.ExpressionAttributeValues[':receipt'] = receipt;
     }
-    const neighbors = await this.graphRows(profileId, neighborIds(row));
-    const { embedding, memoryScope, autoReceipt, ...snapshot } = row;
-    const entry = removal?.days && trashEntry(snapshot, neighbors, removal.days);
+    const pair = removal?.expected.previous;
+    const prior = pair && await this.read(memoryKey(profileId, pair.id));
+    if (pair && (!removal.days || !sameRevision(prior, pair) || !correctionPair(row, prior))) return false;
+    const neighbors = prior ? [] : await this.graphRows(profileId, neighborIds(row));
+    const snapshot = ({ embedding, memoryScope, autoReceipt, pk, sk, ...note }) => note;
+    const entry = removal?.days && trashEntry(snapshot(row), neighbors, removal.days, prior && snapshot(prior));
+    const notes = prior ? [row, prior] : [row];
+    const blocks = new Set(notes.flatMap(note => [forgottenKey(profileId, note.body),
+      ...(removal?.expected.forget ? [forgetCaptureKey(profileId, note.body)] : [])]));
     const deleted = await this.transact([{ Delete: { TableName: this.table, Key: key, ...check } },
       ...(entry ? [this.put('TRASH#' + profileId + '#' + entry.id, entry)] : []),
-      ...neighbors.map(peer => this.graphWrite(profileId, detachNeighbor(peer, id))),
-      { Put: { TableName: this.table, Item: this.key('LIBRARY#' + profileId + '#' + forgottenKey(profileId, row.body)) } },
-      { Delete: { TableName: this.table, Key: this.key(timelineKey(profileId, row)) } },
-      ...this.captureIndexWrites(profileId, row, null)]);
+      ...neighbors.map(peer => this.graphWrite(profileId, detachNeighbor(peer, id, removal?.expected.forget))),
+      ...(prior ? [{ Delete: { TableName: this.table, Key: this.key(memoryKey(profileId, prior.id)), ...revisionCheck(prior) } }] : []),
+      ...[...blocks].map(block => ({ Put: { TableName: this.table, Item: this.key('LIBRARY#' + profileId + '#' + block) } })),
+      ...notes.flatMap(note => [{ Delete: { TableName: this.table, Key: this.key(timelineKey(profileId, note)) } },
+        ...this.captureIndexWrites(profileId, note, null)])]);
     return deleted && entry ? entry : deleted;
   }
 }

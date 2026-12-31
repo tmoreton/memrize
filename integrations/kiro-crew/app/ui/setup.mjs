@@ -1,5 +1,5 @@
 // Render directly with the installed Crew host. No external scripts or credentials.
-import { createElement as h, useState } from 'react';
+import { createElement as h, useEffect, useState } from 'react';
 import { useAppApi } from '@kirocrew/app-sdk';
 
 const action = { background: '#18634e', color: 'white', padding: '10px 16px', borderRadius: 9, fontWeight: 600 };
@@ -16,10 +16,31 @@ export default function Setup() {
   const [pair, setPair] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [choices, setChoices] = useState(null);
+  const [revision, setRevision] = useState(0);
+  function refresh() {
+    setChoices(null);
+    setPair(null);
+    setRevision(value => value + 1);
+  }
+  useEffect(() => {
+    let current = true;
+    api.post('/apps/memrize/api/pair', { action: 'choices' }).then(({ result }) => {
+      if (current) setChoices(result.state === 'choices' ? result.pairs : 'manual');
+    }).catch(() => {
+      if (current) {
+        setChoices([]);
+        setMessage('Open this page as the Crew owner and try again.');
+      }
+    });
+    return () => { current = false; };
+  }, [revision]);
+  const manual = choices === 'manual';
   async function send(event) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || !choices?.length) return;
     const fields = Object.fromEntries(new FormData(event.currentTarget));
+    if (!pair && !manual) Object.assign(fields, choices[fields.index]);
     if (!pair && ![fields.member, fields.store].every(value => /^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$/.test(value)
       && !['default', 'conformance'].includes(value))) {
       return setMessage('Use a private member and named store. Check the lowercase IDs in Crew.');
@@ -28,13 +49,14 @@ export default function Setup() {
     setMessage('');
     try {
       const { result } = await api.post('/apps/memrize/api/pair', pair
-        ? { action: 'finish', id: pair.id } : { action: 'start', member: fields.member, store: fields.store });
+        ? { action: 'finish', id: pair.id } : { action: 'start', member: fields.member, store: fields.store, detected: !manual });
       if (result.state === 'ready' && result.url.startsWith('https://memrize.ai/connect#crew=')) {
         setPair({ ...result, member: fields.member, store: fields.store });
       } else if (result.state === 'linked') setPair({ ...pair, state: 'linked' });
       else if (result.state === 'waiting') setMessage('Approve the matching code in Memrize first, then try again.');
       else if (result.state === 'duplicate') setMessage('This member or store already has a binding. Use a separate private member and store.');
-      else { setPair(null); setMessage('The request expired. Start pairing again.'); }
+      else if (result.state === 'changed') { refresh(); setMessage('The private store changed. Check ownership and start again.'); }
+      else { refresh(); setMessage('The request expired. Start pairing again.'); }
     } catch {
       setMessage('Use an owner session in Crew. Check the IDs and choose an unused profile. File setup is also available in Memrize.');
     } finally { setBusy(false); }
@@ -45,7 +67,13 @@ export default function Setup() {
       h('h1', { style: { fontWeight: 650, fontSize: 24 } }, linked ? 'Profile linked' : 'Connect Memrize'),
       !pair ? h('div', { style: grid },
         note('Read memories from one profile alongside Crew memory. Choose a private member and the named store it owns. Shared Crew and project chats are excluded.'),
-        field('member', 'Member ID', 'atlas'), field('store', 'Memory store', 'atlas-store'),
+        choices === null ? note('Checking private stores…') : manual
+          ? h('div', { style: grid }, field('member', 'Member ID', 'atlas'), field('store', 'Memory store', 'atlas-store'))
+          : choices.length ? h('label', { style: { ...grid, gap: 6 } }, 'Private member and store',
+            h('select', { name: 'index', style: input, required: true, defaultValue: choices.length === 1 ? '0' : '' },
+              choices.length > 1 && h('option', { value: '', disabled: true }, 'Choose a member'),
+              ...choices.map(({ member, store }, index) => h('option', { key: member, value: index }, member + ' · ' + store))))
+            : note('No unused private stores found. Check that your member owns a named store that inherits the memory provider.'),
         note('These names stay on your Crew computer. Saving, file access and chat imports stay off.'))
         : h('div', { style: grid }, h('strong', null, pair.member + ' · ' + pair.store),
           linked ? note('Select Augment and approve remote access in Crew. Start a new chat outside a project and try memory_recall.')
@@ -55,8 +83,9 @@ export default function Setup() {
               h('a', { href: pair.url, rel: 'noopener noreferrer', target: '_blank', style: { textDecoration: 'underline' } }, 'Open Memrize to approve ↗'),
               h('input', { 'aria-label': 'Approval link', readOnly: true, value: pair.url, style: input, onFocus: e => e.target.select() }),
               note('After approval, finish here to retrieve your connection from memrize.ai.'))),
-      !linked && h('button', { type: 'submit', disabled: busy, style: action }, busy ? 'Working…' : pair ? 'Finish pairing' : 'Pair'),
-      pair && h('button', { type: 'button', disabled: busy, onClick: () => { setPair(null); setMessage(''); } },
+      !pair && choices?.length === 0 && h('button', { type: 'button', onClick: refresh, style: action }, 'Check again'),
+      !linked && !!choices?.length && h('button', { type: 'submit', disabled: busy, style: action }, busy ? 'Working…' : pair ? 'Finish pairing' : 'Pair'),
+      pair && h('button', { type: 'button', disabled: busy, onClick: () => { refresh(); setMessage(''); } },
         linked ? 'Link another member' : 'Start over'),
       h('div', { role: 'status' }, message)));
 }

@@ -23,6 +23,9 @@ export function fingerprint(body) {
   return fact ? [fact.subject, fact.value].join('/') : text;
 }
 const forgotten = (profile, key) => 'organizer-forgot#' + stableId([profile, key]);
+// Explicit Forget also applies to direct, non-model automatic saves.
+export const forgetCaptureKey = (profile, body) => 'organizer-forgot#capture-' +
+  stableId([profile, fingerprint(correctionText(body) ?? body)]);
 export const forgottenKey = (profile, body) => forgotten(profile, fingerprint(body));
 
 // Before direct preferences had subjects, forgetting one recorded the literal
@@ -30,7 +33,8 @@ export const forgottenKey = (profile, body) => forgotten(profile, fingerprint(bo
 export function forgottenKeys(profile, body) {
   const text = canonical(body);
   const key = forgottenKey(profile, body);
-  return directPreference(text) || candidate(text)?.projectType ? [key, forgotten(profile, text)] : [key];
+  return [key, forgetCaptureKey(profile, body),
+    ...(directPreference(text) || candidate(text)?.projectType ? [forgotten(profile, text)] : [])];
 }
 export const active = row => row && !retiredCapture(row);
 export const untouched = row => isSyncedHistory(row) && automaticHistoryTitle(row) && !row.graphVersion;

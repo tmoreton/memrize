@@ -13,14 +13,14 @@ export const workspaceOutput = z.strictObject({
 
 // Call only with an owner session or an explicitly file-enabled connection.
 // Interleave by rank so independent search engines cannot dominate by scale.
-export async function searchWorkspace(store, profile, { query, limit }) {
+export async function searchWorkspace(store, profile, { query, limit, resourcesOnly = false }) {
   const api = library(store, profile.id);
   // Keep a single in-flight embedding scoped to this query. The file search
   // timeout may abandon its wait but must not abort the memory search.
   let vector;
   const embedQuery = store.embed && (() => vector ??= Promise.resolve().then(() => store.embed(query)));
   const [notes, files, threads] = await Promise.all([
-    store.listMemories(profile.id, { query, limit, offset: 0, embedQuery }),
+    resourcesOnly ? { items: [] } : store.listMemories(profile.id, { query, limit, offset: 0, embedQuery }),
     api.files(query, embedQuery), api.conversations(query),
   ]);
   const queues = [

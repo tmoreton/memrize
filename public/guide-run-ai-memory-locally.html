@@ -63,7 +63,7 @@ npx "file:$HOME/memrize.tgz" start</code></pre>
         </section>
         <section class="guide-section">
           <h2 id="backup" tabindex="-1">Back up the workspace</h2>
-          <p>For a portable profile backup, open <strong>Tools → Backup / restore</strong>. Choose whether to encrypt the archive with a passphrase. Store the backup in a private location. For a complete Docker installation backup, stop the service and back up the <code>workspace-data</code> volume.</p>
+          <p>For a portable profile backup, open <strong>Tools → Import / Export → Backup / restore</strong>. Choose whether to encrypt the archive with a passphrase. Store the backup in a private location. For a complete Docker installation backup, stop the service and back up the <code>workspace-data</code> volume.</p>
           <p>For a native installation, stop the local server. Back up the SQLite file with any journal files and the skill directory if present. The npx launcher saves these in <code>~/.memrize</code>. These are the default paths for a source installation.</p>
           <ul>
             <li><code>.data/memory.sqlite</code> stores Markdown, previous versions, the search index, accounts and permissions.</li>

@@ -10,7 +10,9 @@ import { DynamoStore } from '../src/dynamo-store.js';
 import { fileAccess, library } from '../src/files.js';
 import { records, digest } from '../src/file-storage.js';
 import { historyImport } from '../src/history-import.js';
-import { organizer, readOverview, runConsolidation } from '../src/consolidation.js';
+import { changeTrash, listTrash, removeMemory } from '../src/trash.js';
+import { revision } from '../src/organizer-writes.js';
+import { correctionFor, organizer, readOverview, runConsolidation } from '../src/consolidation.js';
 import { reflectProfile } from '../src/profile-reflection.js';
 import { localSweep } from '../src/local-organizer.js';
 import { sweep } from '../src/consolidation-worker.js';
@@ -1121,6 +1123,42 @@ for (const cloud of [false, true]) test('explicit updates are scoped, reversible
   assert.equal((await submit('I now prefer Emacs.')).status, 'conflict');
   assert.equal((await store.memory(id, third.id)).status, 'pinned');
   await assert.rejects(manage({ ...undo, id: saved.id }), { status: 409 });
+});
+
+for (const cloud of [false, true]) test('Forget removes a correction pair and restores it together on ' +
+  (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
+  const { store, id, manage, grant, other } = await fixture(t, cloud, 'edit');
+  await manage({ ...options, modelOnly: true, model: true });
+  const submit = async text => {
+    const req = saveRequest(store, grant, randomUUID(), 'auto_save_memory', text);
+    assert.equal((await captureStatement(store, id, text, grant, req)).status, 'pending');
+    await runConsolidation(store, id, { extract: async () => [{ message: 0, quote: text, title: text, kind: 'Fact', review: false }] });
+    return (await req.prior()).id;
+  };
+  const old = await submit('I live in Denver.');
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const current = await submit('I now live in Seattle.');
+  const read = key => store.memory(id, key, true);
+  const note = await read(current);
+  const info = await correctionFor(store, id, note);
+  assert.equal(info.previous.id, old);
+  const expected = { ...revision(note), forget: true, previous: info.previous };
+  await assert.rejects(removeMemory(store, id, current, { ...expected, previous: { ...info.previous, id: current } }), { status: 409 });
+  assert.ok(await read(old));
+  const removed = await removeMemory(store, id, current, expected);
+  assert.ok(!await read(current) && !await read(old));
+  assert.equal((await listTrash(store, id)).items[0].previousTitle, 'I live in Denver.');
+  const restore = { action: 'restore', id: removed.id };
+  await assert.rejects(changeTrash(store, other.id, restore), { status: 404 });
+  for (const city of ['Seattle', 'Denver']) {
+    assert.equal((await store.autoSave(id, 'I live in ' + city + '.', 'Codex', grant)).status, 'skipped');
+  }
+  assert.equal((await changeTrash(store, id, restore)).skipped, 0);
+  assert.equal((await read(old)).status, 'superseded');
+  assert.deepEqual((await read(current)).links, note.links);
+  await assert.rejects(removeMemory(store, id, current, expected), { status: 409 });
+  await removeMemory(store, id, current, { ...revision(await read(current)), forget: true });
+  assert.equal((await read(old)).status, 'archived');
 });
 
 test('a change from a write-only grant cannot supersede another fact', async t => {

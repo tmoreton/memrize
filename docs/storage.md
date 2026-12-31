@@ -37,7 +37,7 @@ When either pool fills or vector search is unavailable, the hosted service check
 
 A warm runtime can reuse the index for five minutes after checking the current revision. The cache holds only hashes and note keys, isolated by table, account and profile. Large indexes are processed in chunks. If the revision changes during a rebuild or a known note is missing from the timeline, the service falls back to a paginated text query. It reads current records before ranking, so hash collisions can add reads but cannot qualify a result.
 
-**Search all** combines notes, current file revisions and conversation messages within one profile. Agent access to `search_workspace` requires explicit file permission and a current connection. Search results include a version or message ID where applicable. Hosted search shares one query embedding across notes and files within a request. Repeated passages sampled while indexing a document share one embedding per distinct model input.
+**Search this profile** combines notes, current file revisions and conversation messages within one profile. Agent access to `search_workspace` requires explicit file permission and a current connection. Search results include a version or message ID where applicable. Hosted search shares one query embedding across notes and files within a request. Repeated passages sampled while indexing a document share one embedding per distinct model input.
 
 For deletion, recovery and agent access while archived, see [Profiles and Trash](profiles.md).
 
@@ -51,7 +51,7 @@ A scoped question ranks the selected project and its confirmed direct members. H
 
 ## Links, status and upgrades
 
-**Tools → Organize → [Memory health](health.md)** scans the profile in pages and compares memories across pages. It suggests duplicate text, possible conflicts, past dates and related notes. Approvals check the current revisions. Dismissals stay in this browser and suggestions can return after the underlying details change. Memory health also shows recent agent opens and search results.
+**Tools → Settings → [Memory health](health.md)** scans the profile in pages and compares memories across pages. It suggests duplicate text, possible conflicts, past dates and related notes. Approvals check the current revisions. Dismissals stay in this browser and suggestions can return after the underlying details change. Memory health also shows recent agent opens and search results.
 
 The dashboard graph reads up to 150 memory records per page from the selected profile, using only IDs, titles, types, statuses, update times and links. SQLite omits the note text and revision history from this query. DynamoDB projects these fields from the current rows. The initial graph requests up to four pages. If more remain, it also includes the latest 16 summaries so recent writes stay visible. **Load more** expands that range. Text search uses the normal recall results. The graph draws an edge only when both displayed endpoints have matching links.
 
@@ -82,7 +82,7 @@ For an existing installation, deploy the updated runtime and wait for invocation
 
 ## Import a Markdown folder
 
-In a local or hosted profile, choose **Tools → Markdown folder**. Select a folder of `.md` files and review the count and destination before importing. Memrize includes subfolders, skips hidden paths and private revision files, and reports empty notes or notes over 4,000 characters. If the folder contains the older `local/memories/` layout, only that subtree is selected.
+In a local or hosted profile, choose **Tools → Import / Export → Markdown folder**. Select a folder of `.md` files and review the count and destination before importing. Memrize includes subfolders, skips hidden paths and private revision files, and reports empty notes or notes over 4,000 characters. If the folder contains the older `local/memories/` layout, only that subtree is selected.
 
 Give each source a distinct name, such as `work-laptop`. Reuse the same name and relative file paths for future imports. Changed files update their existing notes and retain revision history. Dashboard edits and deletions take precedence. Moving a file to a new path creates a separate note. **Download Markdown** exports the selected profile as one readable document.
 

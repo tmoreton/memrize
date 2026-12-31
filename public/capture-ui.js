@@ -2,6 +2,35 @@ import { button, dateLong, dialog, element as el, select } from './ui.js';
 import { allThreads, captureHealth, hasThreads, providers, validSelection } from './capture-scope.js';
 import { modelDisclosure } from './setup.js';
 
+export const syncLabels = { starting: 'Waiting for first sync', active: 'Sync active', paused: 'Capture paused',
+  stale: 'Sync overdue', retrying: 'Retrying sync', model_retry: 'Retrying extraction',
+  files_off: 'File access off', organizer_off: 'Organizer off' };
+
+// An approval, a successful read and a recent sync are different signals.
+export function profileStatus(connections, now = Date.now()) {
+  const managed = connections.filter(c => c.managedCapture);
+  const states = managed.map(c => c.health?.state ?? 'unknown');
+  const issue = ['stale', 'files_off', 'organizer_off', 'unknown', 'model_retry', 'retrying'].find(s => states.includes(s));
+  const active = managed.filter(c => c.health?.state === 'active');
+  const waiting = states.includes('starting');
+  const hasReads = connections.some(c => c.lastSearchAt || c.lastLookupAt);
+  const writable = connections.some(c => c.autoSave && c.permission !== 'read');
+  if (issue) return { state: issue, label: syncLabels[issue] ?? 'Sync status unavailable' };
+  if (active.length) {
+    const last = Math.max(...active.map(c => c.health.lastCheckAt));
+    const minutes = Math.max(0, Math.floor((now - last) / 60000));
+    const when = minutes ? minutes + ' min ago' : 'just now';
+    return { state: 'active', label: 'Automatic memory active · Checked ' + when +
+      (active.length < managed.length ? ' · ' + active.length + ' of ' + managed.length + ' syncing' : '') };
+  }
+  if (managed.length) return waiting ? { state: 'starting', label: syncLabels.starting }
+    : { state: 'paused', label: syncLabels.paused };
+  if (!connections.length) return { state: 'empty', label: 'No agents connected' };
+  if (!hasReads) return { state: 'waiting', label: 'Awaiting first lookup' };
+  return { state: 'connected', label: writable ? 'Auto-save enabled' :
+    connections.every(c => c.permission === 'read') ? 'Read-only access' : 'Connected · Auto-save off' };
+}
+
 const hint = text => el('p', { class: 'muted' }, text);
 function check(label, checked, attrs = {}) {
   const input = el('input', { type: 'checkbox', ...attrs });
@@ -59,11 +88,24 @@ export function captureApproval(projects, model, lowerAccess) {
   const files = check('Also share all profile files and conversations for reading and editing', false, { name: 'shareFiles' });
   const login = check('Resume capture at computer sign-in on supported systems', true, { name: 'resumeAtLogin' });
   const summary = el('summary', {});
-  const customize = el('details', { class: 'capture-customize' }, summary, scope.panel);
+  const customize = el('details', { class: 'capture-customize' }, summary, scope.panel, history.label, login.label, files.label);
+  const consent = hint('');
+  const accessSummary = el('span', {});
+  let sources = [];
+  function permissions() {
+    const when = history.input.checked ? 'older and new' : 'new';
+    accessSummary.textContent = 'Read, save and edit memories. Use Amazon Bedrock to extract facts and corrections from ' +
+      when + ' ' + (sources.length ? sources.join(' and ') : 'selected') + ' chats.';
+    consent.textContent = [login.input.checked ? 'Resume at sign-in where supported' : 'No sign-in startup',
+      files.input.checked ? 'Read and edit all profile files and conversations' : 'Files off'].join(' · ');
+  }
+  for (const option of [history, login, files]) option.input.addEventListener('change', permissions);
   function summarize() {
+    sources = [];
     try {
       const selected = scope.value();
-      summary.textContent = providers.filter(p => hasThreads(selected[p])).map(p => {
+      sources = providers.filter(p => hasThreads(selected[p]));
+      summary.textContent = sources.map(p => {
         const { projects, projectless } = selected[p];
         const label = projects === 'all' ? 'all current and future projects'
           : projects.length ? projects.length + ' selected project' + (projects.length > 1 ? 's' : '') : '';
@@ -73,18 +115,19 @@ export function captureApproval(projects, model, lowerAccess) {
         summary.textContent = 'Codex and Claude Code · All current and future projects and projectless chats';
       }
     } catch { summary.textContent = 'Choose chats to capture'; }
+    permissions();
   }
   scope.panel.addEventListener('change', summarize);
   summarize();
   const details = el('div', { class: 'capture-options' },
-    customize, history.label, login.label, files.label,
-    hint('Sync sends your filtered messages and project labels. It skips agent replies, tool output and attachments. Filters can miss private details.'),
+    customize, consent,
+    hint('Sync sends your filtered messages and project labels. Replies, tool output and attachments are skipped. Filters can miss private details.'),
     hint(modelDisclosure(model)));
   const option = (input, title, description) => el('label', { class: 'capture-access' }, input,
     el('span', {}, el('strong', {}, title), el('span', { class: 'muted' }, description)));
   const panel = el('div', { class: 'capture-approval' },
-    option(full, 'Memories + automatic capture', 'Read, save and edit memories in this profile. Extract facts from selected chats. Clear corrections can replace an earlier automatic note. You can undo these changes.'),
-    option(lower, 'Lower access', 'Choose memory permissions. No files or history sync.'),
+    option(full, 'Automatic memory', accessSummary),
+    option(lower, 'Choose permissions', 'Memory only. No files or history sync.'),
     details, lowerAccess);
   function update() {
     lowerAccess.hidden = full.checked;
@@ -116,7 +159,7 @@ export function syncStatus(data) {
 
 export function captureDialog({ data, activity, name, update, refresh, organize }) {
   const { report, paused } = data;
-  const { recent, pending, lastRun } = activity;
+  const { pending, lastRun } = activity;
   const status = el('div', { class: 'capture-status' }, el('strong', {}, syncStatus(data)),
     ...(report ? [hint('Last check · ' + dateLong.format(report.at))] : []));
   const health = captureHealth(data);
@@ -132,8 +175,7 @@ export function captureDialog({ data, activity, name, update, refresh, organize 
   const results = el('section', { class: 'capture-status' }, el('strong', {}, 'Profile activity'),
     ...(pending ? [hint(pending + ' in the inbox for automatic processing')] : []),
     ...(lastRun ? [hint('Last run · ' + lastRun.added + ' saved from ' + lastRun.processed + ' messages')] : []),
-    ...(recent.length ? [el('div', {}, 'Recently saved · ' + recent.slice(0, 3).map(m => m.title).join(', '))] : []),
-    el('div', { class: 'connection-actions' }, button('Open Organizer', organize), button('Refresh', refresh, 'text-button')));
+    el('div', { class: 'connection-actions' }, button('View activity', organize), button('Refresh', refresh, 'text-button')));
   const scope = captureScope(data.projects, data.scope);
   const history = check('Include older messages in this scope', false);
   const change = button('Change scope', () => {

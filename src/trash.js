@@ -7,8 +7,9 @@ import { neighborIds } from './graph-storage.js';
 
 export const deletion = z.strictObject({
   version: editInput.shape.version, createdAt: z.number().int(), graphVersion: z.number().int().nonnegative(),
-  permanent: z.boolean().optional(),
-});
+  permanent: z.boolean().optional(), forget: z.literal(true).optional(),
+  previous: z.strictObject({ id, createdAt: z.number().int(), version: z.literal(1), graphVersion: z.literal(1) }).optional(),
+}).refine(input => !(input.permanent && input.forget) && (!input.previous || input.forget));
 export const trashAction = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('retention'), days: z.union([z.literal(7), z.literal(30), z.literal(90)]) }),
   z.strictObject({ action: z.enum(['restore', 'purge']),
@@ -24,12 +25,23 @@ export function sameRevision(row, expected) {
     (row.graphVersion ?? 0) === expected.graphVersion;
 }
 
-export function trashEntry(memory, peers, days) {
+// Only an isolated, untouched automatic update can travel to Trash as a
+// pair. Neither a user-supplied ID nor a manually created link is enough.
+export function correctionPair(memory, previous) {
+  const automatic = m => m?.version === 1 && m.graphVersion === 1 && m.source === 'agent' &&
+    m.sourceLabel?.endsWith(' · Sync · Memory organizer') && m.links?.length === 1;
+  return automatic(memory) && automatic(previous) && previous.status === 'superseded' &&
+    (memory.status ?? 'active') === 'active' && memory.id !== previous.id &&
+    [memory, previous].every(row => row.links[0].type === 'supersedes' &&
+      row.links[0].from === memory.id && row.links[0].to === previous.id);
+}
+
+export function trashEntry(memory, peers, days, previous) {
   const deletedAt = Date.now();
   const neighbors = peers.map(({ id, version, createdAt, graphVersion = 0, status }) =>
     ({ id, version, createdAt, graphVersion: graphVersion + 1, status: status ?? 'active' }));
   const expiresAt = deletedAt + days * 86_400_000;
-  return { id: String(expiresAt).padStart(15, '0') + '.' + randomUUID(), deletedAt, expiresAt, memory, neighbors };
+  return { id: String(expiresAt).padStart(15, '0') + '.' + randomUUID(), deletedAt, expiresAt, memory, neighbors, ...(previous && { previous }) };
 }
 
 async function retention(store, profile) {
@@ -45,8 +57,8 @@ export async function removeMemory(store, profile, id, expected) {
   return days ? { id: result.id, expiresAt: result.expiresAt } : null;
 }
 
-function summary({ id, deletedAt, expiresAt, memory }) {
-  return { id, deletedAt, expiresAt, title: memory.title, kind: memory.kind, version: memory.version };
+function summary({ id, deletedAt, expiresAt, memory, previous }) {
+  return { id, deletedAt, expiresAt, title: memory.title, kind: memory.kind, version: memory.version, ...(previous && { previousTitle: previous.title }) };
 }
 
 // An expiry-ordered key allows cleanup on dashboard visits without scanning
@@ -73,8 +85,8 @@ export async function listTrash(store, profile) {
     items = store.db.prepare('SELECT entry FROM memory_trash WHERE profile_id = ?').all(profile).map(row => summary(JSON.parse(row.entry)));
   } else {
     const rows = await store.readPrefix(prefix(profile), {
-      ProjectionExpression: '#id, deletedAt, expiresAt, #m.#title, #m.#kind, #m.#v',
-      ExpressionAttributeNames: { '#id': 'id', '#m': 'memory', '#v': 'version', '#title': 'title', '#kind': 'kind' },
+      ProjectionExpression: '#id, deletedAt, expiresAt, #m.#title, #m.#kind, #m.#v, #previous.#title',
+      ExpressionAttributeNames: { '#id': 'id', '#m': 'memory', '#previous': 'previous', '#v': 'version', '#title': 'title', '#kind': 'kind' },
     });
     const now = Date.now();
     const expired = rows.filter(row => row.expiresAt <= now).slice(0, 80);
@@ -91,7 +103,11 @@ function discard(store, profile, id, live = false) {
 
 // Only reinstate a relationship when the other end has not changed since
 // removal. Do not re-activate a superseded fact if the newer note is gone.
-function reconnect({ memory, neighbors }, rows) {
+function reconnect({ memory, neighbors, previous }, rows) {
+  if (previous) {
+    if (rows.has(previous.id)) throw changed();
+    return { graph: { graphVersion: memory.graphVersion + 1, links: memory.links, status: 'active' }, updates: [], skipped: 0 };
+  }
   const updates = [];
   const links = [];
   for (const before of neighbors) {
@@ -116,10 +132,15 @@ function localChange(store, profile, action, id) {
     const m = entry.memory;
     if (store.memory(profile, m.id)) throw changed();
     const { graph, updates, skipped } = reconnect(entry, store.metadataRows(profile, neighborIds(m)));
-    store.db.prepare(`INSERT INTO memories
+    const restore = (m, graph) => store.db.prepare(`INSERT INTO memories
       (id, profile_id, title, body, kind, source, source_label, created_at, updated_at, version, history, edited_by, graph)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(m.id, profile, m.title, m.body, m.kind, m.source,
       m.source_label, m.createdAt, m.updated_at, m.version, m.history, m.edited_by, JSON.stringify(graph));
+    restore(m, graph);
+    if (entry.previous) {
+      const { status, links, graphVersion } = entry.previous;
+      restore(entry.previous, { status, links, graphVersion: graphVersion + 1 });
+    }
     store.writeGraph(profile, updates);
     return { restored: m.id, skipped };
   });
@@ -143,6 +164,8 @@ export async function changeTrash(store, profile, { action, days, id }) {
   const { graph, updates, skipped } = reconnect(entry, new Map(peers.map(peer => [peer.id, peer])));
   const note = { ...entry.memory, ...graph };
   if (!await store.transact([remove, store.put('MEMORY#' + profile + '#' + note.id, note),
+    ...(entry.previous ? [store.put('MEMORY#' + profile + '#' + entry.previous.id,
+      { ...entry.previous, graphVersion: entry.previous.graphVersion + 1 })] : []),
     ...updates.map(row => store.graphWrite(profile, row))])) throw changed();
   return { restored: note.id, skipped };
 }

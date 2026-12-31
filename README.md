@@ -27,11 +27,11 @@ You can close the page. The agent verifies access and reports the profile, permi
 
 [Codex](https://memrize.ai/integrations/codex) and [Claude Code](https://memrize.ai/integrations/claude-code) prefer a 30-day connection across chats on the agent’s computer. A restricted shell can use a one-hour session. For [ChatGPT desktop or a text-only chat](https://memrize.ai/integrations/chatgpt), share a profile in a supported tab or use **Copy for chat** on one saved note.
 
-**Memories + automatic capture** is preselected for native setup with Node.js 22.13+ and a workspace that supports Inbox sync. It grants profile-wide memory editing. Sharing profile files and conversations is a separate, unchecked option. Older and new Codex and Claude Code chats are included, even without a project. Choose a profile, narrow the scope or select **Lower access** before approving. Once setup finishes, the [Inbox helper](docs/history-sync.md#automatic-capture) starts and the Organizer uses Amazon Nova Lite on Bedrock by default. Model charges may apply.
+**Automatic memory** is preselected for native setup with Node.js 22.13+ and a workspace that supports Inbox sync. It grants profile-wide memory editing. Sharing profile files and conversations is a separate, unchecked option. Older and new Codex and Claude Code chats are included, even without a project. Choose a profile, narrow the scope or select **Choose permissions** before approving. Once setup finishes, the [Inbox helper](docs/history-sync.md#automatic-capture) starts and the Organizer uses Amazon Nova Lite on Bedrock by default. Model charges may apply.
 
 For [Cursor or VS Code](https://memrize.ai/integrations/cursor-vscode) and [other MCP clients](https://memrize.ai/integrations/mcp), choose **Connect an agent → Other setup options → Other MCP client**. Start with **Look up memories** and select a profile. Use **Manual setup** to supply the Streamable HTTP URL and private Authorization value in the client’s settings. Keep it out of Git, chat and project files. For the [official MCP Registry](https://registry.modelcontextprotocol.io/?q=io.github.tmoreton%2Fmemrize) or [Glama](https://glama.ai/mcp/servers/tmoreton/memrize), check the repository is `tmoreton/memrize` and the hosted endpoint is `https://memrize.ai/mcp` ([manifest](server.json)).
 
-Open **Agent connections → Capture** to see saved, skipped and pending items, pause or resume, or change the scope. Use **Manage** to change file access, check expiration or revoke a connection.
+Open **Agent connections → Manage → Automatic capture** to see saved, skipped and pending items, pause or resume, or change the scope. Use **Manage** to change file access, check expiration or revoke a connection.
 
 **Kiro Crew** can add read-only Memrize context and recall alongside a member’s own memory. [Download the app](https://memrize.ai/download/memrize-kiro-crew.zip) and [bind a private store to one hosted profile](integrations/kiro-crew/README.md). The Crew owner controls remote access.
 
@@ -105,7 +105,7 @@ Reopen an existing note to verify the update. Both setups expose the workspace o
 
 With automatic capture running, you can leave the dashboard closed. The Organizer summarizes each clear fact in a short title and keeps the original statement underneath. Conflicting or uncertain suggestions stay out of agent recall. [Dashboard audit and automation limits](docs/dashboard-audit.md)
 
-The dashboard opens with search and recent memories. Use **List** to switch to Graph or Files, and **Tools** for projects, organization and transfers. Archived and superseded notes stay under **Filters → Status**. Use **Filters → Unedited auto-saves** to find captured notes. Choose the pencil to edit a memory or the trash icon to delete it. **Undo** restores a deletion. Open a memory to change its status, choose **Copy for chat** or use **More actions (…)** for links, the graph, version history and recall tests. Choose **New memory** to add one yourself.
+The dashboard opens with search and recent memories. Use **List** to switch to Graph or Files, and **Tools** for projects, organization and transfers. Archived and superseded notes stay under **Filters → Status**. Use **Filters → Unedited auto-saves** to find captured notes. Choose the pencil to edit a memory or the trash icon to delete it. **Undo** restores a deletion. Open a memory to change its status, choose **More actions → Copy for chat** or use **More actions (…)** for links, the graph, version history and recall tests. Choose **New memory** to add one yourself.
 
 Open **Tools → Projects → New project** to give a project a name, a description and optional aliases. Choose **Add memories** to attach existing notes. You can group more than 24 notes and search within that project. Titles starting with `Decision ·` or `Next step ·` appear in the corresponding briefing sections. Reopen the briefing to see additions and edits since your last visit.
 
@@ -115,15 +115,17 @@ Try “Resume Project Atlas” in a linked coding agent. [Refresh project setup]
 | --- | --- |
 | List | Search or filter notes by type and status. Pin important notes or archive them to remove them from ordinary recall. |
 | Graph | Focus on a topic in **Highlights**. Choose **All items** to pan across notes, files and conversations or open a point to edit or link a note. |
-| Tools → View JSON | Copy or download all profile memories and confirmed links. Filters apply to Graph and List only. |
+| Tools → Import / Export → View JSON | Copy or download all profile memories and confirmed links. Filters apply to Graph and List only. |
+
+**Activity** groups recent corrections with their earlier values. **Undo update** brings the earlier fact back. **Forget** removes the current note from recall. When the two automatic notes are untouched and linked only to each other, **Forget both** moves them to Trash together. You can restore them in one step. Other superseded notes stay out of normal recall. The original conversations and files stay in place.
 
 ### Bring your history
 
-Choose **Tools → AI history** to [review conversations and notes](docs/history.md) before a manual import. This preview uses local rules. [Automatic capture](docs/history-sync.md#automatic-capture) uses model extraction. [One-time local AI review](docs/history-sync.md#local-review-with-optional-ollama) is also available.
+Choose **Tools → Import / Export → AI history** to [review conversations and notes](docs/history.md) before a manual import. This preview uses local rules. [Automatic capture](docs/history-sync.md#automatic-capture) uses model extraction. [One-time local AI review](docs/history-sync.md#local-review-with-optional-ollama) is also available.
 
-Open **Tools → Organize** to see recent saves, inspect optional suggestions or [manage the temporary inbox](docs/history-sync.md#memory-organizer). You can also [preview saved history](docs/history-sync.md#revisit-saved-history) before queuing earlier messages.
+Open **Activity** to see recent saves, inspect optional suggestions or [manage the temporary inbox](docs/history-sync.md#memory-organizer). You can also [preview saved history](docs/history-sync.md#revisit-saved-history) before queuing earlier messages.
 
-On enabled profiles, **Graph → Overview** groups [subjects and their sources](docs/history.md#explore-imported-memories) under headings such as About and Projects. Open a dashed branch to check a suggested connection. **Activity** shows recent organizer runs and updates.
+On enabled profiles, **Graph → Overview** groups [subjects and their sources](docs/history.md#explore-imported-memories) under headings such as About and Projects. Open a dashed branch to check a suggested connection. **Graph → Runs** shows recent organizer runs and updates.
 
 ### Files and conversations
 
@@ -131,9 +133,9 @@ Open **Files** to [upload, search and read scans](docs/files.md), save conversat
 
 ### Search, review and share
 
-- Choose **Filters** to narrow the graph or list by type and status.
-- Choose **Search all** or press **Ctrl/⌘ + K** to search notes, current file revisions and messages in this profile. Agents with file access can use `search_workspace`.
-- Open **Tools → Organize → [Memory health](docs/health.md)** to check for duplicates, conflicts, expired facts and memories with no recent recorded use. **Agent activity** shows up to 100 recent requests, including which notes were opened or returned.
+- Choose **Filters** to narrow the graph or list by type and status. **Memories only** limits a profile search to notes.
+- Choose **Search this profile** or press **Ctrl/⌘ + K** to search notes, current file revisions and messages in this profile. Agents with file access can use `search_workspace`.
+- Open **Tools → Settings → [Memory health](docs/health.md)** to check for duplicates, conflicts, expired facts and memories with no recent recorded use. **Agent activity** shows up to 100 recent requests, including which notes were opened or returned.
 - Choose **All suggestions** in Memory health to check possible links. Use **Contradicts** for a conflict or **Supersedes** to replace an older decision. [Links and recall](docs/storage.md#links-status-and-upgrades)
 - Use [Manage profiles](docs/profiles.md) to rename, archive, restore or permanently delete a profile. **Trash** lets you recover deleted notes for 30 days by default.
 - Use **Tools** to transfer notes, [import a Markdown folder](docs/storage.md#import-a-markdown-folder) or [back up and restore a profile](docs/backup.md). Choose **Encrypt and save progress** to resume a download after a reload. Restores can resume for 24 hours.

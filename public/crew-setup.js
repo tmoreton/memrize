@@ -54,7 +54,7 @@ export function crewSetup({ app, api, openConnections, startMemoryTest, notice }
         element('a', { href: '/download/memrize-kiro-crew.zip', download: '', class: 'button primary' }, 'Download provider ZIP'),
         note('Unzip it and install the memrize folder in Crew’s Library on macOS or Linux. Enable the app.'),
         element('strong', {}, 'Open Memrize in Kiro Crew'),
-        note('Enter your private member and store. Choose Pair, open the approval link and match the code.'),
+        note('Choose your private member and store, or enter their IDs if prompted. Choose Pair, open the approval link and match the code.'),
         note('Return to Crew to finish. Select Augment and approve remote access to start recall. ', guide()),
       ], extra: [button('Use a file instead', manual, 'text-button')] });
   }

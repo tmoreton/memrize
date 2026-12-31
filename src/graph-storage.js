@@ -67,8 +67,10 @@ export function neighborIds(row) {
   return [...new Set((row.links ?? []).map(edge => other(row.id, edge)))];
 }
 
-export function detachNeighbor(row, removedId) {
+export function detachNeighbor(row, removedId, forget = false) {
   const links = (row.links ?? []).filter(edge => other(row.id, edge) !== removedId);
-  return { id: row.id, createdAt: row.createdAt, version: row.version, graphVersion: row.graphVersion ?? 0,
-    status: statusAfterRemoval(row, links), links };
+  // Forget keeps superseded facts out of recall, even when other links prevent a paired move.
+  const next = statusAfterRemoval(row, links);
+  const status = forget && row.status === 'superseded' && next !== 'superseded' ? 'archived' : next;
+  return { id: row.id, createdAt: row.createdAt, version: row.version, graphVersion: row.graphVersion ?? 0, status, links };
 }

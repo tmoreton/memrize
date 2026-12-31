@@ -48,9 +48,6 @@
     <aside id="sidebar" class="sidebar" aria-label="Workspace navigation">
       <a class="wordmark sidebar-brand" href="/"><span class="brand-mark" aria-hidden="true"></span>memrize.ai</a>
       <div class="sidebar-content">
-        <button type="button" id="workspace-search" aria-label="Search all" aria-keyshortcuts="Control+k Meta+k" aria-haspopup="dialog" hidden>
-          <span class="search-icon" aria-hidden="true"></span>Search all<kbd></kbd>
-        </button>
         <div class="section-label"><span>Profiles</span><button type="button" id="new-profile" class="icon-button" aria-label="New profile" title="New profile">+</button></div>
         <nav id="profiles" class="navigation" aria-label="Profiles"></nav>
         <nav class="navigation management" aria-label="Workspace settings">
@@ -78,7 +75,7 @@
         <section id="memories-page" aria-label="Memories">
           <div class="view-bar">
             <div class="toolbar">
-              <label class="search-field"><span class="search-icon" aria-hidden="true"></span><input type="search" id="search" placeholder="Find memories" aria-label="Search memories" maxlength="200"></label>
+              <label class="search-field"><span class="search-icon" aria-hidden="true"></span><input type="search" id="search" placeholder="Find memories" aria-label="Search this profile" aria-keyshortcuts="Control+k Meta+k" maxlength="200"><kbd id="search-shortcut"></kbd></label>
               <button type="button" id="filter-toggle" aria-expanded="false" aria-controls="memory-filters">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6h4m4 0h8M2 14h9m4 0h3"/><circle cx="8" cy="6" r="2"/><circle cx="13" cy="14" r="2"/></svg><span>Filters</span>
               </button>
@@ -91,6 +88,7 @@
           <div id="memory-filters" role="group" aria-label="Memory filters" hidden>
             <label>Type<select id="kind-filter" aria-label="Memory type"></select></label>
             <label>Status<select id="status-filter" aria-label="Memory status"></select></label>
+            <label class="automatic-filter" id="memory-scope"><input type="checkbox" id="memories-only">Memories only</label>
             <label class="automatic-filter"><input type="checkbox" id="auto-filter">Unedited auto-saves</label>
           </div>
           <div class="list-meta">
@@ -98,6 +96,7 @@
               <button id="clear-filters" type="button" class="text-button" hidden>Clear filters</button>
             </div>
             <div class="list-tools">
+              <button type="button" id="organizer" class="text-button" aria-haspopup="dialog" title="Recent changes and undo">Activity</button>
               <details class="action-menu" id="view-menu">
                 <summary class="text-button with-chevron" title="Change view">List</summary>
                 <div class="action-options" role="group" aria-label="Memory view">
@@ -108,17 +107,30 @@
               </details>
               <input type="file" id="import-file" accept=".json,application/json" hidden>
               <details class="action-menu" id="file-menu">
-                <summary class="text-button with-chevron" title="Projects, organizer, import and export">Tools</summary>
+                <summary class="text-button with-chevron">Tools</summary>
                 <div class="action-options">
-                  <div role="group" aria-label="Manage memories">
-                    <button type="button" id="projects" aria-haspopup="dialog">Projects</button>
-                    <button type="button" id="organizer" aria-haspopup="dialog" title="Recent activity and settings">Organize</button>
-                  </div>
-                  <div id="transfer-tools" role="group" aria-label="Profile tools" hidden><span class="file-group-label" aria-hidden="true">Profile</span><button type="button" id="backup">Backup / restore</button><button type="button" id="sync-sources">Sync sources</button></div>
-                  <div role="group" aria-label="Import memories"><span class="file-group-label" aria-hidden="true">Import</span><button type="button" id="import-history">AI history</button><button type="button" id="import">Memrize JSON</button><button type="button" id="import-markdown">Markdown folder</button></div>
-                  <div role="group" aria-label="Export memories"><span class="file-group-label" aria-hidden="true">Export</span><button type="button" id="export-markdown">Download Markdown</button><button type="button" id="export-json">Download JSON</button><button type="button" id="json-view" aria-controls="json-panel">View JSON</button></div>
+                  <button type="button" id="projects" aria-haspopup="dialog">Projects</button>
+                  <button type="button" id="transfer" aria-haspopup="dialog">Import / Export</button>
+                  <button type="button" id="settings" aria-haspopup="dialog">Settings</button>
                 </div>
-              </details></div>
+              </details>
+              <div hidden>
+                <div id="transfer-picker" class="settings-list">
+                  <div role="group" aria-label="Import"><strong>Import</strong>
+                    <button type="button" class="button secondary" id="import-history">AI history</button>
+                    <button type="button" class="button secondary" id="import">Memrize JSON</button>
+                    <button type="button" class="button secondary" id="import-markdown">Markdown folder</button>
+                  </div>
+                  <div role="group" aria-label="Export"><strong>Export</strong>
+                    <button type="button" class="button secondary" id="export-markdown">Download Markdown</button>
+                    <button type="button" class="button secondary" id="export-json">Download JSON</button>
+                    <button type="button" class="button secondary" id="json-view">View JSON</button>
+                  </div>
+                  <button type="button" class="button secondary" id="backup">Backup / restore</button>
+                </div>
+                <button type="button" class="button secondary" id="sync-sources">Sync sources</button>
+              </div>
+            </div>
           </div>
           <section id="map" aria-label="Memory graph" hidden>
             <div class="map-header" hidden>
@@ -126,7 +138,7 @@
                 <button type="button" id="map-overview" aria-pressed="false" hidden>Overview</button>
                 <button type="button" id="map-highlights" aria-pressed="true">Highlights</button>
                 <button type="button" id="map-all" aria-pressed="false">All items</button>
-                <button type="button" id="map-activity" aria-pressed="false" hidden>Activity</button>
+                <button type="button" id="map-activity" aria-pressed="false" hidden>Runs</button>
               </div>
               <select id="map-topic" aria-label="Focus highlights by topic" hidden></select>
             </div>
@@ -152,6 +164,7 @@
           </section>
           <p id="map-hint" class="muted" hidden>Open a memory to edit or link it. Drag to move around. Larger points reflect pins, connections and recent edits.</p>
           <section id="json-panel" aria-label="Profile JSON" hidden><pre id="json-data" tabindex="0"></pre></section>
+          <button type="button" id="back-search" class="text-button" hidden>← Back to search</button>
           <section id="files-panel" aria-label="Files and conversations" hidden></section>
           <div id="memory-list" class="memory-list" hidden></div>
           <button id="more" type="button" class="button secondary load-more" hidden>Load more</button>

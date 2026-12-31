@@ -6,7 +6,7 @@ import { captureApproval as approval } from '../src/capture.js';
 // The workspace's shared dialog registers its event handlers on import.
 globalThis.document = { querySelector: () => new EventTarget() };
 test.after(() => { delete globalThis.document; });
-const { captureApproval, syncStatus } = await import('../public/capture-ui.js');
+const { captureApproval, profileStatus, syncStatus } = await import('../public/capture-ui.js');
 
 test('one approval defaults to both histories, supports individual projects and removes capture on lower access', () => {
   const nodes = [];
@@ -61,6 +61,20 @@ test('one approval defaults to both histories, supports individual projects and 
   assert.equal(lower.hidden, false);
   assert.equal(nodes.find(n => n.className === 'capture-options').hidden, true);
   assert.equal(form.value(), undefined);
+});
+
+test('profile status distinguishes an approval, an actual lookup, and a recent sync', () => {
+  const now = Date.now();
+  const reader = { permission: 'read', lastSearchAt: now };
+  const sync = { managedCapture: true, permission: 'edit', autoSave: true, health: { state: 'active', lastCheckAt: now - 120000 } };
+  assert.equal(profileStatus([]).state, 'empty');
+  assert.equal(profileStatus([{ permission: 'read' }]).state, 'waiting');
+  assert.equal(profileStatus([reader]).label, 'Read-only access');
+  assert.match(profileStatus([reader, sync], now).label, /Automatic memory active.*2 min ago/u);
+  assert.equal(profileStatus([{ ...reader, permission: 'edit', autoSave: true }]).label, 'Auto-save enabled');
+  assert.equal(profileStatus([{ ...sync, health: { state: 'starting' } }]).state, 'starting');
+  assert.equal(profileStatus([sync, { ...sync, health: { state: 'stale' } }]).state, 'stale');
+  assert.equal(profileStatus([{ ...sync, health: { state: 'paused' } }]).state, 'paused');
 });
 
 test('health reports missed check-ins, new scopes and old helpers without exposing project or message details', () => {

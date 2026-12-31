@@ -13,7 +13,7 @@ const actions = {
 const count = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's');
 const schedule = data => data.scheduled ? 'Runs nightly' : data.modelOnly ? 'Runs during automatic capture or on demand' : 'Run manually';
 
-export function organizerDialog({ api, element: el, button, field, select, dialog, currentProfile, dateLong, refresh, loadMemory, focusId, health }) {
+export function organizerDialog({ api, element: el, button, field, select, dialog, currentProfile, dateLong, refresh, loadMemory, focusId, health, settingsOnly = false, expanded = false }) {
   const { id, name } = currentProfile();
   const path = '/profiles/' + id + '/organizer';
   const status = el('div', { role: 'status', tabindex: '-1', class: 'organizer-status' });
@@ -22,7 +22,7 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
   const hint = text => el('p', { class: 'muted' }, text);
   const group = (...children) => el('div', { class: 'review-actions' }, ...children);
   const heading = text => el('strong', {}, text);
-  dialog({ title: 'Memory organizer', description: name, controls: [status, panel], dismiss: false,
+  dialog({ title: settingsOnly ? 'Automatic memory' : 'Activity', description: name, controls: [status, panel], dismiss: false,
     extra: health ? [button('Memory health', health, 'text-button')] : [] });
   let optional;
 
@@ -55,7 +55,7 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
         run: 'Run complete.', accept: 'Suggestion applied.', dismiss: 'Suggestion dismissed.', undo: 'Memory archived.', undoActivity: 'Change undone.',
         reflect: 'Overview updated.', history: added && count(added, 'message') + ' added to the inbox.' };
       status.replaceChildren(message[input?.action] ?? '');
-      if (!data.enabled && !data.recent.length && !data.lastRun && !input) settings(data);
+      if (!input && settingsOnly) settings(data);
       else overview(data);
     } catch (error) {
       panel.disabled = false;
@@ -160,30 +160,32 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
     const automatic = enabled && (data.modelOnly || data.scheduled);
     const summary = !enabled ? 'Organizer off' : data.modelIssue ? 'Could not process messages'
       : automatic ? 'Automatic processing on' : 'Manual processing';
-    const description = enabled ? schedule(data) + ' · ' + mode : 'Enable this profile to collect new messages.';
+    const description = enabled ? schedule(data) + ' · ' + mode : 'Connect an agent with automatic memory or set up processing for this profile.';
     panel.replaceChildren(el('div', { class: 'health-heading' }, el('div', {}, heading(summary), hint(description)), setup));
     if (enabled && data.modelIssue) panel.append(hint('Check Bedrock access or retry before the messages expire.'));
     if (enabled && data.pending) panel.append(hint(count(data.pending, 'message') +
       (automatic && !data.modelIssue ? ' queued for automatic processing.' : ' in the inbox.')));
     if (lastRun) panel.append(hint('Last run · ' + dateLong.format(lastRun.at) + ' · ' + lastRun.added + ' saved'));
     if (data.activity?.length) {
-      const rows = data.activity.map(event => {
+      // A corrected value and its original save are one change for readers.
+      const replaced = new Set(data.activity.filter(e => e.action === 'updated' && !e.undone).map(e => e.previousId).filter(Boolean));
+      const rows = data.activity.filter(e => e.action !== 'saved' || !replaced.has(e.memoryId)).map(event => {
         const label = { saved: 'Saved', archived: 'Archived', updated: 'Updated' }[event.action];
         const meta = [event.undone ? 'Undone' : label, dateLong.format(event.at)].join(' · ');
         const action = event.canUndo ? button('Undo', () => request({ action: 'undoActivity', id: event.id }),
           'secondary', { 'aria-label': 'Undo ' + label.toLowerCase() + ' · ' + event.title }) : null;
         return el('div', { class: 'health-heading' }, el('div', { class: 'activity-entry' }, hint(meta),
-          button(event.title, () => loadMemory(event.memoryId), 'text-button'),
+          button(event.title, () => loadMemory(event.memoryId), 'text-button', { 'data-note': event.memoryId }),
           ...(event.previousTitle ? [hint('Replaced “' + event.previousTitle + '”')] : [])), ...(action ? [action] : []));
       });
       panel.append(el('section', { class: 'discovery-list organizer-recent' }, heading('Recent activity'),
-        ...rows.slice(0, 5), ...(rows.length > 5 ? [el('details', {}, el('summary', {}, 'Show earlier changes'), ...rows.slice(5))] : [])));
+        ...rows.slice(0, 5), ...(rows.length > 5 ? [el('details', expanded ? { open: '' } : {}, el('summary', {}, 'Show earlier changes'), ...rows.slice(5))] : [])));
     } else if (recent.length) {
       const rows = recent.map(item => el('div', { class: 'health-heading' },
         button(item.title, () => loadMemory(item.id), 'text-button'),
         button('Archive', () => request({ action: 'undo', id: item.id }), 'secondary', { 'aria-label': 'Archive ' + item.title })));
       panel.append(el('section', { class: 'discovery-list organizer-recent' }, heading('Recently saved'),
-        hint('Open a memory to edit or delete it. Archive hides it from agents.'),
+        hint('Open a memory to edit or forget it. Archive hides it from agents.'),
         ...rows.slice(0, 4), ...(rows.length > 4 ? [el('details', {}, el('summary', {}, 'Show more'), ...rows.slice(4))] : [])));
     }
     if (suggestions.length) {

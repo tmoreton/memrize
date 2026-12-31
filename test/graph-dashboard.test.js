@@ -37,7 +37,10 @@ test('memory details show an editable status without an empty links section and 
     await Promise.resolve();
     assert.equal(linked.statusControl.firstChild.dataset.status, status);
     assert.equal(linked.statusControl.firstChild.click, undefined);
-    assert.ok(linked.panel.children.some(row => row.class === 'relation-row'));
+    const related = linked.panel.children.find(row => row.tag === 'details');
+    assert.equal(related.firstChild.children[0], 'Related memories (1)');
+    assert.ok(!related.open);
+    assert.ok(related.children.some(row => row.class === 'relation-row'));
   }
 });
 

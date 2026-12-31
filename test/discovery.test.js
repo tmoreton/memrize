@@ -43,6 +43,10 @@ test('workspace query cites stored messages and current revisions, honoring prof
   const { results } = await api('/search?query=Northstar');
   assert.equal(results.length, 3);
   assert.equal(results[0].id, memory.id);
+  const supplement = await api('/search?resourcesOnly=1&query=Northstar&limit=20');
+  assert.deepEqual(supplement.results, results.slice(1));
+  await api('/search?resourcesOnly=0&query=Northstar', null, 400);
+  assert.deepEqual((await api('/search?resourcesOnly=1&query=Northstar', null, 200, other.id)).results, []);
   assert.equal(results.find(r => r.id === file.id).version, 1);
   const hit = results.find(r => r.id === conversation.id);
   assert.equal(hit.messageId, conversation.messages[1].id);

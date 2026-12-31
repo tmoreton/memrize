@@ -3,8 +3,8 @@ import { joinedRows, localMembership, membership } from './project-membership.js
 import { migrateLocalNotes } from './local-migration.js';
 import { availableCaptureId, candidate, captureId, newConnectionAutoSave, priorCapture, ownerProject, projectAnchor, projectSubject } from './auto-save.js';
 import { projectLookup } from './memory-graph.js';
-import { sameRevision, trashEntry } from './trash.js';
-import { forgottenKey } from './organizer-rules.js';
+import { correctionPair, sameRevision, trashEntry } from './trash.js';
+import { forgetCaptureKey, forgottenKey } from './organizer-rules.js';
 import { DatabaseSync } from 'node:sqlite';
 import { recordReceipt } from './read-history.js';
 import { randomUUID } from 'node:crypto';
@@ -513,6 +513,8 @@ export class Store {
         return result;
       };
       if (!entry || (entry.projectType && !editor)) return finish({ status: 'skipped' });
+      if (this.db.prepare('SELECT 1 FROM library WHERE profile_id=? AND key=?')
+        .get(profileId, forgetCaptureKey(profileId, statement))) return finish({ status: 'skipped' });
       const primary = captureId(profileId, entry);
       const rows = this.db.prepare(`SELECT id, title, body,
         json_extract(graph, '$.status') AS status FROM memories WHERE profile_id = ?`).iterate(profileId);
@@ -561,22 +563,34 @@ export class Store {
       const row = this.metadataRows(profileId, [id]).get(id);
       if (!row || (removal && !sameRevision(row, removal.expected))) return false;
       const body = this.db.prepare('SELECT body FROM memories WHERE profile_id=? AND id=?').get(profileId, id).body;
-      let entry;
+      let entry, previous;
+      const pair = removal?.expected.previous;
+      if (pair && !removal.days) return false;
       if (removal?.days) {
         const raw = this.db.prepare('SELECT * FROM memories WHERE profile_id = ? AND id = ?').get(profileId, id);
-        const peers = this.metadataRows(profileId, neighborIds(row));
-        entry = trashEntry({ ...raw, ...row }, [...peers.values()], removal.days);
+        if (pair) {
+          const prior = this.memory(profileId, pair.id, true);
+          if (!sameRevision(prior, pair) || !correctionPair(this.memory(profileId, id, true), prior)) return false;
+          const old = this.db.prepare('SELECT * FROM memories WHERE profile_id = ? AND id = ?').get(profileId, pair.id);
+          previous = { ...old, ...this.metadataRows(profileId, [pair.id]).get(pair.id) };
+        }
+        const peers = previous ? [] : [...this.metadataRows(profileId, neighborIds(row)).values()];
+        entry = trashEntry({ ...raw, ...row }, peers, removal.days, previous);
         this.db.prepare('INSERT INTO memory_trash VALUES (?, ?, ?, ?)').run(profileId, entry.id, entry.expiresAt, JSON.stringify(entry));
       }
       const result = receipt
         ? this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ? AND version = 1 AND auto_receipt = ?').run(profileId, id, receipt)
         : this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ?').run(profileId, id);
       if (!result.changes) return false;
-      if (body) this.db.prepare('INSERT OR IGNORE INTO library(profile_id,key,record) VALUES(?,?,?)')
-        .run(profileId, forgottenKey(profileId, body), '{}');
-      if (row.links?.length) {
+      if (previous) this.db.prepare('DELETE FROM memories WHERE profile_id = ? AND id = ?').run(profileId, previous.id);
+      const block = this.db.prepare('INSERT OR IGNORE INTO library(profile_id,key,record) VALUES(?,?,?)');
+      for (const text of [body, previous?.body].filter(Boolean)) {
+        block.run(profileId, forgottenKey(profileId, text), '{}');
+        if (removal?.expected.forget) block.run(profileId, forgetCaptureKey(profileId, text), '{}');
+      }
+      if (!previous && row.links?.length) {
         const neighbors = this.metadataRows(profileId, neighborIds(row));
-        this.writeGraph(profileId, [...neighbors.values()].map(peer => detachNeighbor(peer, id)));
+        this.writeGraph(profileId, [...neighbors.values()].map(peer => detachNeighbor(peer, id, removal?.expected.forget)));
       }
       return entry ?? true;
     });

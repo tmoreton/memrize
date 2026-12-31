@@ -233,7 +233,7 @@ export function memoryGraph({ profile, api, dialog, element, field, select, butt
   }
 
   function unlink(memory, link) {
-    const note = hint('Both memories will stay in your profile.');
+    const note = hint(link.type === 'supersedes' ? 'The previous value can appear in agent searches again. Use Forget on the current memory to keep it out of recall.' : 'Both memories will stay in your profile.');
     dialog({ title: 'Remove link?', controls: [title(memory), hint(relationshipLabel(link, memory.id)), title(link.memory), note],
       action: 'Remove link', cancel: () => open(memory.id), danger: true,
       submit: () => update(memory, { action: 'unlink', from: link.from, to: link.to, type: link.type }, note) });
@@ -261,13 +261,15 @@ export function memoryGraph({ profile, api, dialog, element, field, select, butt
         const fixed = showStatus(status);
         panel.replaceChildren();
         if (fixed) panel.append(hint('Remove the ' + (status === 'superseded' ? 'replacement' : 'contradiction') + ' link to change this status.'));
-        if (links.length) panel.append(element('h3', { class: 'relation-heading' }, 'Related memories'));
+        const advanced = element('details', { class: 'link-suggestions' },
+          element('summary', {}, 'Related memories (' + links.length + ')'));
+        if (links.length) panel.append(advanced);
         const next = [...trail, memory.id].slice(-30);
         const row = (link, label, control) => element('div', { class: 'relation-row' },
           element('button', { class: 'relation-target', type: 'button', click: () => open(link.memory.id, next) },
             hint(label), title(link.memory)), control);
-        for (const link of links) panel.append(row(link, relationshipLabel(link, memory.id),
-          action('Remove', () => unlink(memory, link), 'Remove link to ' + link.memory.title)));
+        for (const link of links) advanced.append(row(link, relationshipLabel(link, memory.id),
+          action('Unlink', () => unlink(memory, link), 'Remove link to ' + link.memory.title)));
         if (suggestions.length) {
           const summary = element('summary', {}, 'Suggested links (' + suggestions.length + ')');
           const group = element('details', { class: 'link-suggestions' }, summary,

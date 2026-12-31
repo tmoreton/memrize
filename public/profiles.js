@@ -83,14 +83,15 @@ export function profileTools({ app, api, currentProfile, changeProfile, notice, 
       for (const item of items) {
         const restore = button('Restore', () => recover(profile.id, item.id, restore));
         const remove = button('Delete forever', () => dialog({
-          title: 'Delete “' + item.title + '” forever?', description: 'This also erases its version history. This cannot be undone.',
+          title: 'Delete “' + item.title + '” forever?', description: (item.previousTitle ? 'Both this update and “' + item.previousTitle + '” will be deleted. ' : '') +
+            'This also erases version history. This cannot be undone.',
           action: 'Delete forever', danger: true, cancel: trash, submit: async () => {
             const current = activeDialog;
             await api(path, 'POST', { action: 'purge', id: item.id });
             if (activeDialog === current) await trash();
           },
         }), 'secondary delete-button');
-        list.append(row(el('strong', {}, item.title), hint(item.kind + ' · v' + item.version +
+        list.append(row(el('strong', {}, item.title), ...(item.previousTitle ? [hint('Includes the earlier memory “' + item.previousTitle + '”')] : []), hint(item.kind + ' · v' + item.version +
           ' · Expires ' + dateLong.format(item.expiresAt)), group(restore, remove)));
       }
     } catch (error) { list.textContent = error.message; }
@@ -114,10 +115,16 @@ export function profileTools({ app, api, currentProfile, changeProfile, notice, 
 
   function remove(memory, cancel) {
     const profile = currentProfile();
-    dialog({ title: 'Move memory to Trash?', description: '“' + memory.title + '” will disappear from this profile and agent searches. Restore it from Trash before it expires.',
-      action: 'Move to Trash', danger: true, cancel, submit: async () => {
+    const previous = memory.correction?.previous;
+    const replaces = memory.links?.some(link => link.from === memory.id && link.type === 'supersedes');
+    const description = previous
+      ? '“' + memory.title + '” and its previous value “' + memory.correction.previousTitle + '” will move to Trash together.'
+      : '“' + memory.title + '” will move to Trash.' + (replaces ? ' Older versions will stay out of normal recall.' : '');
+    dialog({ title: previous ? 'Forget both versions?' : 'Forget this memory?',
+      description: description + ' You can restore from Trash before it expires. This leaves original chats and files in place.',
+      action: previous ? 'Forget both' : 'Forget', danger: true, cancel, submit: async () => {
         const { version, createdAt, graphVersion = 0 } = memory;
-        const result = await api('/profiles/' + profile.id + '/memories/' + memory.id, 'DELETE', { version, createdAt, graphVersion });
+        const result = await api('/profiles/' + profile.id + '/memories/' + memory.id, 'DELETE', { version, createdAt, graphVersion, forget: true, previous });
         if (app.profileId !== profile.id) return;
         await refreshList({ preserveCount: true });
         notice('In Trash until ' + dateLong.format(result.expiresAt) + '.');

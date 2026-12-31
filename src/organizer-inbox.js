@@ -179,8 +179,9 @@ export async function captureStatement(store, profile, statement, grant, request
   // clients with request IDs can recover the receipt after a lost reply.
   const config = !entry && await records(store, profile).read('organizer');
   const eligible = entry || config?.modelOnly && config.enabled && statement.trim() && !sensitive(statement);
+  const provider = !grant ? 'ChatGPT' : grant.client === 'codex' ? 'Codex' : grant.client === 'claude' ? 'Claude Code' : 'Agent';
   const staged = canSubmit && eligible && await stageSync(store, profile, {
-    action: 'capture', notes: [{ body: statement, provider: grant ? 'Agent' : 'ChatGPT' }],
+    action: 'capture', notes: [{ body: statement, provider }],
   }, grant, request);
   if (staged) return { status: staged.staged ? 'pending' : 'skipped' };
   return store.autoSave(profile, statement, grant?.label ?? 'ChatGPT', grant, request);

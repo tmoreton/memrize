@@ -2,52 +2,17 @@ import { reviewIndex, usageSummary } from './review-index.js';
 import { sameCaption } from './memory-text.js';
 
 // A search result opens the cited revision or message in the existing viewer.
-export function discovery({ api, element: el, button, dialog, field, input, currentProfile, loadMemory, openFile, refreshList, dateLong }) {
+export function discovery({ api, element: el, button, dialog, currentProfile, loadMemory, refreshList, dateLong }) {
   const hint = text => el('p', { class: 'muted' }, text);
   const count = (n, noun, plural = noun + 's') => n + ' ' + (n === 1 ? noun : plural);
   const endpoint = () => '/profiles/' + currentProfile().id;
   let generation = 0;
-  let timer;
-  function clear() {
-    generation++;
-    clearTimeout(timer);
-  }
-  function search(prefill) {
-    const root = endpoint();
-    const query = input('query', prefill, { type: 'search', maxlength: 200, autocomplete: 'off' });
-    const panel = el('div', { class: 'discovery-list', 'aria-live': 'polite' });
-    dialog({ title: 'Search ' + currentProfile().name, controls: [field('Memories, files and messages', query), panel] });
-    let request = 0;
-    async function run() {
-      const value = query.value.trim();
-      const ticket = ++request;
-      if (!value) return panel.replaceChildren(hint('Enter a word, name or phrase.'));
-      panel.replaceChildren(hint('Searching…'));
-      try {
-        const { results } = await api(root + '/search?limit=20&query=' + encodeURIComponent(value));
-        if (ticket !== request || !panel.isConnected) return;
-        panel.replaceChildren(...results.map(row => {
-          const info = [row.kind, row.version && 'v' + row.version, row.location, row.status].filter(Boolean).join(' · ');
-          return el('button', { type: 'button', class: 'discovery-hit', click: () => {
-            if (row.kind === 'Memory') return void loadMemory(row.id);
-            openFile({ ...row, query: value });
-          } }, el('small', {}, info), el('strong', {}, row.title), el('span', {}, row.excerpt));
-        }));
-        if (!results.length) panel.append(hint('No matches in this profile.'));
-        if (results.length === 20) panel.append(hint('Showing the top 20 matches. Refine your search for more.'));
-      } catch (error) {
-        if (ticket === request) panel.replaceChildren(hint(error.message));
-      }
-    }
-    query.addEventListener('input', () => {
-      request++;
-      clearTimeout(timer);
-      timer = setTimeout(() => { if (panel.isConnected) void run(); }, 300);
-    });
-    query.addEventListener('keydown', event => {
-      if (event.key === 'Enter') { event.preventDefault(); clearTimeout(timer); void run(); }
-    });
-    void run();
+  function clear() { generation++; }
+  async function search(query) {
+    const { results } = await api(endpoint() + '/search?resourcesOnly=1&limit=20&query=' + encodeURIComponent(query));
+    return results.filter(row => row.kind !== 'Memory').map(row => ({
+      ...row, preview: row.excerpt, resource: { ...row, query },
+    }));
   }
   const hiddenKey = () => 'memrize-reviewed-' + currentProfile().id;
   function dismissed() {
