@@ -1,3 +1,5 @@
+import { connectionLifetime } from './capture-scope.js';
+
 // Drafts live only for this approval. Keep even incomplete project selections
 // separate, and apply the saved default only on the first visit to a profile.
 export function bindProfileDraft(profiles, picker, create, show) {
@@ -39,6 +41,7 @@ export function connectionStatus({ processing, autoSave }) {
 
 // An approval, a successful read and a recent sync are different signals.
 export function profileStatus(connections, now = Date.now()) {
+  connections = connections.filter(c => c.id !== 'chatgpt' && ['current', 'expiring'].includes(connectionLifetime(c, now)));
   const managed = connections.filter(c => c.managedCapture);
   const states = managed.map(c => c.health?.state ?? 'unknown');
   const issue = ['stale', 'files_off', 'organizer_off', 'unknown', 'model_retry', 'retrying'].find(s => states.includes(s));
@@ -49,6 +52,7 @@ export function profileStatus(connections, now = Date.now()) {
   const processing = connections.find(c => c.processing)?.processing;
   if (['off', 'unknown', 'model_retry'].includes(processing)) return { state: processing, label: processingLabels[processing] };
   if (issue) return { state: issue, label: syncLabels[issue] ?? 'Sync status unavailable' };
+  if (managed.some(c => connectionLifetime(c, now) === 'expiring')) return { state: 'expiring', label: 'Sync expires soon' };
   if (active.length) {
     const last = Math.max(...active.map(c => c.health.lastCheckAt));
     const minutes = Math.max(0, Math.floor((now - last) / 60000));
@@ -62,6 +66,5 @@ export function profileStatus(connections, now = Date.now()) {
   if (!hasReads) return { state: 'waiting', label: 'Awaiting first lookup' };
   if (writable) return { state: 'connected', label: connectionStatus(writable) };
   if (connections.every(c => c.permission === 'read')) return { state: 'connected', label: 'Read-only access' };
-  // A prior tab share does not establish a live ChatGPT permission.
-  return { state: 'connected', label: connections.some(c => c.id === 'chatgpt') ? 'Connected' : 'Automatic memory off for agents' };
+  return { state: 'connected', label: 'Automatic memory off for agents' };
 }

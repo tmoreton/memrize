@@ -1,11 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { durableHistory, extractHistory, privacyReasons, redactForReview, sensitive } from '../public/history-read.js';
+import { durableHistory, excludedChat, extractHistory, parseHistory, privacyReasons, redactForReview, sensitive } from '../public/history-read.js';
 import { applyHistory, planHistory } from '../public/history-plan.js';
 
 const thread = (...input) => ({ title: 'Example chat', provider: 'Codex', key: 'session',
   messages: input.map((text, i) => ({ role: typeof text === 'string' ? 'user' : 'assistant',
     text: typeof text === 'string' ? text : text[0], files: [], key: String(i), at: i + 1 })) });
+
+test('only a direct user opt-out excludes the whole chat before history import', () => {
+  const command = "Don't remember anything from this conversation.";
+  for (const request of [command, 'Please do not save this chat!', 'Don’t capture anything in this session', '/memrize off']) {
+    assert.ok(excludedChat(thread('A fact', request, 'More text').messages));
+  }
+  assert.ok(!excludedChat(thread([command], 'They said “' + command + '”').messages));
+  const row = (type, text) => JSON.stringify({ type, sessionId: 'private', uuid: text, message: { role: type, content: text } });
+  assert.equal(parseHistory('chat.jsonl', [row('user', 'I live in Austin.'), row('assistant', command)].join('\n')).length, 1);
+  assert.deepEqual(parseHistory('chat.jsonl', [row('user', 'I live in Austin.'), row('user', command)].join('\n')), []);
+});
 
 test('reports fixed local reason labels without disclosing source strings', () => {
   const text = 'I prefer Monday. Send to qa@example.invalid at https://example.invalid/?id=3';

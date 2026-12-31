@@ -16,7 +16,7 @@ const count = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's');
 const schedule = data => data.scheduled ? 'Runs nightly' : data.modelOnly ? 'Runs when new messages arrive or on demand' : 'Run manually';
 
 export function organizerDialog({ api, element: el, button, field, select, dialog, currentProfile, dateLong, refresh, loadMemory, focusId, health,
-  devices = () => [], manage, connect, access, title, settingsOnly = false, expanded = false }) {
+  devices = () => [], manage, connect, access, trash, expiredSyncAt, reconnect, title, settingsOnly = false, expanded = false }) {
   const { id, name } = currentProfile();
   const path = '/profiles/' + id + '/organizer';
   const status = el('div', { role: 'status', tabindex: '-1', class: 'organizer-status' });
@@ -171,12 +171,15 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
     const automatic = state === 'automatic';
     const watchers = devices();
     const paused = watchers.length > 0 && watchers.every(device => device.health?.state === 'paused');
-    const description = state === 'ready' ? 'Approve a connection to start saving memories.'
+    const expired = expiredSyncAt && !watchers.length;
+    const description = expired ? 'Reconnect your agent to sync new chats.' + (enabled ? '' : ' Automatic memory is off.')
+      : state === 'ready' ? 'Approve a connection to start saving memories.'
       : !enabled ? 'Turn on automatic memory in Settings to process new messages.'
       : paused ? 'Chat sync is paused. Queued messages can still be processed.' : schedule(data) + '.';
     panel.replaceChildren(el('div', { class: 'health-heading' },
-      el('div', {}, heading(processingLabels[state]), hint(description)), setup));
-    if (state === 'ready' && connect) panel.append(button('Connect an agent', connect));
+      el('div', {}, heading(expired ? 'Sync expired' : processingLabels[state]), hint(description)), setup));
+    if (expired) panel.append(button('Reconnect', reconnect));
+    else if (state === 'ready' && connect) panel.append(button('Connect an agent', connect));
     if (enabled && data.modelIssue) panel.append(hint('Check Bedrock access or retry before the messages expire.'));
     if (enabled && data.pending) panel.append(hint(count(data.pending, 'message') +
       (automatic && !data.modelIssue ? ' queued for automatic processing.' : ' in the inbox.')));
@@ -224,6 +227,7 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
         selected.scrollIntoView?.({ block: 'center' });
       }
     } else optional = null;
+    if (trash) panel.append(button('Restore from Trash', trash, 'text-button'));
     const activity = el('details', { class: 'organizer-activity' }, el('summary', {}, 'Advanced'));
     if (enabled) activity.append(hint(mode));
     if (health) activity.append(button('Memory health', health, 'text-button'));

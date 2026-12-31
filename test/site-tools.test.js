@@ -46,10 +46,15 @@ test('ChatGPT reads only the shared profile, stages changes for review, and stop
   assert.ok(onboarding.profiles.find(p => p.id === work.id).chatgptSharedAt);
   assert.equal(onboarding.profiles.find(p => p.id === personal.id).chatgptSharedAt, undefined);
   assert.equal((await accessRows())[0].id, 'chatgpt');
-  assert.deepEqual([...tools.keys()], ['memrize_profile', 'search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context']);
+  assert.deepEqual([...tools.keys()], ['memrize_profile', 'memory_activity', 'search_memory', 'get_memory', 'prepare_handoff', 'get_related_memories', 'get_project_context']);
   assert.deepEqual(await tools.get('memrize_profile')({}), {
     profile: work.name, access: 'Look up memories', scope: 'This tab only, until stopped, reloaded or closed',
   });
+  const health = await api('/profiles/' + work.id + '/agent-access?health=1');
+  assert.deepEqual(health.connections, []);
+  assert.ok(health.lastSharedAt > 0);
+  assert.deepEqual((await tools.get('memory_activity')({})).changes, []);
+  assert.equal(tools.has('pause_automatic_memory'), false);
   const search = await tools.get('search_memory')({ query: 'marker' });
   assert.deepEqual(search.results.map(r => r.id), [saved.id]);
   assert.equal((await tools.get('get_memory')({ id: saved.id })).body, note.body);
@@ -121,6 +126,14 @@ test('ChatGPT reads only the shared profile, stages changes for review, and stop
   await assert.rejects(undo(work.id, captures[0].receipt), /409/u);
   store.editMemory(work.id, newId, { title: 'Theme', body: 'I prefer light mode.', kind: 'Preference', version: 1 }, now, user.email);
   await assert.rejects(undo(work.id, captures.at(-1).receipt), /409/u);
+  const second = (await connect(true, true)).tools;
+  assert.equal((await second.get('auto_save_memory')({ statement: 'Do not save this chat.' })).status, 'skipped');
+  assert.equal((await second.get('auto_save_memory')({ statement: 'I live in Dallas.' })).status, 'skipped');
+  assert.match((await optedIn.tools.get('memrize_profile')({})).access, /auto-save/u);
+  assert.equal((await optedIn.tools.get('pause_automatic_memory')({})).autoSave, false);
+  assert.doesNotMatch((await optedIn.tools.get('memrize_profile')({})).access, /auto-save/u);
+  assert.equal((await capture('I live in Denver.')).status, 'skipped');
+  assert.deepEqual((await optedIn.tools.get('search_memory')({ query: 'Denver' })).results, []);
   optedIn.controller.abort();
   await assert.rejects(capture('I live in Denver.'), { name: 'AbortError' });
   const setup = projectSetup(user.id, work.id, origin);

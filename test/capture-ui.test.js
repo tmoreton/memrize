@@ -82,6 +82,10 @@ test('profile status distinguishes an approval, an actual lookup, and a recent s
   const reader = { permission: 'read', lastSearchAt: now };
   const sync = { managedCapture: true, permission: 'edit', autoSave: true, health: { state: 'active', lastCheckAt: now - 120000 } };
   assert.equal(profileStatus([]).state, 'empty');
+  assert.equal(profileStatus([{ id: 'chatgpt', lastLookupAt: now }]).state, 'empty');
+  assert.equal(profileStatus([{ ...sync, expiresAt: now }], now).state, 'empty');
+  assert.equal(profileStatus([{ ...sync, createdAt: now - 4 * 86400000, expiresAt: now + 1000 }], now).state, 'expiring');
+  assert.equal(profileStatus([{ ...sync, createdAt: now, expiresAt: now + 1000 }], now).state, 'active');
   assert.equal(profileStatus([{ permission: 'read' }]).state, 'waiting');
   assert.equal(profileStatus([reader]).label, 'Read-only access');
   assert.match(profileStatus([reader, sync], now).label, /Automatic memory active.*2 min ago/u);

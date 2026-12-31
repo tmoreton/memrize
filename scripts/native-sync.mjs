@@ -6,7 +6,7 @@ import { lstat, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { hasThreads, helperVersion, includesThread, projectLimit, providers, validProjects } from '../public/capture-scope.js';
+import { connectionLifetime, hasThreads, helperVersion, includesThread, projectLimit, providers, validProjects } from '../public/capture-scope.js';
 import { isCodexAgentSession, parseHistory, sensitive } from '../public/history-read.js';
 import { check, discover, hash, privateText, readText, SyncError, syncClient } from './sync-client.mjs';
 
@@ -94,7 +94,7 @@ async function scan(config, state, status, post) {
     if (!info) continue;
     const stamp = hash(info.ino, info.size, info.mtimeMs, info.ctimeMs);
     const previous = state.files[id];
-    if (previous?.stamp === stamp) continue;
+    if (previous?.excluded || previous?.stamp === stamp) continue;
     changed = true;
     let text;
     try { text = await readText(file, limit); }
@@ -105,10 +105,16 @@ async function scan(config, state, status, post) {
       }
     }
     const project = text ? projectFor(text, provider, config.salt, projects) : undefined;
-    let thread;
+    let thread, excluded = false;
     if (project !== undefined && includesThread(scope[provider], project)) {
-      try { [thread] = parseHistory(basename(file), text); }
+      try { [thread] = parseHistory(basename(file), text, () => { excluded = true; }); }
       catch { /* Unsupported or still being written. */ }
+    }
+    if (excluded) {
+      // Do not upload the directive or any other pending turns from this chat.
+      totals.excluded++;
+      state.files[id] = { stamp, excluded: true };
+      continue;
     }
     if (!thread || thread.provider !== provider) {
       if (project !== undefined && !includesThread(scope[provider], project)) totals.excluded++;
@@ -215,7 +221,7 @@ async function run(file, watch, login) {
     }
   }
   do {
-    if (config.expiresAt <= Date.now() || !(await lstat(file).catch(() => null))?.isFile()) return;
+    if (['expired', 'revoked'].includes(connectionLifetime(config)) || !(await lstat(file).catch(() => null))?.isFile()) return;
     try {
       if (await tick() === false) return;
       failures = 0;

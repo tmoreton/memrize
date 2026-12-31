@@ -1,3 +1,4 @@
+import { connectionLifetime } from './capture-scope.js';
 import { $, activeDialog, button, copyField, dateLong, dateShort, dialog, downloadJSON, element, empty, field, input, select } from './ui.js';
 import { captureApproval, captureDialog, syncStatus } from './capture-ui.js';
 import { bindProfileDraft, connectionStatus, syncLabels } from './automatic-memory.js';
@@ -16,6 +17,11 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     if (options === 'kiro' && crewAvailable(app)) return crew.connect();
     if (app.desktop && !app.remote) return manageDesktopAccess();
     if (!app.directSetup) return connectionForm();
+    if (options === 'reconnect') return dialog({ title: 'Reconnect chat sync', controls: [
+      element('p', {}, 'Paste this prompt into your agent on the original computer. Approve the same profile and choose which chats to sync.'),
+      promptControl(agentPrompt(location.origin) + '\n\nStart a fresh native approval for chat sync on this computer. Keep the previous scope unless I choose a change.'),
+      element('p', { class: 'muted' }, 'This creates a new connection. It does not extend the old one.'),
+    ], dismiss: false });
     const alternatives = element('div', { class: 'setup-alternatives' },
       ...(crewAvailable(app) ? [button('Kiro Crew', crew.connect)] : []),
       element('a', { href: '/chatgpt', class: 'onboarding-link' }, 'ChatGPT desktop · share in one tab'),
@@ -79,7 +85,8 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     const { id, label, profileId, expiresAt, permission = 'read' } = connection;
     const profileName = app.profiles.find(profile => profile.id === profileId)?.name ?? connection.profileName ?? 'Profile';
     const paused = !app.profiles.some(profile => profile.id === profileId) && expiresAt > Date.now();
-    const active = !paused && expiresAt > Date.now();
+    const lifetime = connectionLifetime(connection);
+    const active = !paused && (lifetime === 'current' || lifetime === 'expiring');
     const renewable = connection.authentication === 'client_credentials';
     const info = [permissions[permission]];
     if (!label.endsWith(' · ' + profileName)) info.unshift(profileName);
@@ -95,6 +102,10 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     details.firstChild.append(element('span', { class: 'connection-status',
       'data-active': !!(active && (connection.managedCapture ? health?.state === 'active' : used)) }, labelStatus));
 
+    if (!paused && connection.managedCapture && ['expiring', 'expired'].includes(lifetime)) {
+      if (active) details.append(element('p', { class: 'muted' }, 'Sync expires ' + dateLong.format(expiresAt)));
+      actions.append(button('Reconnect', () => create('reconnect'), 'secondary', { 'aria-haspopup': 'dialog' }));
+    }
     const dates = [
       connection.lastSearchAt ? 'Last search ' + dateLong.format(connection.lastSearchAt) : 'No recorded search',
       (expiresAt > Date.now() ? renewable ? 'Renews on use · idle limit ' : 'Expires ' : 'Expired ') + dateShort.format(expiresAt),

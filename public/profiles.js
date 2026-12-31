@@ -127,9 +127,8 @@ export function profileTools({ app, api, currentProfile, changeProfile, notice, 
         const result = await api('/profiles/' + profile.id + '/memories/' + memory.id, 'DELETE', { version, createdAt, graphVersion, forget: true, previous });
         if (app.profileId !== profile.id) return;
         await refreshList({ preserveCount: true });
-        notice('In Trash until ' + dateLong.format(result.expiresAt) + '.');
         const undo = button('Undo', () => recover(profile.id, result.id, undo), 'text-button');
-        $('#notice').append(' ', undo);
+        notice('In Trash until ' + dateLong.format(result.expiresAt) + '.', false, undo);
       },
     });
   }

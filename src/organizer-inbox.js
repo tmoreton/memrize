@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { candidate } from './auto-save.js';
-import { sensitive } from '../public/history-read.js';
-import { includesThread, providers } from '../public/capture-scope.js';
+import { excludesMemory, sensitive } from '../public/history-read.js';
+import { includesThread, processesHistory, providers } from '../public/capture-scope.js';
 import { FileError, records } from './file-storage.js';
 import { stableId } from './workspace-records.js';
 
@@ -32,7 +32,7 @@ export async function captureState(db, config, grant) {
   const files = access?.createdAt === grant.createdAt && access.permission === grant.permission;
   // A legacy file-backed watcher must still stop on file revocation.
   const independent = record.requiresFiles === false;
-  const active = Boolean((independent || files) && config.enabled && config.model && config.modelOnly && grant.autoSave && grant.permission === 'edit');
+  const active = Boolean((independent || files) && processesHistory(config) && grant.autoSave && grant.permission === 'edit');
   const since = Math.max(record.since, config.enabledAt > grant.createdAt ? config.enabledAt : 0, independent ? 0 : access?.enabledAt ?? 0);
   const choice = record.scope[record.client === 'codex' ? 'Codex' : 'Claude Code'];
   // MCP statements have no verifiable working directory. Only the local
@@ -115,7 +115,7 @@ export async function stageConversation(db, thread, messages) {
 // cannot upload conversations. Never let a grant control consent or scope.
 export async function stageSync(store, profile, op, grant, request) {
   const db = records(store, profile);
-  const { state, config } = await organizerState(db);
+  const { state, config, captureDefault } = await organizerState(db);
   const capture = op.action === 'capture';
   if (grant?.managedCapture) {
     const { record, active, direct, since, files } = await captureState(db, config, grant);
@@ -128,9 +128,21 @@ export async function stageSync(store, profile, op, grant, request) {
   const projectCapture = capture && !!candidate(op.notes[0]?.body)?.projectType;
   const notes = capture || op.action === 'notes';
   if (!config.enabled) {
-    if (capture && config.modelOnly) throw unavailable();
+    if (capture && !captureDefault) throw unavailable();
     if (notes) return null;
     throw unavailable();
+  }
+  if (op.action === 'inbox' && grant) {
+    // Older watchers can still deliver the directive. Suppress the entire
+    // delivery and later batches using only an opaque, grant-scoped receipt.
+    const key = 'organizer-private#' + stableId([profile, grant.id, op.provider, op.key]);
+    if (await db.read(key)) return { added: 0 };
+    if (op.messages.some(m => excludesMemory(m.text))) {
+      const changes = [[key, { excluded: true }]];
+      if (grant.managedCapture) await commitWatcher(store, db, state, changes, grant);
+      else await db.commit(state, changes, grant);
+      return { added: 0 };
+    }
   }
   const items = notes ? op.notes.map(n => ({
     text: n.body, provider: n.provider, at: n.at, id: stableId([profile, 'note', n.body]),
@@ -183,7 +195,9 @@ export async function captureStatement(store, profile, statement, grant, request
   // list. Let the store acknowledge ineligible submissions as skipped so
   // clients with request IDs can recover the receipt after a lost reply.
   const config = !entry && await records(store, profile).read('organizer');
-  const eligible = entry || config?.modelOnly && config.enabled && statement.trim() && !sensitive(statement);
+  if (!entry && !captureByDefault(config)) throw unavailable();
+  const eligible = entry || config?.modelOnly && config.enabled && statement.trim() &&
+    !excludesMemory(statement) && !sensitive(statement);
   const provider = !grant ? 'ChatGPT' : grant.client === 'codex' ? 'Codex' : grant.client === 'claude' ? 'Claude Code' : 'Agent';
   const staged = canSubmit && eligible && await stageSync(store, profile, {
     action: 'capture', notes: [{ body: statement, provider }],

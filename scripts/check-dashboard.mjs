@@ -216,6 +216,54 @@ for (const width of [1360, 390]) {
     assert.ok(!await page.isChecked('input[name=enabled]'));
   });
 
+  test('expired helpers, past tab shares and reconnect at ' + width, async t => {
+    const { store, work, page, open, click, button, connect, fit } = await workspace(t, width);
+    const device = await connect({ scope: allThreads(), projects: [], includeExisting: false, files: false });
+    store.db.prepare('UPDATE grants SET expires_at=? WHERE id=?').run(Date.now() - 1, device.id);
+    await open();
+    await page.locator('#page-description', { hasText: 'Sync expired' }).waitFor();
+    assert.equal(await page.getByText('Connect your first agent').count(), 0);
+    await click('#organizer');
+    await page.locator('.health-heading strong', { hasText: 'Sync expired' }).waitFor();
+    await button('Reconnect');
+    await page.getByText('Reconnect chat sync', { exact: true }).waitFor();
+    assert.ok(await fit());
+    await click('#dialog-close');
+    await page.evaluate(async id => {
+      const response = await fetch('/api/profiles/' + id + '/chatgpt-share', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      if (!response.ok) throw new Error('Could not share fixture');
+    }, work.id);
+    await page.reload();
+    await page.locator('#page-description a', { hasText: 'ChatGPT · Last shared' }).waitFor();
+    assert.doesNotMatch(await page.locator('#page-description').innerText(), /1 connection|Awaiting first/u);
+    await click('.profile-sync');
+    await page.getByText('Reconnect chat sync', { exact: true }).waitFor();
+    assert.ok(await fit());
+  });
+
+  test('keyboard undo survives the notice timeout and Activity restores after reload at ' + width, async t => {
+    const { store, work, page, open, click, button, fit, connect } = await workspace(t, width);
+    await connect();
+    const memory = store.createMemory(work.id, { title: 'Orchard', body: 'Trees', kind: 'Fact' }, 'user', 'QA', Date.now());
+    await open();
+    await page.clock.install();
+    await click('#memory-' + memory.id);
+    await button('Forget');
+    await click('#dialog-submit');
+    const undo = page.locator('#notice').getByRole('button', { name: 'Undo' });
+    await undo.focus();
+    await page.clock.fastForward(6000);
+    assert.equal(await undo.isVisible(), true);
+    assert.ok(await undo.evaluate(el => el === document.activeElement));
+    await page.reload();
+    await click('#organizer');
+    await button('Restore from Trash');
+    await button('Restore');
+    await page.locator('#memory-' + memory.id).waitFor();
+    assert.ok(await fit());
+  });
+
   test('device settings open in one click and keep queued processing separate at ' + width, async t => {
     const { store, user, work, page, open, click, button, connect, fit } = await workspace(t, width);
     const device = await connect({ scope: allThreads(), projects: [], includeExisting: false, files: false });

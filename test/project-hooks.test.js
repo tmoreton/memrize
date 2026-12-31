@@ -140,6 +140,10 @@ test('project approval installs both native hook configurations and scopes actua
   const access = await (await fetch(origin + '/api/profiles/' + work.id + '/agent-access', { headers: { Cookie: cookie } })).json();
   assert.equal(access.connections.find(c => c.id === req.agents.find(a => a.client === 'codex').id).sampleSearchId, sample.id);
   const cue = 'Remember this decision: We use pnpm for this project.';
+  assert.match(await hook('claude', 'Don’t remember anything from this conversation.', repo, 'excluded'), /capture is off/u);
+  assert.match(await hook('claude', cue, repo, 'excluded'), /capture is off/u);
+  assert.equal(await hook('codex', 'Which planets have icy moons?', repo, 'excluded'), '');
+  assert.equal(await hook('claude', 'Which planets have icy moons?', repo, 'other-chat'), '');
   assert.match(await hook('claude', cue), /Decision saved/u);
   assert.match(await hook('claude', cue), /already saved/u);
   assert.match(await hook('codex', 'How should I install dependencies here?'), /pnpm/u);

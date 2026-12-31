@@ -369,7 +369,7 @@ dialog::backdrop { background: var(--overlay); }
 #page-description .profile-sync { display: inline-flex; align-items: center; gap: 8px; text-align: left; }
 .profile-sync::before { content: ''; border-radius: 50%; background: var(--muted); width: 7px; height: 7px; flex: none; }
 .profile-sync[data-state=active]::before { background: var(--positive); }
-.profile-sync:is([data-state=stale], [data-state=files_off], [data-state=organizer_off])::before { background: var(--danger); }
+.profile-sync:is([data-state=expired], [data-state=expiring], [data-state=stale], [data-state=files_off], [data-state=organizer_off])::before { background: var(--danger); }
 .previous-value { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: 14px; }
 
 @media (max-width: 540px) {

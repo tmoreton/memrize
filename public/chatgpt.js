@@ -66,7 +66,10 @@ el('share').addEventListener('submit', async event => {
   sharing = controller;
   try {
     const search = await registerMemoryTools(context, { workspace: location.origin, profile, allowDrafts, autoSave,
-      modelAutoSave: !!model && autoSave, api, signal: controller.signal, onCapture: (outcome, statement) => {
+      modelAutoSave: !!model && autoSave, api, signal: controller.signal, onPause: () => {
+        el('intro').textContent = profile.name + ' · Automatic saves paused in this tab';
+        el('status').textContent = 'You can still look up memories. Stop sharing and share again to resume automatic saves.';
+      }, onCapture: (outcome, statement) => {
       el('feedback').textContent = ({
         pending: 'Submitted for automatic processing.',
         skipped: 'Skipped. No memory was saved.',

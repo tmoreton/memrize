@@ -55,13 +55,14 @@ async function api(path, method = 'GET', data, signal) {
   return body;
 }
 
-function notice(message, error = false) {
+function notice(message, error = false, action) {
   const output = app.page === 'approval' ? $('#connect-notice') : $('#notice');
   clearTimeout(noticeTimer);
   output.textContent = message;
   output.hidden = !message;
   output.toggleAttribute('data-error', error);
-  if (!error && message) noticeTimer = setTimeout(() => { output.hidden = true; }, 4200);
+  if (action) output.append(' ', action, ' ', button('Dismiss', () => notice(''), 'text-button'));
+  else if (!error && message) noticeTimer = setTimeout(() => { output.hidden = true; }, 4200);
 }
 
 function showAuth(error = '') {
@@ -183,6 +184,7 @@ function showPage() {
   if (memories) {
     app.connected = null;
     app.connections = [];
+    app.expiredSyncAt = app.lastSharedAt = undefined;
     void renderProfileAccess();
   }
 }
@@ -265,10 +267,12 @@ async function renderProfileAccess() {
   if (!profile || (app.hosted && !app.remote && !app.desktop)) return;
   const heading = $('#page-description');
   try {
-    const { connections } = await api(`/profiles/${profile.id}/agent-access?health=1`);
+    const { connections, expiredSyncAt, lastSharedAt } = await api(`/profiles/${profile.id}/agent-access?health=1`);
     if (request !== accessRequest) return;
     if (app.page !== 'memories' || app.profileId !== profile.id) return;
-    const changed = app.connected !== (connections.length > 0);
+    const changed = app.connected !== (connections.length > 0) || app.expiredSyncAt !== expiredSyncAt || app.lastSharedAt !== lastSharedAt;
+    app.expiredSyncAt = expiredSyncAt;
+    app.lastSharedAt = lastSharedAt;
     app.connected = connections.length > 0;
     app.connections = connections;
     const devices = connections.filter(c => c.managedCapture);
@@ -282,13 +286,20 @@ async function renderProfileAccess() {
     };
     const total = connections.length;
     const caption = total + (total === 1 ? ' connection' : ' connections');
-    const access = total
+    const access = expiredSyncAt || state === 'expiring'
+      ? button((expiredSyncAt ? 'Sync expired' : label) + ' · Reconnect', () => agents.create('reconnect'),
+        'text-button profile-sync', { 'data-state': expiredSyncAt ? 'expired' : state, 'aria-haspopup': 'dialog' })
+      : total
       ? button(label + ' · ' + caption, settings, 'text-button profile-sync', {
         'data-state': state, title: 'Automatic memory settings', 'aria-haspopup': 'dialog',
         'aria-label': label + ' · ' + caption + ' for ' + profile.name + ' · Open settings' })
       : button('Connect an agent', () => agents.create(), 'text-button connect-empty', { 'aria-haspopup': 'dialog' });
     const focus = [...heading.children].indexOf(document.activeElement);
     heading.replaceChildren(access);
+    if ((expiredSyncAt || state === 'expiring') && total) heading.append(button(caption, settings, 'text-button',
+      { 'aria-haspopup': 'dialog', 'aria-label': caption + ' · Open settings' }));
+    if (lastSharedAt) heading.append(element('a', { href: '/chatgpt', class: 'text-button' },
+      'ChatGPT · Last shared ' + dateShort.format(lastSharedAt)));
     heading.hidden = false;
     const blank = $('#memory-list .empty');
     if (changed && blank && !hasFilters() && $('#memories-page').classList.contains('empty-profile')) blank.replaceWith(emptyProfile());
@@ -430,7 +441,7 @@ function showOverview(panel, detail) {
 }
 
 function emptyProfile() {
-  const setup = app.directSetup && app.connected === false;
+  const setup = app.directSetup && app.connected === false && !app.expiredSyncAt && !app.lastSharedAt;
   const blank = empty(setup ? 'Connect your first agent' : 'No memories yet', setup
     ? 'Paste the prompt into your agent and approve its link. Your agent will verify the connection.'
     : 'Memories you and your agents save will appear here.');
@@ -1012,6 +1023,7 @@ function organize(focusId, settingsOnly = false) {
     title: text => { $('#dialog-title').textContent = text; },
     devices: () => app.connections.filter(c => c.managedCapture), manage: id => agents.manageCapture(profileId, id),
     access: () => { $('#dialog').close(); openConnections(); },
+    trash: profiles.trash, expiredSyncAt: app.expiredSyncAt, reconnect: () => agents.create('reconnect'),
     connect: app.connected === false ? () => agents.create() : null, loadMemory: id => {
       const scroll = $('#dialog').scrollTop;
       const earlier = !!$('.organizer-recent details[open]');

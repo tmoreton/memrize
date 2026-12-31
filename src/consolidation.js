@@ -109,6 +109,35 @@ export async function correctionFor(store, profile, memory) {
     ...(correctionPair(memory, previous) && { previous: event.previous }) };
 }
 
+function activityRows(events, index) {
+  return events.flatMap(event => {
+    const row = index.get(event.memory.id);
+    if (!row || row.createdAt !== event.memory.createdAt) return [];
+    const previous = event.previous && index.get(event.previous.id);
+    const canUndo = !event.undone && sameRevision(row, event.memory) &&
+      (!event.previous || sameRevision(previous, event.previous));
+    return [{ id: event.id, at: event.at, action: event.action, memoryId: row.id, title: row.title,
+      canUndo: !!canUndo, undone: !!event.undone, ...(previous && sameRevision(previous, event.previous) && { previousTitle: previous.title, previousId: previous.id }) }];
+  });
+}
+
+// Only expose saved titles that the caller can still open. No inbox,
+// rejected proposals, or historical bodies belong in a profile summary.
+export async function recentChanges(store, profile, { since = Date.now() - 7 * day, limit = 10, editable = false } = {}) {
+  const config = await records(store, profile).read('organizer');
+  const all = config?.activity ?? [];
+  const events = all.filter(e => e.at >= since);
+  const index = await rowsById(store, profile, events.flatMap(e => [e.memory, editable && e.previous]));
+  const shown = activityRows(events, index).flatMap(event => {
+    if (editable) return [event];
+    const row = index.get(event.memoryId);
+    if (!['active', 'pinned'].includes(row.status ?? 'active') || event.action === 'archived' || event.undone) return [];
+    const { action, at, title, memoryId } = event;
+    return [{ action, at, title, memoryId }];
+  });
+  return { since, changes: shown.slice(0, limit), partial: shown.length > limit || (all.length >= 24 && events.length === all.length) };
+}
+
 async function overview(store, profile) {
   const db = records(store, profile);
   const { state, config, captureDefault } = await organizerState(db);
@@ -118,15 +147,7 @@ async function overview(store, profile) {
   const events = config.activity ?? [];
   const index = await rowsById(store, profile, [...config.recent, ...config.suggestions.flatMap(s => [s.from, s.to]),
     ...events.flatMap(event => [event.memory, event.previous])]);
-  const activity = events.flatMap(event => {
-    const row = index.get(event.memory.id);
-    if (!row || row.createdAt !== event.memory.createdAt) return [];
-    const previous = event.previous && index.get(event.previous.id);
-    const canUndo = !event.undone && sameRevision(row, event.memory) &&
-      (!event.previous || sameRevision(previous, event.previous));
-    return [{ id: event.id, at: event.at, action: event.action, memoryId: row.id, title: row.title,
-      canUndo: !!canUndo, undone: !!event.undone, ...(previous && sameRevision(previous, event.previous) && { previousTitle: previous.title, previousId: previous.id }) }];
-  });
+  const activity = activityRows(events, index);
   if (expired.length || config.suggestions.length !== prior) await db.commit(state, [...expired, ['organizer', config]]);
   const recent = config.recent.filter(r => match(index, r) && index.get(r.id).status !== 'conflicting')
     .map(({ id }) => ({ id, title: index.get(id).title }));
@@ -524,22 +545,27 @@ async function reviewLink(store, profile, input) {
   await db.commit(state, [...expired, ['organizer', config]], undefined, undefined, plan.writes());
 }
 
-async function review(store, profile, input) {
+export async function undoActivity(store, profile, activityId, editor) {
   const db = records(store, profile);
   const { config, state } = await organizerState(db);
-  if (input.action === 'undoActivity') {
-    const event = config.activity?.find(e => e.id === input.id);
-    if (!event || event.undone) throw stale();
-    const rows = await rowsById(store, profile, [event.memory, event.previous]);
-    const row = rows.get(event.memory.id), previous = event.previous && rows.get(event.previous.id);
-    if (!sameRevision(row, event.memory) || (event.previous && !sameRevision(previous, event.previous))) throw stale();
-    const plan = organizerWrites(store, profile, [...rows.values()]);
-    await plan.reverse(row, previous, event.action === 'archived');
-    event.undone = true;
-    config.recent = config.recent.filter(r => !rows.has(r.id));
-    await db.commit(state, [['organizer', config]], undefined, undefined, plan.writes());
-    return;
-  }
+  const event = config.activity?.find(e => e.id === activityId);
+  if (!event || event.undone) throw stale();
+  const rows = await rowsById(store, profile, [event.memory, event.previous]);
+  const row = rows.get(event.memory.id), previous = event.previous && rows.get(event.previous.id);
+  if (!sameRevision(row, event.memory) || (event.previous && !sameRevision(previous, event.previous))) throw stale();
+  if (editor && (editor.connection.profileId !== profile || editor.connection.permission !== 'edit' || !editor.matches(row))) throw stale();
+  const plan = organizerWrites(store, profile, [...rows.values()]);
+  await plan.reverse(row, previous, event.action === 'archived');
+  event.undone = true;
+  config.recent = config.recent.filter(r => !rows.has(r.id));
+  await db.commit(state, [['organizer', config]], undefined, undefined, plan.writes(editor));
+  return { id: row.id, status: event.action === 'archived' ? 'active' : 'archived', ...(previous && { restoredId: previous.id }) };
+}
+
+async function review(store, profile, input) {
+  if (input.action === 'undoActivity') return undoActivity(store, profile, input.id);
+  const db = records(store, profile);
+  const { config, state } = await organizerState(db);
   if (input.action === 'undo') {
     const correction = config.activity?.find(e => e.action === 'updated' && e.memory.id === input.id && !e.undone);
     if (correction) return review(store, profile, { action: 'undoActivity', id: correction.id });

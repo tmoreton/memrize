@@ -199,6 +199,27 @@ def session_prompt(agent, event, marker):
     return result
 
 
+def private_chat(agent, event):
+    prompt = event.get("prompt")
+    excluded = (event.get("hook_event_name") == "UserPromptSubmit" and isinstance(prompt, str) and
+                re.fullmatch(r"(?:/memrize off|(?:please\s+)?(?:do not|don['’]?t|never)\s+"
+                             r"(?:remember|save|capture|store)\s+(?:anything\s+(?:from|in|about|for)\s+)?"
+                             r"this\s+(?:chat|conversation|session|thread))[.!]?(?:\s+please[.!]?)?",
+                             prompt.strip(), re.I))
+    session = event.get("session_id")
+    if not isinstance(session, str) or not session or len(session) > 512:
+        return "No session ID. Skip all saves from this conversation. Only this turn could be blocked." if excluded else None
+    key = hashlib.sha256(json.dumps([agent, session]).encode()).hexdigest()
+    marker = HOME / "private-chats" / key
+    if excluded:
+        try:
+            atomic_write(marker, b"")
+        except OSError:
+            return "Could not persist the exclusion. Skip all saves from this conversation."
+    if excluded or marker.is_file():
+        return "Project capture is off for this chat. Skip all saves. Earlier submissions are unchanged."
+
+
 def handle_event(agent, event, turn=None):
     if event.get("hook_event_name") not in ("UserPromptSubmit", "SessionStart", "Stop", "PostToolUse"):
         return None
@@ -210,6 +231,16 @@ def handle_event(agent, event, turn=None):
     path = binding_path(root)
     conn = read_json(path, {}).get("agents", {}).get(agent)
     if not conn:
+        return None
+    private = private_chat(agent, event)
+    if private:
+        if turn is not None:
+            turn.clear()
+            turn["empty"] = True
+        if event["hook_event_name"] in ("UserPromptSubmit", "SessionStart"):
+            result = context(private)
+            result["hookSpecificOutput"]["hookEventName"] = event["hook_event_name"]
+            return result
         return None
     if turn is not None and conn.get("sessionContext"):
         bind_turn(turn, root, conn)

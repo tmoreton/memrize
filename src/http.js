@@ -1,7 +1,8 @@
+import { connectionLifetime } from '../public/capture-scope.js';
 import { historyImport } from './history-import.js';
 import { approveCapture, approveProjectSaves, approveTabSaves, captureApproval, captureAvailable, captureChange,
   ownerCapture, projectCatalog, submitAutoSave, withCaptureDefaults, withCaptureHealth } from './capture.js';
-import { correctionFor, modelName, organizer, readOverview } from './consolidation.js';
+import { correctionFor, modelName, organizer, readOverview, recentChanges } from './consolidation.js';
 import { captureModel } from './consolidation-model.js';
 import { attributeUsage } from './usage.js';
 import { manageProfile, profileAction } from './profiles.js';
@@ -973,6 +974,9 @@ export function createApp(defaultStore, { hosted } = {}) {
             return send(response, 200, bundle);
           }
         }
+        if (parts.length === 4 && parts[3] === 'memory-activity' && method === 'GET') {
+          return send(response, 200, await recentChanges(store, profileId, { limit: 24 }));
+        }
         if (parts[3] === 'auto-save' && method === 'POST') {
           assert(request.headers.origin === origin, 403, 'Use the connected workspace tab.');
           if (parts.length === 4) {
@@ -996,7 +1000,8 @@ export function createApp(defaultStore, { hosted } = {}) {
         }
         if (parts.length === 4 && parts[3] === 'agent-access' && method === 'GET') {
           const grants = hosted ? (hosted.remote ? (await store.remoteConnections()).map(publicConnection) : []) : await store.grants(user.id);
-          const connections = grants.filter(g => g.profileId === profileId && !g.revokedAt && g.expiresAt > now);
+          const scoped = grants.filter(g => g.profileId === profileId && g.revokedAt == null);
+          const connections = scoped.filter(g => connectionLifetime(g, now) !== 'expired');
           const share = profile.chatgptShare;
           if (share) connections.push({ id: 'chatgpt', label: 'ChatGPT', profileId, ...share });
           const desktop = hosted?.desktopEnabled && await store.agentProfile();
@@ -1005,8 +1010,14 @@ export function createApp(defaultStore, { hosted } = {}) {
           if (url.searchParams.has('receipt')) {
             await attachReceipts(store, profileId, connections, parse(id, url.searchParams.get('receipt')));
           }
-          return send(response, 200, { connections: url.searchParams.has('health')
-            ? await withCaptureHealth(store, connections) : connections });
+          if (!url.searchParams.has('health')) return send(response, 200, { connections });
+          // A prior tab share is a receipt, never evidence of a live client.
+          const active = connections.filter(c => c.id !== 'chatgpt');
+          const expired = scoped.filter(g => g.managedCapture && connectionLifetime(g, now) === 'expired')
+            .sort((a, b) => b.expiresAt - a.expiresAt)[0];
+          return send(response, 200, { connections: await withCaptureHealth(store, active),
+            ...(share && { lastSharedAt: share.sharedAt }),
+            ...(expired && !active.some(g => g.managedCapture) && { expiredSyncAt: expired.expiresAt }) });
         }
         if (parts.length === 4 && parts[3] === 'recall-sample' && method === 'POST') {
           const { connectionId } = parse(z.strictObject({ connectionId: z.union([id, z.literal('desktop'), z.literal('chatgpt')]) }),

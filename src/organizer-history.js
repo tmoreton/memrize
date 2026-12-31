@@ -1,6 +1,6 @@
 import { paginateQuery } from '@aws-sdk/lib-dynamodb';
 import { z } from 'zod';
-import { extractHistory, parseHistory, sensitive } from '../public/history-read.js';
+import { excludedChat, extractHistory, parseHistory, sensitive } from '../public/history-read.js';
 import { digest, FileError, records } from './file-storage.js';
 import { enqueue, organizerState, unavailable } from './organizer-inbox.js';
 import { forgottenKeys, safeText } from './organizer-rules.js';
@@ -63,7 +63,7 @@ function transcript(text, fallback) {
     if (!Number.isFinite(at) || at <= 0) return [];
     if (/^(user|human)$/iu.test(match[2])) messages.push({ role: 'user', text: match[3], at });
   }
-  return messages;
+  return excludedChat(messages) ? [] : messages;
 }
 
 async function archiveTurns(db, file) {
@@ -110,7 +110,7 @@ export async function revisitHistory(store, profile, { source, preview }) {
   if (source === 'conversations') {
     for (const thread of await db.list('thread#')) {
       const label = provider.exec(thread.source)?.[1];
-      if (!label || sensitive(thread.title)) continue;
+      if (!label || sensitive(thread.title) || excludedChat(thread.messages)) continue;
       stats.sources++;
       for (const m of thread.messages) {
         if (m.role !== 'user' || provider.exec(m.source)?.[1] !== label) continue;

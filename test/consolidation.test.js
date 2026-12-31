@@ -12,7 +12,7 @@ import { records, digest } from '../src/file-storage.js';
 import { historyImport } from '../src/history-import.js';
 import { changeTrash, listTrash, removeMemory } from '../src/trash.js';
 import { revision } from '../src/organizer-writes.js';
-import { correctionFor, organizer, readOverview, runConsolidation } from '../src/consolidation.js';
+import { correctionFor, organizer, readOverview, recentChanges, runConsolidation, undoActivity } from '../src/consolidation.js';
 import { reflectProfile } from '../src/profile-reflection.js';
 import { localSweep } from '../src/local-organizer.js';
 import { sweep } from '../src/consolidation-worker.js';
@@ -21,7 +21,7 @@ import { captureStatement, registryKey } from '../src/organizer-inbox.js';
 import { forgottenClaims } from '../src/organizer-history.js';
 import { stableId } from '../src/workspace-records.js';
 import { saveReceipt, saveRequest } from '../src/save-receipts.js';
-import { approveCapture, approveProjectSaves, approveTabSaves, captureApproval, ownerCapture, submitAutoSave, withCaptureDefaults, withCaptureHealth } from '../src/capture.js';
+import { approveCapture, approveProjectSaves, approveTabSaves, captureApproval, connectionCapture, ownerCapture, submitAutoSave, withCaptureDefaults, withCaptureHealth } from '../src/capture.js';
 import { allThreads } from '../public/capture-scope.js';
 import { changeGraph } from '../src/memory-graph.js';
 
@@ -84,6 +84,7 @@ for (const cloud of [false, true]) test('automatic capture defaults on until exp
   const [disabled] = await withCaptureHealth(store, [existing]);
   assert.equal(disabled.processing, 'off');
   assert.equal(disabled.autoSave, true);
+  assert.deepEqual(await connectionCapture(store, existing), { direct: false, processing: 'off' });
   assert.deepEqual(Object.keys(disabled).sort(), [...Object.keys(existing), 'processing'].sort());
   await assert.rejects(captureStatement(store, id, 'I prefer dark mode.', existing), { status: 409 });
   assert.deepEqual(await choices(), [{ ...profile, captureDefault: false }, { ...other, captureDefault: true }]);
@@ -98,6 +99,8 @@ for (const cloud of [false, true]) test('automatic capture defaults on until exp
   assert.ok(grant.autoSave && grant.managedCapture);
   const approved = await manage();
   assert.ok(approved.enabled && approved.model && approved.captureDefault);
+  assert.equal((await captureStatement(store, id, "Don't save this chat.", existing)).status, 'skipped');
+  assert.equal((await manage()).pending, 0);
   const [direct, native] = await withCaptureHealth(store, [existing, grant]);
   assert.equal(direct.processing, 'automatic');
   assert.equal(native.processing, direct.processing);
@@ -168,6 +171,10 @@ for (const cloud of [false, true]) test('a memory-only watcher can submit approv
   for (const mode of ['files', 'conversations']) await assert.rejects(send({ action: 'status', mode }), { status: 403 });
   const { revision, active, resumeAtLogin } = await send({ action: 'capture-status' });
   assert.ok(active && resumeAtLogin);
+  const excluded = texts => send({ ...payload(texts), key: digest('private'), project: null, revision });
+  assert.equal((await excluded(['I prefer blue mugs.', "Don't remember anything from this conversation."])).added, 0);
+  assert.equal((await excluded(['I live in Denver.'])).added, 0);
+  assert.equal((await manage()).pending, 0);
   const batch = { ...payload(['I prefer dark mode.']), project: null, revision };
   assert.equal((await send(batch)).added, 1);
   assert.equal((await send(batch)).added, 0);
@@ -1161,6 +1168,37 @@ for (const cloud of [false, true]) test('explicit updates are scoped, reversible
   assert.equal((await submit('I now prefer Emacs.')).status, 'conflict');
   assert.equal((await store.memory(id, third.id)).status, 'pinned');
   await assert.rejects(manage({ ...undo, id: saved.id }), { status: 409 });
+});
+
+for (const cloud of [false, true]) test('agents can inspect visible changes and undo a confirmed correction with current edit rights on ' +
+  (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
+  const { store, id, manage, grant, other } = await fixture(t, cloud, 'edit');
+  await manage({ ...options, modelOnly: true, model: true });
+  for (const text of ['I live in Denver.', 'I now live in Seattle.']) {
+    await captureStatement(store, id, text, grant);
+    await runConsolidation(store, id, { extract: async () => [
+      { message: 0, quote: text, title: text, kind: 'Fact', review: false },
+    ] });
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  const { changes } = await recentChanges(store, id);
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].title, 'I now live in Seattle.');
+  assert.doesNotMatch(JSON.stringify(changes), /Denver|previous|canUndo|body/u);
+  assert.deepEqual((await recentChanges(store, other.id)).changes, []);
+  const preview = await recentChanges(store, id, { editable: true, limit: 1 });
+  assert.ok(preview.partial);
+  const [event] = preview.changes;
+  assert.ok(event.canUndo && event.previousTitle === 'I live in Denver.');
+  const editor = { connection: grant, hash: 'hash', matches: row => row.id === event.memoryId };
+  const undo = requester => undoActivity(store, id, event.id, requester);
+  await assert.rejects(undo({ ...editor, matches: () => false }), { status: 409 });
+  await assert.rejects(undo({ ...editor, connection: { ...grant, permission: 'read' } }), { status: 409 });
+  await assert.rejects(undo({ ...editor, connection: { ...grant, id: randomUUID() } }), { status: 409 });
+  await manage({ ...options, enabled: false });
+  assert.equal((await undo(editor)).restoredId, event.previousId);
+  assert.deepEqual((await recentChanges(store, id)).changes.map(c => c.title), ['I live in Denver.']);
+  await assert.rejects(undo(editor), { status: 409 });
 });
 
 for (const cloud of [false, true]) test('Forget removes a correction pair and restores it together on ' +

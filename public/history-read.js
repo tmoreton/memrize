@@ -280,7 +280,23 @@ function markdown(name, text) {
   return thread.messages.length ? [finish(thread, 'Markdown notes')] : [];
 }
 
-export function parseHistory(name, text) {
+// Only a direct user instruction excludes a chat. Examples, assistant text,
+// tool output and general discussion of privacy settings have no effect.
+export function excludesMemory(text) {
+  return typeof text === 'string' && /^(?:\/memrize off|(?:please\s+)?(?:do not|don['’]?t|never)\s+(?:remember|save|capture|store)\s+(?:anything\s+(?:from|in|about|for)\s+)?this\s+(?:chat|conversation|session|thread))[.!]?(?:\s+please[.!]?)?$/iu.test(text.trim());
+}
+
+export const excludedChat = messages => messages.some(m => m.role === 'user' && excludesMemory(m.text));
+
+export function parseHistory(name, text, onExclude) {
+  return parseThreads(name, text).filter(thread => {
+    if (!excludedChat(thread.messages)) return true;
+    onExclude?.();
+    return false;
+  });
+}
+
+function parseThreads(name, text) {
   if (typeof text !== 'string' || typeof name !== 'string' || text.includes('\x00')) throw invalid();
   text = text.replace(/^\ufeff/u, '');
   if (!text.trim()) throw new Error('The selected file is empty.');

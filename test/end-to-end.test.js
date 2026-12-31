@@ -451,4 +451,33 @@ test('only the owner manages consolidation and MCP recall sees explicit saves im
   assert.equal(data.entities.find(e => e.topic === 'About').title, 'Location · Denver');
   assert.doesNotMatch(JSON.stringify(data), /"body"|I prefer green tea/u);
   assert.equal(store.graphPage(other.id).items.length, 0);
+  const view = async (client, view, extra) => (await client.callTool({ name: 'search_memory', arguments: { view, ...extra } })).structuredContent;
+  assert.equal((await view(agent, 'activity')).activity.changes[0].memoryId, found.id);
+  assert.deepEqual((await view(agent, 'activity', { since: Date.now() + 10000 })).activity.changes, []);
+  assert.equal((await update({ ...settings, enabled: false })).data.enabled, false);
+  const paused = (await view(agent, 'status')).access;
+  assert.equal(paused.autoSave, false);
+  assert.equal(paused.processing, 'off');
+  assert.ok(!(await agent.listTools()).tools.some(t => t.name === 'auto_save_memory'));
+  assert.ok((await submit()).isError);
+  const secret = 'mem_' + token();
+  store.createGrant(profile.id, { label: 'Editor', permission: 'edit' }, digest(secret), now, expires);
+  const editor = await connect(base, secret, 'editor');
+  t.after(() => editor.close());
+  assert.doesNotMatch(editor.getInstructions(), /automatically submit/u);
+  const [event] = (await view(editor, 'activity')).activity.changes;
+  assert.ok(event.canUndo);
+  const { changeKey } = (await get(editor, found.id)).structuredContent;
+  const undo = args => editor.callTool({ name: 'manage_memory', arguments: {
+    action: 'undo', id: found.id, activityId: event.id, changeKey, ...args,
+  } });
+  assert.ok((await undo()).isError);
+  assert.ok((await undo({ confirmed: true, changeKey: randomUUID() })).isError);
+  assert.ok((await undo({ confirmed: true, id: explicit.structuredContent.memory.id })).isError);
+  assert.equal((await undo({ confirmed: true })).structuredContent.status, 'archived');
+  assert.ok((await undo({ confirmed: true })).isError);
+  assert.deepEqual((await view(agent, 'activity')).activity.changes, []);
+  assert.ok((await view(editor, 'activity')).activity.changes[0].undone);
+  assert.equal((await update(settings)).data.enabled, true);
+  assert.ok((await agent.listTools()).tools.some(t => t.name === 'auto_save_memory'));
 });

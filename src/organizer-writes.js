@@ -72,9 +72,14 @@ export function organizerWrites(store, profile, rows) {
   function committed(row) {
     return { ...revision(row), graphVersion: (row.graphVersion ?? 0) + Number(dirty.has(row.id)) };
   }
-  function writes() {
+  function writes(requester) {
     if (store.db) return {
       local() {
+        // A requested undo needs current edit rights, even if capture is off.
+        if (requester) {
+          const grant = store.grant(requester.hash, Date.now());
+          if (grant?.id !== requester.connection.id || grant.profileId !== profile || grant.permission !== 'edit') throw stale();
+        }
         for (const editor of editors.values()) {
           if (!store.db.prepare('SELECT 1 FROM grants WHERE id=? AND profile_id=? AND created_at=? AND can_edit=1 AND auto_save=1 AND expires_at>? AND revoked_at IS NULL')
             .get(editor.id, profile, editor.createdAt, Date.now())) throw stale();
@@ -98,6 +103,7 @@ export function organizerWrites(store, profile, rows) {
       },
     };
     const hosted = assignments.flatMap(ref => hostedMembership(store, profile, ref));
+    if (requester) hosted.push(store.connectionCheck(requester.connection));
     for (const editor of editors.values()) {
       const guard = store.connectionCheck({ id: editor.id, profileId: profile, permission: 'edit' });
       guard.ConditionCheck.ConditionExpression += ' AND autoSave = :enabled AND createdAt = :created';

@@ -19,11 +19,17 @@ A connection can retrieve older memories already saved in the approved profile. 
 
 Ask “Is my memory working?” to check the current connection, or “What do you remember about me?” to summarize recent notes in this profile. See [health and recovery](../public/agents.md#check-or-repair-capture) for the lookup and repair commands.
 
+Ask “What did you automatically change this week?” for recent saves and corrections. Activity keeps the latest 24 automatic changes. An editor can show the exact change and undo it after you confirm, provided neither memory has changed. In the dashboard, open **Activity → Restore from Trash** to recover a deleted memory before the retention period ends.
+
+To keep a chat out of automatic memory, send **Don’t remember anything from this conversation** as a standalone message, ideally before sharing details. The current Codex and Claude Code helpers skip unsent turns from that chat. Updated project hooks use an empty local marker keyed by the client and session ID. In ChatGPT, asking to pause automatic saves applies to the entire shared tab until you share again. Plain MCP clients must honor the instruction themselves because the connection has no reliable chat ID. Earlier submissions, queued messages, saved memories and original chat logs are unchanged.
+
+If you installed an older helper, ask your agent to check for an update on the original computer. To reconnect an expired helper, select **Reconnect** under the profile name and approve the profile and chat scope again. **Last shared** records a past ChatGPT share and says nothing about whether the tab is still open.
+
 An agent with edit access can correct a note, archive it when you say “Forget that,” and restore it later. Archived memories stay available by ID and under **Filters → Status → Archived**. Edits keep version history. See [memory commands](../public/agents.md#manage-a-memory-in-chat).
 
 ## Verify the cloud installer
 
-The SHA-256 checksum of `https://memrize.ai/connect.py` is `443c1ce0a947b33d00ffb86f392ee1ab59fa18d307eb87d7f069bbdada0678d0`. Save the download to a file and run `shasum -a 256 FILE` on macOS or `sha256sum FILE` on Linux. Compare the entire digest before running the file. Each self-hosted installer contains its workspace address, so this checksum applies only to the public cloud.
+The SHA-256 checksum of `https://memrize.ai/connect.py` is `ac50e581f8fa649da8fa8a65c1e751b07676bf647b28fc18ea0d768844646970`. Save the download to a file and run `shasum -a 256 FILE` on macOS or `sha256sum FILE` on Linux. Compare the entire digest before running the file. Each self-hosted installer contains its workspace address, so this checksum applies only to the public cloud.
 
 You can also review the [installer source](../public/connect.py), the [MCP client it includes](../public/agent_client.py) and the [code that assembles the download](../src/agent-scripts.js).
 

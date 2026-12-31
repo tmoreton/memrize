@@ -3,7 +3,7 @@ import { stableId } from './workspace-records.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { processingState } from '../public/automatic-memory.js';
-import { captureHealth, projectLimit, validProjectId, validProjects, validSelection } from '../public/capture-scope.js';
+import { captureHealth, connectionLifetime, processesHistory, projectLimit, validProjectId, validProjects, validSelection } from '../public/capture-scope.js';
 import { sensitive } from '../public/history-read.js';
 import { organizerAvailable, organizerScheduled, registryChange, runConsolidation } from './consolidation.js';
 import { FileError, records } from './file-storage.js';
@@ -130,26 +130,33 @@ async function processInbox(store, profileId, config, report) {
   }
 }
 
-// The connection list needs only the helper's own status, never the
-// project list, message counts, or other connections' activity.
+// Share effective access between MCP and the dashboard. The saved permission
+// survives a profile pause, but it cannot authorize automatic submissions.
+// Never expose project labels, inbox content or another device's activity.
+export async function connectionCapture(store, grant, configs = new Map()) {
+  const writable = grant.permission === 'write' || grant.permission === 'edit';
+  const lifetime = connectionLifetime(grant);
+  if (!writable || lifetime === 'expired' || lifetime === 'revoked') return { direct: false };
+  const db = records(store, grant.profileId);
+  if (!configs.has(grant.profileId)) configs.set(grant.profileId, db.read('organizer'));
+  const config = await configs.get(grant.profileId);
+  // An untouched legacy connection can still save using local rules.
+  const processing = !config ? 'rules' : processingState({
+    enabled: config.enabled, modelOnly: config.modelOnly, scheduled: organizerScheduled(store),
+    modelIssue: config.modelIssue && config.queue?.length,
+  });
+  if (!grant.managedCapture) return { processing, direct: !!grant.autoSave && processing !== 'off' };
+  const { record, files, direct } = await captureState(db, config ?? {}, grant);
+  const health = captureHealth({ ...record, files, paused: !grant.autoSave, organizer: processesHistory(config) });
+  return { processing, direct, health };
+}
+
 export async function withCaptureHealth(store, connections) {
   const configs = new Map();
   return Promise.all(connections.map(async grant => {
-    const writable = grant.permission === 'edit' || grant.permission === 'write';
-    if ((!grant.managedCapture && !writable) || grant.revokedAt || grant.expiresAt <= Date.now() || !captureAvailable(store)) return grant;
     try {
-      const db = records(store, grant.profileId);
-      if (!configs.has(grant.profileId)) configs.set(grant.profileId, db.read('organizer'));
-      const config = await configs.get(grant.profileId) ?? {};
-      // Legacy direct saves still work without a model or an enabled inbox.
-      const processing = !config.enabled && !config.modelOnly ? 'rules' : processingState({
-        enabled: config.enabled, modelOnly: config.modelOnly, scheduled: organizerScheduled(store),
-        modelIssue: config.modelIssue && config.queue?.length,
-      });
-      if (!grant.managedCapture) return { ...grant, processing };
-      const { record, files } = await captureState(db, config, grant);
-      return { ...grant, processing, health: captureHealth({ ...record, files, paused: !grant.autoSave,
-        organizer: !!(config.enabled && config.model && config.modelOnly) }) };
+      const { processing, health } = await connectionCapture(store, grant, configs);
+      return processing ? { ...grant, processing, ...(health && { health }) } : grant;
     } catch {
       return { ...grant, processing: 'unknown' }; // Revocation remains available.
     }
@@ -158,7 +165,7 @@ export async function withCaptureHealth(store, connections) {
 
 export async function ownerCapture(store, userId, profileId, id, change) {
   const grant = store.db ? store.grants(userId).find(g => g.id === id) : await store.remoteConnection(id);
-  if (!grant?.managedCapture || grant.profileId !== profileId || grant.expiresAt <= Date.now() || grant.revokedAt) {
+  if (!grant?.managedCapture || grant.profileId !== profileId || ['expired', 'revoked'].includes(connectionLifetime(grant))) {
     throw new FileError('Choose an active capture connection in this profile.', 404);
   }
   const db = records(store, profileId);
@@ -177,7 +184,7 @@ export async function ownerCapture(store, userId, profileId, id, change) {
     await db.commit(state, [['capture#' + id, record]], undefined, undefined, extra);
     grant.autoSave = enabled;
   }
-  return { ...record, paused: !grant.autoSave, files, organizer: !!(config.enabled && config.model && config.modelOnly),
+  return { ...record, paused: !grant.autoSave, files, organizer: processesHistory(config),
     scheduled: organizerScheduled(store) };
 }
 

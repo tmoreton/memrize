@@ -326,6 +326,8 @@ exec "${process.execPath}" "$@"
   const row = (message, type = 'user_message') => JSON.stringify({ timestamp, type: 'event_msg', payload: { type, message } }) + '\n';
   await writeFile(join(codex, 'first.jsonl'), meta('/example/Orchard', 'one') + row('I prefer dark mode.') +
     row('My password is hidden.') + row('I like green.', 'agent_message'));
+  await writeFile(join(codex, 'private.jsonl'), meta('/example/Orchard', 'private') + row('I prefer blue mugs.') +
+    row('Don’t remember anything from this conversation.') + row('I live in Dallas.'));
   await writeFile(join(codex, 'second.jsonl'), meta('/example/Atlas', 'two') + row('I maintain Atlas.'));
   await writeFile(join(codex, 'projectless.jsonl'), meta(undefined, 'three') + row('I prefer short answers.'));
   await writeFile(join(codex, 'mixed.jsonl'), meta('/example/Orchard', 'four') + meta('/example/Atlas', 'four') + row('I prefer purple.'));
@@ -378,7 +380,7 @@ exec "${process.execPath}" "$@"
       assert.doesNotMatch(item, /connection\.json|token|Bearer|\.codex|projects/iu);
       assert.deepEqual(await once(start(), 'close'), [0, null]);
     }
-    assert.deepEqual([report.queued, report.withheld, report.excluded, report.ignored], [3, 1, 1, 3]);
+    assert.deepEqual([report.queued, report.withheld, report.excluded, report.ignored], [3, 1, 2, 3]);
     assert.equal((await organizer(store, user.profile.id)).lastRun.added, 3);
     assert.equal((await stat(join(root, 'connection.json'))).mode & 0o777, 0o600);
     assert.doesNotMatch(await readFile(join(root, 'checkpoint.json'), 'utf8'), /I prefer|password|\/example/u);
