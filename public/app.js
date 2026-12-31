@@ -84,7 +84,9 @@ async function openWorkspace(user) {
     location.replace('/chatgpt');
     return;
   }
-  const data = await api('/profiles');
+  const fragment = location.hash || sessionStorage.getItem('memeriz-pair') || '';
+  const setup = agentRequest(fragment) || projectRequest(fragment);
+  const data = await api(setup && app.capture ? '/profiles?capture=1' : '/profiles');
   app.userId = user.id;
   app.view = sessionStorage.getItem('memrize-view-' + user.id) === 'graph' ? 'graph' : 'list';
   app.profiles = data.profiles;
@@ -93,8 +95,7 @@ async function openWorkspace(user) {
   app.page = 'memories';
   $('#account-email').textContent = user.email;
   $('#auth').hidden = true;
-  const fragment = location.hash || sessionStorage.getItem('memeriz-pair') || '';
-  if (crewRequest(fragment) || agentRequest(fragment) || projectRequest(fragment) || pairingRequest(fragment)) {
+  if (crewRequest(fragment) || setup || pairingRequest(fragment)) {
     // Approval needs the profile picker, never the dashboard's private content.
     app.page = 'approval';
     document.title = 'Connect an agent · memrize.ai';

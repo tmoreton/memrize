@@ -111,7 +111,7 @@ export async function correctionFor(store, profile, memory) {
 
 async function overview(store, profile) {
   const db = records(store, profile);
-  const { state, config } = await organizerState(db);
+  const { state, config, captureDefault } = await organizerState(db);
   const prior = config.suggestions.length;
   const expired = expire(config);
   await validSuggestions(store, profile, db, config);
@@ -142,7 +142,7 @@ async function overview(store, profile) {
   // legacy settings on profiles that have already enabled the Organizer.
   const modelOnly = !enabled || !!config.modelOnly;
   const modelId = modelOnly ? captureModel() : inboxModel(config);
-  return { available: organizerAvailable(store), enabled, model, modelAvailable: !!modelId, scheduled: organizerScheduled(store),
+  return { available: organizerAvailable(store), enabled, captureDefault, model, modelAvailable: !!modelId, scheduled: organizerScheduled(store),
     modelName: modelName(modelId), modelOnly, ...(config.modelIssue && config.queue.length && { modelIssue: true }),
     profileModelAvailable: !!profileModel(), profileModelName: modelName(profileModel()),
     profileModelUS: profileModel() === 'us.amazon.ergo-1.0',

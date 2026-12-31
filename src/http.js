@@ -1,6 +1,6 @@
 import { historyImport } from './history-import.js';
 import { approveCapture, approveProjectSaves, approveTabSaves, captureApproval, captureAvailable, captureChange,
-  ownerCapture, projectCatalog, submitAutoSave, withCaptureHealth } from './capture.js';
+  ownerCapture, projectCatalog, submitAutoSave, withCaptureDefaults, withCaptureHealth } from './capture.js';
 import { correctionFor, modelName, organizer, readOverview } from './consolidation.js';
 import { captureModel } from './consolidation-model.js';
 import { attributeUsage } from './usage.js';
@@ -826,7 +826,8 @@ export function createApp(defaultStore, { hosted } = {}) {
       if (method === 'GET' && path === '/api/profiles') {
         if (hosted) await store.ensureProfiles();
         const [profiles, agentSetupPending] = await Promise.all([store.profiles(user.id), store.agentSetupPending(user.id)]);
-        return send(response, 200, { profiles, agentSetupPending });
+        return send(response, 200, { agentSetupPending,
+          profiles: url.searchParams.get('capture') === '1' ? await withCaptureDefaults(store, profiles) : profiles });
       }
       if (method === 'GET' && path === '/api/profile-settings') {
         return send(response, 200, { profiles: await store.profiles(user.id, true) });

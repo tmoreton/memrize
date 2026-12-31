@@ -33,7 +33,7 @@ Use a persistent connection for 30 days when you can install it. For a private s
 
 Run this yourself with curl and Python 3.9+ on macOS or Linux. The host may ask the user to allow local setup. Persistent access requires the agent CLI and writable user settings. The example checks the [public cloud installer checksum](https://github.com/tmoreton/memrize/blob/main/docs/agents.md#verify-the-cloud-installer). Self-hosted installers include the workspace domain.
 
-For Claude Code, replace `codex` with `claude`. For a generic shell use `agent --session`. Default native setup offers **Automatic memory** and needs Node.js 22.13+ for sync. The approval covers older and future messages in all projects and projectless chats by default. File and conversation sharing is a separate option that starts off. The user can change the scope or choose lower access on that screen. Use `--access read` or `--access write` for explicitly limited requests. Add `--profile` or `--account` only for a user-specified name or email.
+For Claude Code, replace `codex` with `claude`. For a generic shell use `agent --session`. Use the default native setup with **Automatic memory** unless the user requests less access. It needs Node.js 22.13+ for sync. Respect the profile’s saved choice on the approval screen. The approval covers older and future messages in all projects and projectless chats by default. File and conversation sharing is a separate option that starts off. The user can change the scope or choose lower access on that screen. Use `--access read` or `--access write` for explicitly limited requests. Add `--profile` or `--account` only for a user-specified name or email.
 
 ```sh
 (

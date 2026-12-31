@@ -1,5 +1,5 @@
 import { sameCaption, titleFromBody } from './memory-text.js';
-import { chatgptPrompt, modelDisclosure, promptControl } from './setup.js';
+import { bindCaptureDefault, chatgptPrompt, modelDisclosure, promptControl } from './setup.js';
 import { registerMemoryTools } from './site-tools.js';
 
 const el = id => document.getElementById(id);
@@ -159,7 +159,7 @@ async function initialize() {
   try {
     el('status').textContent = 'Opening setup…';
     ({ user: { email } } = await api('/session'));
-    ({ profiles } = await api('/profiles'));
+    ({ profiles } = await api('/profiles?capture=1'));
     const config = await api('/config');
     model = config.capture && config.captureModel;
     if (model) {
@@ -170,6 +170,10 @@ async function initialize() {
       update();
     }
     el('profile').replaceChildren(...profiles.map(p => new Option(p.name, p.id)));
+    bindCaptureDefault(profiles, el('profile'), enabled => {
+      el('access').value = enabled ? 'auto' : 'read';
+      el('access').dispatchEvent(new Event('change'));
+    });
     reset();
   } catch (err) { if (el('signin').hidden) error(err.message); }
 }

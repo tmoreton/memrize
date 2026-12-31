@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { allThreads, captureHealth, helperVersion } from '../public/capture-scope.js';
+import { bindCaptureDefault } from '../public/setup.js';
 import { captureApproval as approval } from '../src/capture.js';
 
 // The workspace's shared dialog registers its event handlers on import.
@@ -29,6 +30,14 @@ test('one approval defaults to both histories, supports individual projects and 
   const form = captureApproval(projects, 'Amazon Nova Lite', lower);
   const radio = value => nodes.find(n => n.tag === 'input' && n.value === value);
   const control = name => nodes.find(n => n['aria-label'] === name);
+  assert.ok(radio('full').checked && lower.hidden);
+  const picker = Object.assign(new EventTarget(), { value: 'new' });
+  bindCaptureDefault([{ id: 'work', captureDefault: false }, { id: 'personal', captureDefault: true }], picker, form.setDefault);
+  assert.ok(form.value()?.model);
+  change(picker, 'value', 'work');
+  assert.ok(radio('lower').checked && !lower.hidden);
+  assert.equal(form.value(), undefined);
+  change(picker, 'value', 'personal');
   assert.ok(radio('full').checked && lower.hidden);
   const customize = nodes.find(n => n.className === 'capture-customize');
   assert.ok(!customize.open);

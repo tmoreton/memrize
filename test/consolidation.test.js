@@ -21,7 +21,7 @@ import { captureStatement, registryKey } from '../src/organizer-inbox.js';
 import { forgottenClaims } from '../src/organizer-history.js';
 import { stableId } from '../src/workspace-records.js';
 import { saveReceipt, saveRequest } from '../src/save-receipts.js';
-import { approveCapture, approveProjectSaves, approveTabSaves, captureApproval, ownerCapture, submitAutoSave } from '../src/capture.js';
+import { approveCapture, approveProjectSaves, approveTabSaves, captureApproval, ownerCapture, submitAutoSave, withCaptureDefaults } from '../src/capture.js';
 import { allThreads } from '../public/capture-scope.js';
 import { changeGraph } from '../src/memory-graph.js';
 
@@ -69,19 +69,48 @@ async function fixture(t, cloud, permission = 'write') {
 }
 
 const endpoint = process.env.MEMRIZE_FILES_EMULATOR;
+for (const cloud of [false, true]) test('automatic capture defaults on until explicitly disabled and waits for approval on ' +
+  (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
+  const { store, id, owner, profile, other, manage } = await fixture(t, cloud);
+  const choices = () => withCaptureDefaults(store, [profile, other]);
+  const untouched = await manage();
+  assert.equal(untouched.captureDefault, true);
+  assert.equal(untouched.enabled, false);
+  assert.equal(untouched.model, false);
+  assert.deepEqual(await choices(), [profile, other].map(p => ({ ...p, captureDefault: true })));
+  assert.ok(!await records(store, id).read('organizer'));
+  const off = await manage({ ...options, enabled: false, modelOnly: true });
+  assert.equal(off.captureDefault, false);
+  assert.deepEqual(await choices(), [{ ...profile, captureDefault: false }, { ...other, captureDefault: true }]);
+  const now = Date.now();
+  const request = { id: randomUUID(), profileId: id, hash: digest('native-default'), permission: 'edit',
+    label: 'Claude Code', client: 'claude', authentication: 'token',
+    capture: captureApproval.parse({ scope: allThreads(), projects: [], files: false,
+      organizer: true, includeExisting: false, model: true }) };
+  await assert.rejects(approveCapture(store, { ...request, autoSave: false }, now, now + 60000), { status: 400 });
+  await approveCapture(store, request, now, now + 60000, cloud ? store.put('SETUP#' + request.id, { owner }) : undefined);
+  const grant = cloud ? await store.remoteConnection(request.id) : store.grant(request.hash, now);
+  assert.ok(grant.autoSave && grant.managedCapture);
+  const approved = await manage();
+  assert.ok(approved.enabled && approved.model && approved.captureDefault);
+  assert.ok(!await fileAccess(store, grant));
+  assert.ok(!(await organizer(store, other.id)).enabled);
+  assert.equal((await ownerCapture(store, owner, id, request.id)).since, now);
+});
+
 for (const cloud of [false, true]) test('model auto-save works without file grants or a native watcher on ' +
   (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
   const { store, id, owner, manage, other, profile } = await fixture(t, cloud);
   const now = Date.now();
   const grant = { profileId: id, label: 'Agent', client: 'token', authentication: 'token',
-    permission: 'write', autoSave: true, modelAutoSave: true, hash: digest('scoped') };
+    permission: 'write', modelAutoSave: true, hash: digest('scoped') };
   for (const limited of [{ permission: 'read' }, { autoSave: false }, { modelAutoSave: false }]) {
     await assert.rejects(approveCapture(store, { ...grant, ...limited }, now, now + 60000), { status: 400 });
   }
   assert.equal((await manage()).enabled, false);
   const connection = await approveCapture(store, grant, now, now + 60000);
   assert.equal((await manage()).modelOnly, true);
-  const project = { id: randomUUID(), label: 'Project', permission: 'write', autoSave: true, hash: digest('project') };
+  const project = { id: randomUUID(), label: 'Project', permission: 'write', hash: digest('project') };
   await approveProjectSaves(store, id, [project], now, now + 60000);
   await assert.rejects(approveProjectSaves(store, other.id, [project], now, now + 60000), { status: 409 });
   assert.equal((await organizer(store, other.id)).enabled, false);

@@ -1,7 +1,7 @@
 import { $, activeDialog, button, copyField, dateLong, dateShort, dialog, downloadJSON, element, empty, field, input, select } from './ui.js';
 import { captureApproval, captureDialog, syncLabels, syncStatus } from './capture-ui.js';
 import { crewAvailable, crewSetup } from './crew-setup.js';
-import { agentClientNames, agentPrompt, agentRequest, crewRequest, chatgptPrompt, modelDisclosure, projectSetup, projectRequest, hostedSetup,
+import { agentClientNames, agentPrompt, agentRequest, bindCaptureDefault, crewRequest, chatgptPrompt, modelDisclosure, projectSetup, projectRequest, hostedSetup,
   pairingRequest, privateFilePrompt, promptControl, serverName } from './setup.js';
 
 export function agentConnections({ app, api, files, notice, openConnections, startMemoryTest, changeProfile, organize }) {
@@ -367,16 +367,18 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     const profiles = profile ? [existing ? [existing.id, existing.name] : ['create', 'Create profile “' + profile + '”']]
       : profileOptions();
     const scope = session ? 'This chat only · 1 hour' : name + ' chats on this computer · 30 days';
+    const destination = select('profileId', profiles, profile ? profiles[0][0] : app.profileId);
     const automatic = projects && app.capture && captureApproval(projects, app.captureModel,
-      permissionField('Memory permissions', 'permission', 'autoSave', { initial: 'read' }));
+      permissionField('Memory permissions', 'permission', 'autoSave', { initial: 'read', destination }));
+    if (automatic) bindCaptureDefault(app.profiles, destination, automatic.setDefault);
     const identity = element('span', { class: 'account-choice' }, location.host + ' · ' + email,
       ...(account ? [] : [switchButton]));
     dialog({ title: 'Connect ' + name + '?', description: identity,
       controls: [element('div', { class: 'approval-code' }, 'Match your agent’s code',
         element('strong', { class: 'pairing-code' }, hash.slice(0, 8).toUpperCase())),
         element('strong', {}, scope),
-        field('Shared profile', select('profileId', profiles, profile ? profiles[0][0] : app.profileId)),
-        ...(automatic ? [automatic.panel] : [permissionField('Access', 'permission', 'autoSave', { access }),
+        field('Shared profile', destination),
+        ...(automatic ? [automatic.panel] : [permissionField('Access', 'permission', 'autoSave', { access, destination }),
           element('p', { class: 'muted' }, 'Includes every memory in this profile. File and conversation access and Inbox sync are off.')])],
       action: 'Approve connection', submit: async values => {
         const capture = automatic ? automatic.value() : undefined;
@@ -444,7 +446,24 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
   }
 
   // Older hosted workspaces without approval receipts still pair an existing dashboard grant.
-  function connectionForm(method, previousProfile) {
+  async function connectionForm(method, previousProfile) {
+    // Load only for a new writable grant, keeping routine dashboard visits
+    // independent of capture settings.
+    let defaults = app.profiles;
+    if (app.capture && !['project', 'chatgpt'].includes(method)) {
+      const current = activeDialog;
+      try {
+        const data = await api('/profiles?capture=1');
+        if (current !== activeDialog || $('#workspace').hidden) return;
+        defaults = data.profiles;
+      } catch (error) {
+        if (current === activeDialog) {
+          if (current) dialog({ title: 'Connect an agent', description: error.message });
+          else notice(error.message, true);
+        }
+        return;
+      }
+    }
     const types = [['project', 'Coding project · Codex or Claude Code'], ['chatgpt', 'ChatGPT desktop'],
       ...(app.directSetup ? agents.slice(2) : agents)];
     if (app.remote) types.push(['service', 'Background service · automatic renewal']);
@@ -457,10 +476,10 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     label.required = false;
     const name = element('details', { class: 'setup-details' }, element('summary', {}, 'Name this connection'),
       element('div', {}, field('Connection name (optional)', label)));
-    const permission = permissionField('Permission', 'permission', 'autoSave');
+    const permission = permissionField('Permission', 'permission', 'autoSave', { destination: profile, defaults });
     // A different service profile always gets a fresh review of its access.
     const serviceAccess = () => permissionField('Permission', 'permission', 'autoSave',
-      { initial: 'read', automatic: false });
+      { initial: 'read', automatic: defaults.find(p => p.id === profile.value)?.captureDefault !== false });
     const hint = element('p', { class: 'muted', 'aria-live': 'polite' });
     const instructions = element('div', { class: 'setup-content' });
     const fields = [method ? picker : field('Agent', picker), profileField, hint, instructions];
@@ -498,13 +517,14 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
 
   function approveProject({ owner, profileId, project, deadline, agents: detected }) {
     if (owner !== app.userId || deadline <= Date.now()) return notice('Run setup again from the signed-in workspace.', true);
+    const destination = select('profileId', profileOptions(), profileId);
     const choices = detected.map(({ client, hash }) => permissionField(
-      agentClientNames[client] + ' · ' + hash.slice(0, 8).toUpperCase(), client, client + '-auto', { allowDisconnect: true }));
+      agentClientNames[client] + ' · ' + hash.slice(0, 8).toUpperCase(), client, client + '-auto', { allowDisconnect: true, destination }));
     const details = ['Each connected agent can read all notes in this profile for 30 days. Clear auto-save to skip automatic capture of facts and preferences.'];
     if (app.capture) details.push(modelDisclosure(app.captureModel));
     if (detected.some(agent => agent.client === 'claude')) details.push('Connecting Claude Code turns off its optional usage metrics and error reporting for this checkout.');
     dialog({ title: 'Link ' + project, description: 'Match the codes shown during setup, then choose what each agent can do.',
-      controls: [field('Shared profile', select('profileId', profileOptions(), profileId)), ...choices,
+      controls: [field('Shared profile', destination), ...choices,
         element('p', { class: 'muted' }, details.join(' '))],
       action: 'Approve project', submit: async values => {
         const agents = detected.filter(a => values[a.client] !== 'off').map(({ id, hash, client }) => ({ id, hash, client, permission: values[client], autoSave: !!values[client + '-auto'] }));
@@ -531,7 +551,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     } catch (error) { notice(error.message, true); }
   }
 
-  function permissionField(label, name, captureName, { access, initial, allowDisconnect = false, automatic = true } = {}) {
+  function permissionField(label, name, captureName, { access, initial, allowDisconnect = false, automatic = true, destination, defaults = app.profiles } = {}) {
     const levels = Object.entries(permissions);
     const choices = access ? levels.slice(0, levels.findIndex(([value]) => value === access) + 1) : levels;
     if (allowDisconnect) choices.push(['off', 'Leave disconnected']);
@@ -548,7 +568,8 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
       if (disclosure) disclosure.hidden = !capture.checked;
     }
     permission.addEventListener('change', updateCapture);
-    updateCapture();
+    if (destination) bindCaptureDefault(defaults, destination, enabled => { preferred = enabled; updateCapture(); });
+    else updateCapture();
     return element('div', {}, field(label, permission), choice, ...(disclosure ? [disclosure] : []));
   }
 

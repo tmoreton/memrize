@@ -135,8 +135,13 @@ export function captureApproval(projects, model, lowerAccess) {
   }
   full.addEventListener('change', update);
   lower.addEventListener('change', update);
-  update();
-  return { panel, value() {
+  function setDefault(enabled) {
+    full.checked = enabled;
+    lower.checked = !enabled;
+    update();
+  }
+  setDefault(true);
+  return { panel, setDefault, value() {
     if (!full.checked) return;
     try {
       return { projects, scope: scope.value(), includeExisting: history.input.checked, files: files.input.checked,

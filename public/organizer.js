@@ -51,7 +51,7 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
         panel.replaceChildren(hint('The organizer is unavailable in this workspace. Your existing memories and sync settings are unchanged.'));
         return;
       }
-      const message = { settings: data.enabled ? 'Settings saved.' : 'Organizer off. Inbox and suggestions cleared.',
+      const message = { settings: data.enabled ? 'Settings saved.' : 'Automatic capture off. Inbox and suggestions cleared.',
         run: 'Run complete.', accept: 'Suggestion applied.', dismiss: 'Suggestion dismissed.', undo: 'Memory archived.', undoActivity: 'Change undone.',
         reflect: 'Overview updated.', history: added && count(added, 'message') + ' added to the inbox.' };
       status.replaceChildren(message[input?.action] ?? '');
@@ -90,7 +90,7 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
     const reflect = el('input', { type: 'checkbox', name: 'reflect' });
     const autoPromote = el('input', { type: 'checkbox', name: 'autoPromote' });
     const retention = select('retentionDays', [['1', '1 day'], ['7', '7 days'], ['30', '30 days']], String(data.retentionDays));
-    enabled.checked = data.enabled;
+    enabled.checked = data.captureDefault ?? data.enabled;
     model.checked = (data.model || !!data.modelOnly) && data.modelAvailable;
     reflect.checked = !!data.reflect;
     autoPromote.checked = !!data.autoPromote;
@@ -106,7 +106,7 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
       reflect.disabled = !enabled.checked || !profileAvailable;
       autoPromote.disabled = !enabled.checked || !model.checked;
       warning.hidden = enabled.checked || !data.enabled;
-      save.disabled = !enabled.checked && !data.enabled;
+      save.disabled = !enabled.checked && !data.enabled && !data.captureDefault;
       save.textContent = warning.hidden ? 'Save settings' : 'Turn off and clear inbox';
     }
     enabled.addEventListener('change', change);
@@ -130,7 +130,9 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
         hint('Use the --mode inbox option when running history sync.')));
     options.open = !!(data.reflect || data.autoPromote);
     panel.replaceChildren(
-      choice(enabled, 'Enable for ' + name, schedule(data) + '. Saves lasting facts, skips duplicates and suggests links.'),
+      choice(enabled, 'Automatic capture for ' + name, data.captureDefault && !data.enabled
+        ? 'On by default for new connections. Chat sync starts after you approve an agent.'
+        : schedule(data) + '. Saves lasting facts, skips duplicates and suggests links.'),
       hint('Captured messages go to a temporary inbox. Clear corrections from editors can update untouched auto-saves. Exact duplicates and expired temporary notes can be archived. Undo changes in Recent activity.'),
       data.modelOnly ? hint((data.modelName === 'Amazon Bedrock' ? data.modelName : data.modelName + ' on Amazon Bedrock')
         + ' selects memories from filtered Inbox text using relevant saved memories. Model charges may apply.')
@@ -156,11 +158,13 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
     const { enabled, lastRun, recent, suggestions } = data;
     const inbox = data.model ? data.modelName ?? 'Amazon Bedrock' : 'Rules only';
     const mode = data.reflect ? inbox + ' for inbox · ' + (data.profileModelName ?? 'Bedrock') + ' for Overview' : inbox;
-    const setup = button(enabled ? 'Settings' : 'Set up', () => settings(data));
+    const ready = !enabled && data.captureDefault;
+    const setup = button('Settings', () => settings(data));
     const automatic = enabled && (data.modelOnly || data.scheduled);
-    const summary = !enabled ? 'Organizer off' : data.modelIssue ? 'Could not process messages'
+    const summary = ready ? 'Automatic capture ready' : !enabled ? 'Automatic capture off' : data.modelIssue ? 'Could not process messages'
       : automatic ? 'Automatic processing on' : 'Manual processing';
-    const description = enabled ? schedule(data) + ' · ' + mode : 'Connect an agent with automatic memory or set up processing for this profile.';
+    const description = ready ? 'On by default. Approve a supported connection to start capturing memories.'
+      : enabled ? schedule(data) + ' · ' + mode : 'Turn on automatic capture in Settings to process new messages.';
     panel.replaceChildren(el('div', { class: 'health-heading' }, el('div', {}, heading(summary), hint(description)), setup));
     if (enabled && data.modelIssue) panel.append(hint('Check Bedrock access or retry before the messages expire.'));
     if (enabled && data.pending) panel.append(hint(count(data.pending, 'message') +

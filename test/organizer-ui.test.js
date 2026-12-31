@@ -55,6 +55,22 @@ test('Activity shows the previous title once beside its correction and restores 
   assert.ok(ui.get('Denver'));
 });
 
+test('capture starts selected for fresh profiles and can be turned off before connecting', async () => {
+  const fresh = { ...settings, captureDefault: true, modelOnly: true, modelName: 'Amazon Nova Lite' };
+  const ui = open(fresh, input => ({ ...fresh, ...input, captureDefault: input.enabled }));
+  await ui.ready;
+  assert.ok(ui.get('enabled').checked);
+  assert.match(ui.text(), /On by default for new connections/u);
+  assert.deepEqual(ui.calls, []);
+  ui.check('enabled', false);
+  assert.equal(ui.get('Save settings').disabled, false);
+  await ui.get('Save settings').click();
+  assert.deepEqual(ui.calls, [{ action: 'settings', enabled: false, model: false, modelOnly: true, retentionDays: 7 }]);
+  assert.match(ui.text(), /Automatic capture off/u);
+  ui.get('Settings').click();
+  assert.equal(ui.get('enabled').checked, false);
+});
+
 test('new Organizer activations disclose the default model and preserve it on save', async () => {
   const data = { ...settings, modelOnly: true, modelName: 'Amazon Nova Lite' };
   const ui = open(data, input => ({ ...data, ...input }));

@@ -1,3 +1,4 @@
+import { newConnectionAutoSave } from './auto-save.js';
 import { stableId } from './workspace-records.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -5,7 +6,7 @@ import { captureHealth, projectLimit, validProjectId, validProjects, validSelect
 import { sensitive } from '../public/history-read.js';
 import { organizerAvailable, organizerScheduled, registryChange, runConsolidation } from './consolidation.js';
 import { FileError, records } from './file-storage.js';
-import { captureState, captureStatement, commitWatcher, messageCount, organizerState } from './organizer-inbox.js';
+import { captureByDefault, captureState, captureStatement, commitWatcher, messageCount, organizerState } from './organizer-inbox.js';
 
 export const projectId = z.string().refine(validProjectId);
 export const projectCatalog = z.custom(value => validProjects(value) && value.every(p => !sensitive(p.name)));
@@ -30,6 +31,21 @@ export function captureAvailable(store) {
   return Boolean((store.db || store.fileStorage) && organizerAvailable(store));
 }
 
+// Approval forms only need the preference. Never send inbox content, chat
+// scopes or recent activity to a profile picker.
+export async function withCaptureDefaults(store, profiles) {
+  if (!captureAvailable(store)) return profiles;
+  const choices = [];
+  for (let i = 0; i < profiles.length; i += 8) {
+    const batch = profiles.slice(i, i + 8);
+    choices.push(...await Promise.all(batch.map(async profile => {
+      const saved = await records(store, profile.id).read('organizer');
+      return { ...profile, captureDefault: captureByDefault(saved) };
+    })));
+  }
+  return choices;
+}
+
 // Only the signed-in owner's approval can activate the profile Organizer.
 // Commit it with the access change, including on retries and concurrent edits.
 async function approveOrganizer(store, profileId, now, local, hosted, changes = []) {
@@ -44,11 +60,11 @@ async function approveOrganizer(store, profileId, now, local, hosted, changes = 
   await db.commit(state, changes, undefined, undefined, extra);
 }
 
-const writableAutoSave = grant => grant.autoSave && ['write', 'edit'].includes(grant.permission);
+const writableAutoSave = grant => newConnectionAutoSave(grant.permission, grant.autoSave);
 
 export async function approveCapture(store, grant, now, expiresAt, receipt) {
   const { profileId, permission, capture, client, label, id = randomUUID() } = grant;
-  if (capture && (grant.session || !['codex', 'claude'].includes(client) || permission !== 'edit' || !grant.autoSave)) {
+  if (capture && (grant.session || !['codex', 'claude'].includes(client) || permission !== 'edit' || !writableAutoSave(grant))) {
     throw new FileError('Automatic history capture requires a native connection with memory editing and auto-save.');
   }
   if (!capture && (!grant.modelAutoSave || !writableAutoSave(grant))) throw new FileError('Choose auto-save with write access.');

@@ -11,14 +11,19 @@ export const registryKey = (userId, profileId) => ({ pk: 'CONSOLIDATION', sk: us
 export const messageCount = config => config.queue.reduce((n, page) => n + page.count, 0);
 export const unavailable = () => new FileError('Enable the memory organizer for this profile first.', 409);
 
+// New profiles default to capture at approval. A saved Off choice takes
+// precedence. A default never authorizes reading history or calling a model.
+export const captureByDefault = saved => !saved || saved.enabled === true;
+
 export async function organizerState(db) {
   // All changes use the file library's generation guard, including settings
   // changes during extraction and messages appended during a run.
   const state = await db.read('state') ?? { usedBytes: 0, fileCount: 0, threadBytes: 0, threadCount: 0, retentionDays: 0 };
-  const config = await db.read('organizer') ?? {
+  const saved = await db.read('organizer');
+  const config = saved ?? {
     enabled: false, model: false, retentionDays: 7, queue: [], suggestions: [], recent: [], lastRun: null,
   };
-  return { state, config };
+  return { state, config, captureDefault: captureByDefault(saved) };
 }
 
 export async function captureState(db, config, grant) {
