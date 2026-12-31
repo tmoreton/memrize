@@ -178,15 +178,18 @@ try {
   assert.deepEqual((await search(other, 'whats my dogs name')).structuredContent.results, []);
   const list = await api(path + '/memories');
   assert.equal(list.items.find(m => m.id === id).lastEditor, 'Smoke edit');
-  const sample = await api(path + '/recall-sample', 'POST', {});
-  cleanup.push(() => api(path + '/memories/' + sample.id, 'DELETE'));
-  assert.equal((await api(path + '/recall-sample', 'POST', {})).id, sample.id);
-  const receipt = async () => (await api(path + '/agent-access')).connections.find(c => c.id === readerId);
-  await search(writer, sample.question);
-  assert.ok(!(await receipt()).sampleSearchAt);
-  assert.equal((await search(reader, sample.question)).structuredContent.results[0].id, sample.id);
+  const challenge = () => api(path + '/recall-sample', 'POST', { connectionId: readerId });
+  const probe = await challenge();
+  assert.notEqual((await challenge()).id, probe.id);
+  const receipt = async () => (await api(path + '/agent-access?receipt=' + probe.id)).connections.find(c => c.id === readerId);
+  assert.deepEqual((await search(writer, probe.question)).structuredContent.results, []);
+  assert.deepEqual((await search(other, probe.question)).structuredContent.results, []);
+  assert.equal((await receipt()).sampleReceipt, 0);
+  assert.equal((await search(reader, probe.question)).structuredContent.results[0].id, probe.id);
   await search(reader, 'nonexistent');
-  assert.equal((await receipt()).sampleSearchId, sample.id);
+  assert.ok((await receipt()).sampleReceipt > 0);
+  assert.ok((await reader.callTool({ name: 'get_memory', arguments: { id: probe.id } })).isError);
+  assert.deepEqual((await api(path + '/memories')).items.map(row => row.id), list.items.map(row => row.id));
   const edited = await api(path + '/memories/' + id, 'PATCH', { ...input, version: 2, body: 'Dashboard edit.' });
   assert.equal(edited.memory.version, 3);
   // Stay within the disposable account. No invitation, email or second user.
@@ -207,6 +210,12 @@ try {
   }
   assert.ok(!(await api('/teams')).teams.some(item => item.id === team.id));
   console.log('Verified private profile activity, team creation, shared decision, team history and removal.');
+  // Graph operations require two real notes. The connection check never creates one.
+  const { memory: sample } = await api(path + '/memories', 'POST', {
+    title: 'Trailhead project check-in', kind: 'Fact', body: 'The Trailhead project check-in is on Thursday.',
+  });
+  const projectQuestion = 'When is the Trailhead project check-in?';
+  cleanup.push(() => api(path + '/memories/' + sample.id, 'DELETE'));
   const page = await api(path + '/export');
   assert.equal(page.items.find(m => m.id === id).body, 'Dashboard edit.');
   const graphPath = path + '/memories/' + id + '/related';
@@ -229,12 +238,12 @@ try {
   const related = await reader.callTool({ name: 'get_related_memories', arguments: { id: sample.id } });
   assert.equal(related.structuredContent.links[0].memory.id, id);
   assert.equal((await other.callTool({ name: 'get_related_memories', arguments: { id } })).isError, true);
-  const project = await reader.callTool({ name: 'get_project_context', arguments: { query: sample.question } });
+  const project = await reader.callTool({ name: 'get_project_context', arguments: { query: projectQuestion } });
   assert.deepEqual(project.structuredContent.links, [edge]);
   const promptContext = async query => (await reader.callTool({ name: 'get_context',
     arguments: { query, project: true, forPrompt: true } })).structuredContent;
   assert.deepEqual((await promptContext(input.title)).links, [edge]);
-  assert.deepEqual((await promptContext(sample.question)).results.map(note => note.id), [sample.id]);
+  assert.deepEqual((await promptContext(projectQuestion)).results.map(note => note.id), [sample.id]);
   assert.deepEqual((await api(path + '/export')).items.find(m => m.id === id).links, [edge]);
   await api(graphPath, 'POST', { action: 'unlink', ...edge });
   await api(graphPath, 'POST', { action: 'status', status: 'archived' });
