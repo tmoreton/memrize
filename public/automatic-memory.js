@@ -1,3 +1,20 @@
+// Drafts live only for this approval. Keep even incomplete project selections
+// separate, and apply the saved default only on the first visit to a profile.
+export function bindProfileDraft(profiles, picker, create, show) {
+  const drafts = new Map();
+  function update() {
+    const id = picker.value;
+    if (!drafts.has(id)) {
+      const enabled = profiles.find(p => p.id === id)?.captureDefault !== false;
+      drafts.set(id, create(enabled));
+    }
+    show(drafts.get(id));
+  }
+  picker.addEventListener('change', update);
+  update();
+  return () => drafts.get(picker.value);
+}
+
 // The saved profile controls processing. Permission to submit a statement
 // and the device's sync health are independent of this setting.
 export function processingState({ enabled, captureDefault, modelIssue, modelOnly, scheduled }) {

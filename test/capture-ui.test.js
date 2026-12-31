@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { allThreads, captureHealth, helperVersion } from '../public/capture-scope.js';
-import { profileStatus } from '../public/automatic-memory.js';
-import { bindProfileDraft } from '../public/setup.js';
+import { bindProfileDraft, profileStatus } from '../public/automatic-memory.js';
 import { captureApproval as approval } from '../src/capture.js';
 
 // The workspace's shared dialog registers its event handlers on import.

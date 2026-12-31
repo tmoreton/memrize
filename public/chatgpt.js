@@ -1,5 +1,6 @@
 import { sameCaption, titleFromBody } from './memory-text.js';
-import { bindProfileDraft, chatgptPrompt, modelDisclosure, promptControl } from './setup.js';
+import { bindProfileDraft } from './automatic-memory.js';
+import { chatgptPrompt, modelDisclosure, promptControl } from './setup.js';
 import { registerMemoryTools } from './site-tools.js';
 
 const el = id => document.getElementById(id);

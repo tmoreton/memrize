@@ -1,8 +1,8 @@
 import { $, activeDialog, button, copyField, dateLong, dateShort, dialog, downloadJSON, element, empty, field, input, select } from './ui.js';
 import { captureApproval, captureDialog, syncStatus } from './capture-ui.js';
-import { connectionStatus, syncLabels } from './automatic-memory.js';
+import { bindProfileDraft, connectionStatus, syncLabels } from './automatic-memory.js';
 import { crewAvailable, crewSetup } from './crew-setup.js';
-import { agentClientNames, agentPrompt, agentRequest, bindProfileDraft, crewRequest, chatgptPrompt, modelDisclosure, projectSetup, projectRequest, hostedSetup,
+import { agentClientNames, agentPrompt, agentRequest, crewRequest, chatgptPrompt, modelDisclosure, projectSetup, projectRequest, hostedSetup,
   pairingRequest, privateFilePrompt, promptControl, serverName } from './setup.js';
 
 export function agentConnections({ app, api, files, notice, openConnections, startMemoryTest, changeProfile, organize, refreshAccess }) {
