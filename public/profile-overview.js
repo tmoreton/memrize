@@ -97,9 +97,9 @@ export function profileOverview({ element: el, button, dialog, data, activity, d
   }
 
   const runs = data.activity.toSorted((a, b) => b.at - a.at);
-  const log = el('section', { class: 'map-section' }, el('h3', {}, 'Organizer runs'));
+  const log = el('section', { class: 'map-section' }, el('h3', {}, 'Automatic memory'));
   if (data.analyzedAt) log.append(hint('Last profile analysis · ' + dateLong.format(data.analyzedAt)));
-  if (!runs.length) log.append(hint('Run the organizer to see its activity here.'));
+  if (!runs.length) log.append(hint('Recent automatic changes will appear here.'));
   for (const run of runs) {
     const saved = run.added + ' saved' + (run.promoted ? ', including ' + run.promoted + ' promoted' : '');
     const results = [saved, run.proposed && run.proposed + ' proposed', run.linked + ' linked'].filter(Boolean);

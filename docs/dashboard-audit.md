@@ -13,7 +13,7 @@ December 30, 2026 · Compared with revision `20a9bfa`
 | The dashboard counted possible links on entry and prompted for more after a save. | The default List view shows saved memories. **Tools → Settings → Memory health** runs the scan on request. |
 | A full list of 40 unsaved suggestions could halt subsequent batches. A dense message could replay indefinitely. | New proposals can displace older unsaved proposals. A batch can defer actual memory writes to the next pass. Suggestions alone cannot force a replay. |
 | A possible link could hold back a clear fact. | The Organizer can save the quoted fact and leave the inferred link optional. A unique, explicitly named project can still link automatically. |
-| Older captures could be hard to distinguish from manually entered notes. | **Filters → Unedited auto-saves** isolates untouched captures. Each list row has Edit and Forget controls. **Undo** and **Trash** support recovery. |
+| Older captures could be hard to distinguish from manually entered notes. | **Filters → Saved automatically, unedited** isolates untouched captures. Each list row has Edit and Forget controls. **Undo** and **Trash** support recovery. |
 
 ## What gets saved
 
@@ -41,6 +41,15 @@ In a temporary hosted profile, the same three synthetic statements produced thre
 
 The [Kiro Crew comparison](kiro-crew-memory.md) covers origin checks for background messages and repeated decisions in project briefings.
 
+## December 31 follow-up
+
+A browser check at 390 and 1360 pixels exposed four problems. The regression suite in `npm run test:browser` covers them with synthetic profiles.
+
+- Each approval keeps a separate draft per destination. Switching profiles preserves read-only choices and keeps file access scoped to the selected profile.
+- The status under the profile name opens settings. It accounts for profile processing as well as the connection’s permission. Pausing a device leaves queued messages eligible for processing.
+- A corrected memory offers the same **Undo update** and **Forget both** controls from the list, linked memories and graph.
+- Search displays memory matches while files and conversations are still loading. Changing the query cancels older requests.
+
 ## Everyday use
 
 Search and recent memories lead the dashboard. Use the view menu to open Graph or Files. **Tools** groups projects, organization, imports and exports. **Filters → Status → Archived** lets you recover memories that were removed from ordinary recall.
@@ -50,6 +59,6 @@ The [agent commands](agents.md#manage-memories-in-chat) cover checking sync, sum
 ## Where automation ends
 
 - New native approvals offer profile-wide file and conversation access separately. By default the agent can manage memories only. Both sources and older chats are selected initially. Narrow the sources or choose **Choose permissions** before approval. [Agent permissions](agents.md)
-- Capture needs the helper running on the agent’s computer. On supported systems it can resume at sign-in. Ask the agent to check its last sync or resume a stopped helper. Native grants last up to 30 days. **Agent connections → Manage → Automatic capture** shows status and lets the owner pause or change scope. [Automatic capture](history-sync.md#automatic-capture)
+- Capture needs the helper running on the agent’s computer. On supported systems it can resume at sign-in. Ask the agent to check its last sync or resume a stopped helper. Native grants last up to 30 days. **Agent connections → Manage → Automatic memory** shows status and lets the owner pause or change scope. [Automatic capture](history-sync.md#automatic-capture)
 - A pending tool result confirms delivery only. Model failures leave a batch queued until retry or expiry. Other MCP clients can submit only the statements available to them. Tab sharing ends on close or reload.
-- Profile-wide AI analysis and automatic promotion of corroborated facts remain separate choices under **Tools → Settings → Automatic memory → More settings**. Manual history imports still offer a preview before saving.
+- Profile-wide AI analysis and automatic promotion of corroborated facts remain separate choices under **Tools → Settings → Automatic memory → Advanced**. Manual history imports still offer a preview before saving.

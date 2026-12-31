@@ -1,10 +1,11 @@
 import { $, activeDialog, button, copyField, dateLong, dateShort, dialog, downloadJSON, element, empty, field, input, select } from './ui.js';
-import { captureApproval, captureDialog, syncLabels, syncStatus } from './capture-ui.js';
+import { captureApproval, captureDialog, syncStatus } from './capture-ui.js';
+import { connectionStatus, syncLabels } from './automatic-memory.js';
 import { crewAvailable, crewSetup } from './crew-setup.js';
-import { agentClientNames, agentPrompt, agentRequest, bindCaptureDefault, crewRequest, chatgptPrompt, modelDisclosure, projectSetup, projectRequest, hostedSetup,
+import { agentClientNames, agentPrompt, agentRequest, bindProfileDraft, crewRequest, chatgptPrompt, modelDisclosure, projectSetup, projectRequest, hostedSetup,
   pairingRequest, privateFilePrompt, promptControl, serverName } from './setup.js';
 
-export function agentConnections({ app, api, files, notice, openConnections, startMemoryTest, changeProfile, organize }) {
+export function agentConnections({ app, api, files, notice, openConnections, startMemoryTest, changeProfile, organize, refreshAccess }) {
   const crew = crewSetup({ app, api, notice, openConnections, startMemoryTest });
   let generation = 0;
   function clear() {
@@ -15,16 +16,16 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     if (options === 'kiro' && crewAvailable(app)) return crew.connect();
     if (app.desktop && !app.remote) return manageDesktopAccess();
     if (!app.directSetup) return connectionForm();
-    const other = element('details', { class: 'setup-details' }, element('summary', {}, 'Other setup options'),
-      element('div', {},
-        element('a', { href: '/chatgpt', class: 'onboarding-link' }, 'ChatGPT desktop · share in one tab'),
-        button('Coding project', () => connectionForm('project')),
-        button('Other MCP client', () => connectionForm('token')),
-        ...(app.remote ? [button('Background service', () => connectionForm('service'))] : []),
-        element('p', { class: 'muted' }, 'For text-only chats, open a memory and choose More actions → Copy for chat.')));
-    other.open = options === true;
+    const alternatives = element('div', { class: 'setup-alternatives' },
+      ...(crewAvailable(app) ? [button('Kiro Crew', crew.connect)] : []),
+      element('a', { href: '/chatgpt', class: 'onboarding-link' }, 'ChatGPT desktop · share in one tab'),
+      button('Coding project', () => connectionForm('project')),
+      button('Other MCP client', () => connectionForm('token')),
+      ...(app.remote ? [button('Background service', () => connectionForm('service'))] : []),
+      element('p', { class: 'muted' }, 'For text-only chats, open a memory and choose More actions → Copy for chat.'));
+    if (options === true) return dialog({ title: 'Other setup options', controls: [alternatives], dismiss: false });
     dialog({ title: 'Connect an agent', controls: [...instructions(),
-      ...(crewAvailable(app) ? [button('Kiro Crew', crew.connect)] : []), other], dismiss: false });
+      element('details', { class: 'setup-details' }, element('summary', {}, 'Other setup options'), alternatives)], dismiss: false });
   }
 
   const prompt = () => promptControl(agentPrompt(location.origin));
@@ -85,7 +86,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     const health = connection.health;
     const captureLabel = syncLabels[health?.state];
     if (active && connection.managedCapture && health?.lastCheckAt) info.push('Last sync check ' + dateLong.format(health.lastCheckAt));
-    else if (active && !connection.managedCapture && permission !== 'read') info.push(connection.autoSave ? 'Auto-save on' : 'Auto-save off');
+    else if (active && !connection.managedCapture && permission !== 'read') info.push(connectionStatus(connection));
     const { row, details, actions } = accessRow(label, info.join(' · '));
     row.id = 'connection-' + id;
     const used = connection.lastSearchAt || connection.lastLookupAt;
@@ -122,18 +123,20 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
       if (crewAvailable(app)) controls.append(button('Setup guide', () => crew.link(connection)));
     } else if (active && app.files) controls.append(button('File access', () => files.settings(profileId, id)));
     if (active && connection.managedCapture) {
-      controls.prepend(button('Automatic capture', () => manageCapture(profileId, id), 'secondary', { 'aria-haspopup': 'dialog' }));
+      controls.prepend(button('Automatic memory', () => manageCapture(profileId, id), 'secondary', { 'aria-haspopup': 'dialog' }));
     } else if (active && permission !== 'read') {
-      const toggle = button(connection.autoSave ? 'Turn off auto-save' : 'Turn on auto-save', async () => {
+      const blocked = connection.processing === 'off' || connection.processing === 'unknown';
+      if (blocked) controls.append(button('Automatic memory settings', () => openProfileSettings(profileId)));
+      const toggle = button(connection.autoSave ? 'Disable for this agent' : 'Enable for this agent', async () => {
         toggle.disabled = true;
         try {
           await api(grantsPath() + '/' + id, 'PATCH', { autoSave: !connection.autoSave });
           await refresh();
-          notice(connection.autoSave ? 'Auto-save turned off.' : 'Auto-save enabled for ' + profileName + '.');
+          notice('Automatic memory permission updated for ' + label + '.');
         } catch (error) { notice(error.message, true); }
         finally { toggle.disabled = false; }
       }, 'secondary', { 'data-setting': 'auto-save' });
-      controls.append(toggle);
+      if (!blocked || connection.autoSave) controls.append(toggle);
     }
     if (active && app.remote && connection.canEnableRenewal) controls.append(button('Enable renewal', () => enableRenewal(connection, profileName)));
     if (active && app.remote && !renewable && !connection.project && connection.client !== 'agent') {
@@ -144,23 +147,32 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     return row;
   }
 
+  function openProfileSettings(profileId, settings = true) {
+    if (app.page !== 'memories' || app.profileId !== profileId) changeProfile(profileId);
+    organize(undefined, settings);
+  }
+
   async function manageCapture(profileId, id) {
     const path = '/profiles/' + profileId;
     const endpoint = path + '/capture/' + id;
     const current = activeDialog;
+    const page = app.page;
+    const relevant = () => current === activeDialog && page === app.page && (page !== 'memories' || app.profileId === profileId);
     try {
       const [data, activity] = await Promise.all([api(endpoint), api(path + '/organizer')]);
       const name = app.profiles.find(p => p.id === profileId)?.name;
-      if (!name || current !== activeDialog) return;
+      if (!name || !relevant()) return;
       captureDialog({ data, activity, name, refresh: () => manageCapture(profileId, id),
-        organize() { changeProfile(profileId); organize(); },
+        organize: () => openProfileSettings(profileId, false), settings: () => openProfileSettings(profileId),
         async update(values) {
+          const source = activeDialog;
           await api(endpoint, 'PATCH', { ...values, revision: data.revision });
           if (app.page === 'connections') await refresh();
-          await manageCapture(profileId, id);
+          else if (app.profileId === profileId) await refreshAccess();
+          if (source === activeDialog && $('#dialog').open) await manageCapture(profileId, id);
         } });
     } catch (error) {
-      if (current !== activeDialog) return;
+      if (!relevant()) return;
       if (!$('#dialog').open) return notice(error.message, true);
       $('#dialog-error').textContent = error.message;
       $('#dialog-error').hidden = false;
@@ -242,7 +254,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
   function showServiceSetup({ connection, key, setup }) {
     const profile = app.profiles.find(p => p.id === connection.profileId);
     const scope = [profile?.name ?? 'Profile unavailable', permissions[connection.permission],
-      ...(connection.permission !== 'read' ? [connection.autoSave ? 'Auto-save on' : 'Auto-save off'] : [])];
+      ...(connection.permission !== 'read' ? [connectionStatus(connection)] : [])];
     const filename = 'memrize-' + connection.id + '.json';
     const next = button('Connect another profile', () => connectionForm('service', connection.profileId));
     next.disabled = true;
@@ -331,7 +343,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
         description: 'Match this code in your agent. This adds ' + agent + ' across chats on this computer.',
         controls: [element('strong', { class: 'pairing-code' }, code),
           element('p', {}, [location.host, $('#account-email').textContent, profile, permissions[connection.permission],
-            connection.autoSave ? 'Auto-save on' : 'Auto-save off', 'Expires ' + dateLong.format(connection.expiresAt)].join(' · '))],
+            connectionStatus(connection), 'Expires ' + dateLong.format(connection.expiresAt)].join(' · '))],
         action: 'Approve connection', submit: async () => {
           await api(`/remote-connections/${id}/devices`, 'POST', { hash, deadline });
           connectionApproved(connection, 'Connection approved', 'Return to your agent to finish setup.');
@@ -368,9 +380,10 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
       : profileOptions();
     const scope = session ? 'This chat only · 1 hour' : name + ' chats on this computer · 30 days';
     const destination = select('profileId', profiles, profile ? profiles[0][0] : app.profileId);
-    const automatic = projects && app.capture && captureApproval(projects, app.captureModel,
-      permissionField('Memory permissions', 'permission', 'autoSave', { initial: 'read', destination }));
-    if (automatic) bindCaptureDefault(app.profiles, destination, automatic.setDefault);
+    const automatic = projects && app.capture ? profileField(destination, enabled => {
+      const permissions = permissionInputs('Memory permissions', 'permission', 'autoSave', { initial: 'read', automatic: enabled });
+      return captureApproval(projects, app.captureModel, permissions, enabled);
+    }) : null;
     const identity = element('span', { class: 'account-choice' }, location.host + ' · ' + email,
       ...(account ? [] : [switchButton]));
     dialog({ title: 'Connect ' + name + '?', description: identity,
@@ -381,7 +394,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
         ...(automatic ? [automatic.panel] : [permissionField('Access', 'permission', 'autoSave', { access, destination }),
           element('p', { class: 'muted' }, 'Includes every memory in this profile. File and conversation access and Inbox sync are off.')])],
       action: 'Approve connection', submit: async values => {
-        const capture = automatic ? automatic.value() : undefined;
+        const capture = automatic?.current().value();
         let profileId = values.profileId;
         if (profileId === 'create') {
           const current = (await api('/profiles')).profiles.find(matchesProfile);
@@ -394,7 +407,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
         const description = 'You can close this page. Your agent will finish setup and verify access. If it paused, say “Continue setup”.';
         const controls = [element('strong', {}, scope), status];
         if (capture) controls.push(element('p', { class: 'muted' },
-          'Once the helper starts, the Organizer will extract and save memories automatically.'));
+          'Automatic memory starts when the helper connects.'));
         if (app.page === 'approval') {
           sessionStorage.setItem('memrize-profile-' + app.userId, profileId);
           approved('Access approved', description, ...controls);
@@ -413,7 +426,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
             if (grant?.lastSearchAt) {
               const shared = grant.profileName ?? app.profiles.find(p => p.id === profileId)?.name ?? profile;
               status.replaceChildren(element('p', {}, 'Lookup verified in ', element('strong', {}, shared)),
-                element('p', {}, [permissions[grant.permission], grant.autoSave ? 'Auto-save on' : 'Auto-save off',
+                element('p', {}, [permissions[grant.permission], connectionStatus(grant),
                   'Expires ' + dateLong.format(grant.expiresAt)].join(' · ')));
               if (app.page === 'approval') $('#connect-title').textContent = 'Connected to ' + shared;
               else $('#dialog-description').textContent = 'Return to ' + name + ' for the setup result.';
@@ -477,9 +490,12 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     const name = element('details', { class: 'setup-details' }, element('summary', {}, 'Name this connection'),
       element('div', {}, field('Connection name (optional)', label)));
     const permission = permissionField('Permission', 'permission', 'autoSave', { destination: profile, defaults });
-    // A different service profile always gets a fresh review of its access.
-    const serviceAccess = () => permissionField('Permission', 'permission', 'autoSave',
-      { initial: 'read', automatic: defaults.find(p => p.id === profile.value)?.captureDefault !== false });
+    // Each service destination starts read-only, including when reconnecting.
+    let service;
+    function serviceAccess() {
+      service ??= permissionField('Permission', 'permission', 'autoSave', { initial: 'read', destination: profile, defaults });
+      return service;
+    }
     const hint = element('p', { class: 'muted', 'aria-live': 'polite' });
     const instructions = element('div', { class: 'setup-content' });
     const fields = [method ? picker : field('Agent', picker), profileField, hint, instructions];
@@ -520,7 +536,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     const destination = select('profileId', profileOptions(), profileId);
     const choices = detected.map(({ client, hash }) => permissionField(
       agentClientNames[client] + ' · ' + hash.slice(0, 8).toUpperCase(), client, client + '-auto', { allowDisconnect: true, destination }));
-    const details = ['Each connected agent can read all notes in this profile for 30 days. Clear auto-save to skip automatic capture of facts and preferences.'];
+    const details = ['Each connected agent can read all notes in this profile for 30 days. Turn off Automatic memory to skip saving facts and preferences.'];
     if (app.capture) details.push(modelDisclosure(app.captureModel));
     if (detected.some(agent => agent.client === 'claude')) details.push('Connecting Claude Code turns off its optional usage metrics and error reporting for this checkout.');
     dialog({ title: 'Link ' + project, description: 'Match the codes shown during setup, then choose what each agent can do.',
@@ -551,13 +567,25 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     } catch (error) { notice(error.message, true); }
   }
 
-  function permissionField(label, name, captureName, { access, initial, allowDisconnect = false, automatic = true, destination, defaults = app.profiles } = {}) {
+  function profileField(picker, create, defaults = app.profiles) {
+    const panel = element('div', { class: 'profile-draft' });
+    const current = bindProfileDraft(defaults, picker, create, draft => panel.replaceChildren(draft.panel));
+    return { panel, current };
+  }
+
+  function permissionField(label, name, captureName, { destination, defaults, ...options }) {
+    return profileField(destination, automatic => ({
+      panel: permissionInputs(label, name, captureName, { ...options, automatic }),
+    }), defaults).panel;
+  }
+
+  function permissionInputs(label, name, captureName, { access, initial, allowDisconnect = false, automatic = true }) {
     const levels = Object.entries(permissions);
     const choices = access ? levels.slice(0, levels.findIndex(([value]) => value === access) + 1) : levels;
     if (allowDisconnect) choices.push(['off', 'Leave disconnected']);
     const permission = select(name, choices, initial ?? access ?? 'write');
     const capture = element('input', { name: captureName, type: 'checkbox' });
-    const choice = element('label', { class: 'capture-choice' }, capture, 'Auto-save useful memories from short facts and preferences');
+    const choice = element('label', { class: 'capture-choice' }, capture, 'Automatic memory for facts and preferences');
     const disclosure = app.capture && !allowDisconnect && element('p', { class: 'muted' }, modelDisclosure(app.captureModel));
     let preferred = automatic;
     capture.addEventListener('change', () => { preferred = capture.checked; updateCapture(); });
@@ -568,8 +596,7 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
       if (disclosure) disclosure.hidden = !capture.checked;
     }
     permission.addEventListener('change', updateCapture);
-    if (destination) bindCaptureDefault(defaults, destination, enabled => { preferred = enabled; updateCapture(); });
-    else updateCapture();
+    updateCapture();
     return element('div', {}, field(label, permission), choice, ...(disclosure ? [disclosure] : []));
   }
 
@@ -602,5 +629,5 @@ export function agentConnections({ app, api, files, notice, openConnections, sta
     });
   }
 
-  return { clear, refresh, checkPairing, start, prompt, create };
+  return { clear, refresh, checkPairing, start, prompt, create, manageCapture };
 }

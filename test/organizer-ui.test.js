@@ -26,7 +26,7 @@ function open(data, respond = () => data) {
       return respond(input);
     },
     element, settingsOnly: !data.enabled, currentProfile: () => profile, refresh() { refreshes++; },
-    dialog: args => { controls = [...args.controls, ...args.extra]; },
+    dialog: args => { controls = [...args.controls, ...(args.extra ?? [])]; },
     health: () => opened.push('health'), loadMemory: id => opened.push(id),
     button: (text, click) => element('button', { click }, text),
     select: (name, options, value) => element('select', { name, value }),
@@ -66,7 +66,7 @@ test('capture starts selected for fresh profiles and can be turned off before co
   assert.equal(ui.get('Save settings').disabled, false);
   await ui.get('Save settings').click();
   assert.deepEqual(ui.calls, [{ action: 'settings', enabled: false, model: false, modelOnly: true, retentionDays: 7 }]);
-  assert.match(ui.text(), /Automatic capture off/u);
+  assert.match(ui.text(), /Automatic memory off/u);
   ui.get('Settings').click();
   assert.equal(ui.get('enabled').checked, false);
 });
@@ -76,7 +76,7 @@ test('new Organizer activations disclose the default model and preserve it on sa
   const ui = open(data, input => ({ ...data, ...input }));
   await ui.ready;
   assert.match(ui.text(), /Amazon Nova Lite on Amazon Bedrock.*charges/u);
-  assert.equal(ui.details('More settings').open, false);
+  assert.equal(ui.details('Advanced').open, false);
   assert.doesNotMatch(ui.text(), /rules only/iu);
   ui.check('enabled', true);
   await ui.get('Save settings').click();
@@ -146,10 +146,10 @@ test('recent saves open directly, with suggestions and processing details option
     recent: [{ id: 'm', title: 'Editor' }],
     suggestions: [{ id: 's', action: 'save', title: 'Travel', body: 'I prefer trains.' }] });
   await ui.ready;
-  assert.match(ui.text(), /Automatic processing on.*12 messages queued for automatic processing.*Recently saved.*Optional suggestions/u);
+  assert.match(ui.text(), /Automatic memory on.*12 messages queued for automatic processing.*Recently saved.*Optional suggestions/u);
   assert.doesNotMatch(ui.text(), /waiting|to review|needs review/iu);
   assert.equal(ui.details('Optional suggestions').open, false);
-  assert.ok(!ui.details('Processing details').open);
+  assert.ok(!ui.details('Advanced').open);
   assert.deepEqual(ui.opened, []);
   ui.get('Editor').click();
   ui.get('Memory health').click();

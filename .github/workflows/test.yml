@@ -16,6 +16,10 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm test
+      - name: Check dashboard at desktop and mobile widths
+        run: |
+          ./node_modules/.bin/playwright-core install --only-shell chromium
+          npm run test:browser
   crew:
     # Crew needs OS sandboxing. Hosted Ubuntu restricts unprivileged user namespaces.
     runs-on: macos-15

@@ -1,5 +1,5 @@
 import { sameCaption, titleFromBody } from './memory-text.js';
-import { bindCaptureDefault, chatgptPrompt, modelDisclosure, promptControl } from './setup.js';
+import { bindProfileDraft, chatgptPrompt, modelDisclosure, promptControl } from './setup.js';
 import { registerMemoryTools } from './site-tools.js';
 
 const el = id => document.getElementById(id);
@@ -107,7 +107,7 @@ el('undo').addEventListener('click', async () => {
     if (item.receipt) await api('/profiles/' + selected.id + '/auto-save/' + item.id + '/undo', 'POST', { receipt: item.receipt });
     else await api('/profiles/' + selected.id + '/organizer', 'POST', { action: 'undo', id: item.id });
     if (capture === item) { capture = null; el('capture-actions').hidden = true; }
-    el('feedback').textContent = 'Auto-save undone.';
+    el('feedback').textContent = 'Save undone.';
     error();
   } catch (err) { error(err.message); }
 });
@@ -162,17 +162,18 @@ async function initialize() {
     ({ profiles } = await api('/profiles?capture=1'));
     const config = await api('/config');
     model = config.capture && config.captureModel;
-    if (model) {
-      const disclosure = el('model-disclosure');
-      disclosure.textContent = modelDisclosure(model);
-      const update = () => { disclosure.hidden = el('access').value !== 'auto'; };
-      el('access').addEventListener('change', update);
-      update();
-    }
+    const disclosure = el('model-disclosure');
+    if (model) disclosure.textContent = modelDisclosure(model);
     el('profile').replaceChildren(...profiles.map(p => new Option(p.name, p.id)));
-    bindCaptureDefault(profiles, el('profile'), enabled => {
-      el('access').value = enabled ? 'auto' : 'read';
-      el('access').dispatchEvent(new Event('change'));
+    const access = el('access');
+    const update = () => { disclosure.hidden = !model || access.value !== 'auto'; };
+    const draft = bindProfileDraft(profiles, el('profile'), enabled => ({ access: enabled ? 'auto' : 'read' }), choice => {
+      access.value = choice.access;
+      update();
+    });
+    access.addEventListener('change', () => {
+      draft().access = access.value;
+      update();
     });
     reset();
   } catch (err) { if (el('signin').hidden) error(err.message); }

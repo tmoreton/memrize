@@ -2,6 +2,7 @@ import { newConnectionAutoSave } from './auto-save.js';
 import { stableId } from './workspace-records.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { processingState } from '../public/automatic-memory.js';
 import { captureHealth, projectLimit, validProjectId, validProjects, validSelection } from '../public/capture-scope.js';
 import { sensitive } from '../public/history-read.js';
 import { organizerAvailable, organizerScheduled, registryChange, runConsolidation } from './consolidation.js';
@@ -134,16 +135,23 @@ async function processInbox(store, profileId, config, report) {
 export async function withCaptureHealth(store, connections) {
   const configs = new Map();
   return Promise.all(connections.map(async grant => {
-    if (!grant.managedCapture || grant.revokedAt || grant.expiresAt <= Date.now()) return grant;
+    const writable = grant.permission === 'edit' || grant.permission === 'write';
+    if ((!grant.managedCapture && !writable) || grant.revokedAt || grant.expiresAt <= Date.now() || !captureAvailable(store)) return grant;
     try {
       const db = records(store, grant.profileId);
       if (!configs.has(grant.profileId)) configs.set(grant.profileId, db.read('organizer'));
       const config = await configs.get(grant.profileId) ?? {};
+      // Legacy direct saves still work without a model or an enabled inbox.
+      const processing = !config.enabled && !config.modelOnly ? 'rules' : processingState({
+        enabled: config.enabled, modelOnly: config.modelOnly, scheduled: organizerScheduled(store),
+        modelIssue: config.modelIssue && config.queue?.length,
+      });
+      if (!grant.managedCapture) return { ...grant, processing };
       const { record, files } = await captureState(db, config, grant);
-      return { ...grant, health: captureHealth({ ...record, files, paused: !grant.autoSave,
+      return { ...grant, processing, health: captureHealth({ ...record, files, paused: !grant.autoSave,
         organizer: !!(config.enabled && config.model && config.modelOnly) }) };
     } catch {
-      return grant; // Allow revocation even if a helper's status cannot be read.
+      return { ...grant, processing: 'unknown' }; // Revocation remains available.
     }
   }));
 }

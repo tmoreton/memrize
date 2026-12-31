@@ -1,19 +1,13 @@
 import { reviewIndex, usageSummary } from './review-index.js';
 import { sameCaption } from './memory-text.js';
 
-// A search result opens the cited revision or message in the existing viewer.
+// Scan only when the owner opens Memory health.
 export function discovery({ api, element: el, button, dialog, currentProfile, loadMemory, refreshList, dateLong }) {
   const hint = text => el('p', { class: 'muted' }, text);
   const count = (n, noun, plural = noun + 's') => n + ' ' + (n === 1 ? noun : plural);
   const endpoint = () => '/profiles/' + currentProfile().id;
   let generation = 0;
   function clear() { generation++; }
-  async function search(query) {
-    const { results } = await api(endpoint() + '/search?resourcesOnly=1&limit=20&query=' + encodeURIComponent(query));
-    return results.filter(row => row.kind !== 'Memory').map(row => ({
-      ...row, preview: row.excerpt, resource: { ...row, query },
-    }));
-  }
   const hiddenKey = () => 'memrize-reviewed-' + currentProfile().id;
   function dismissed() {
     try { return new Set(JSON.parse(localStorage.getItem(hiddenKey()) || '[]')); } catch { return new Set(); }
@@ -189,5 +183,5 @@ export function discovery({ api, element: el, button, dialog, currentProfile, lo
     }
     void scan();
   }
-  return { search, health, clear };
+  return { health, clear };
 }

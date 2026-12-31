@@ -117,7 +117,7 @@ export async function importRelationships(plan, ids, post, running) {
   return { applied, skipped };
 }
 
-export function memoryGraph({ profile, api, dialog, element, field, select, button, showMemory, refresh }) {
+export function memoryGraph({ profile, api, dialog, element, field, select, button, loadMemory, showMemory, refresh }) {
   const path = '/profiles/' + profile.id + '/memories';
   const related = memory => path + '/' + memory.id + '/related';
   const action = (title, click, label = title) => element('button', { type: 'button', class: 'text-button',
@@ -128,16 +128,7 @@ export function memoryGraph({ profile, api, dialog, element, field, select, butt
   const errorPanel = (message, retry) => element('div', { role: 'alert' }, hint(message), action('Try again', retry));
   const back = click => button('Back', click);
 
-  async function open(id, trail = []) {
-    const panel = hint('Opening memory…');
-    dialog({ title: profile.name, controls: [panel] });
-    try {
-      const { memory } = await api(path + '/' + id);
-      if (panel.isConnected) showMemory(memory, trail);
-    } catch (error) {
-      if (panel.isConnected) panel.replaceWith(errorPanel(error.message, () => open(id, trail)));
-    }
-  }
+  const open = (id, trail = []) => loadMemory(id, memory => showMemory(memory, trail));
 
   // Both the manual link picker and the graph entry point can browse the whole profile.
   function pick(memory) {

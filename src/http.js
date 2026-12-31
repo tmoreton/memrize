@@ -58,11 +58,11 @@ const assets = new Map([
   ['/connect', ['index.html', 'text/html; charset=utf-8']],
   ['/chatgpt', ['chatgpt.html', 'text/html; charset=utf-8']],
   ...staticFiles('js', 'text/javascript', [
-    'account', 'account-client', 'analytics', 'app', 'backup', 'capture-scope', 'capture-ui', 'chatgpt', 'connections', 'crew-setup',
+    'account', 'account-client', 'analytics', 'app', 'automatic-memory', 'backup', 'capture-scope', 'capture-ui', 'chatgpt', 'connections', 'crew-setup',
     'discovery', 'email-link', 'files', 'guide-handoff', 'handoff', 'history-archive', 'history-plan',
     'history-read', 'history-review', 'history-ui', 'landing', 'map-layout', 'map-overview', 'memory-demo', 'memory-graph', 'memory-map',
     'memory-network', 'memory-text', 'review-index', 'setup', 'site-tools', 'skill-bundle', 'sources', 'teams',
-    'organizer', 'profile-overview', 'profiles', 'projects', 'ui',
+    'organizer', 'profile-overview', 'profile-search', 'profile-transfer', 'profiles', 'projects', 'skills', 'ui',
   ]),
   ...staticFiles('css', 'text/css', [
     'account', 'guides', 'history', 'landing', 'public-site', 'styles', 'teams',

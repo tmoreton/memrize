@@ -21,7 +21,7 @@ import { captureStatement, registryKey } from '../src/organizer-inbox.js';
 import { forgottenClaims } from '../src/organizer-history.js';
 import { stableId } from '../src/workspace-records.js';
 import { saveReceipt, saveRequest } from '../src/save-receipts.js';
-import { approveCapture, approveProjectSaves, approveTabSaves, captureApproval, ownerCapture, submitAutoSave, withCaptureDefaults } from '../src/capture.js';
+import { approveCapture, approveProjectSaves, approveTabSaves, captureApproval, ownerCapture, submitAutoSave, withCaptureDefaults, withCaptureHealth } from '../src/capture.js';
 import { allThreads } from '../public/capture-scope.js';
 import { changeGraph } from '../src/memory-graph.js';
 
@@ -71,7 +71,7 @@ async function fixture(t, cloud, permission = 'write') {
 const endpoint = process.env.MEMRIZE_FILES_EMULATOR;
 for (const cloud of [false, true]) test('automatic capture defaults on until explicitly disabled and waits for approval on ' +
   (cloud ? 'DynamoDB' : 'SQLite'), { skip: cloud && !endpoint }, async t => {
-  const { store, id, owner, profile, other, manage } = await fixture(t, cloud);
+  const { store, id, owner, profile, other, manage, grant: existing } = await fixture(t, cloud);
   const choices = () => withCaptureDefaults(store, [profile, other]);
   const untouched = await manage();
   assert.equal(untouched.captureDefault, true);
@@ -81,6 +81,11 @@ for (const cloud of [false, true]) test('automatic capture defaults on until exp
   assert.ok(!await records(store, id).read('organizer'));
   const off = await manage({ ...options, enabled: false, modelOnly: true });
   assert.equal(off.captureDefault, false);
+  const [disabled] = await withCaptureHealth(store, [existing]);
+  assert.equal(disabled.processing, 'off');
+  assert.equal(disabled.autoSave, true);
+  assert.deepEqual(Object.keys(disabled).sort(), [...Object.keys(existing), 'processing'].sort());
+  await assert.rejects(captureStatement(store, id, 'I prefer dark mode.', existing), { status: 409 });
   assert.deepEqual(await choices(), [{ ...profile, captureDefault: false }, { ...other, captureDefault: true }]);
   const now = Date.now();
   const request = { id: randomUUID(), profileId: id, hash: digest('native-default'), permission: 'edit',
@@ -93,6 +98,10 @@ for (const cloud of [false, true]) test('automatic capture defaults on until exp
   assert.ok(grant.autoSave && grant.managedCapture);
   const approved = await manage();
   assert.ok(approved.enabled && approved.model && approved.captureDefault);
+  const [direct, native] = await withCaptureHealth(store, [existing, grant]);
+  assert.equal(direct.processing, 'automatic');
+  assert.equal(native.processing, direct.processing);
+  assert.equal(native.health.state, 'starting');
   assert.ok(!await fileAccess(store, grant));
   assert.ok(!(await organizer(store, other.id)).enabled);
   assert.equal((await ownerCapture(store, owner, id, request.id)).since, now);

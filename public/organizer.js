@@ -1,3 +1,5 @@
+import { processingLabels, processingState } from './automatic-memory.js';
+
 // A suggestion identifies a server-side snapshot. Approval sends only its ID,
 // never editable text or relationship endpoints supplied by the browser.
 const actions = {
@@ -11,19 +13,19 @@ const actions = {
 };
 
 const count = (n, noun) => n + ' ' + noun + (n === 1 ? '' : 's');
-const schedule = data => data.scheduled ? 'Runs nightly' : data.modelOnly ? 'Runs during automatic capture or on demand' : 'Run manually';
+const schedule = data => data.scheduled ? 'Runs nightly' : data.modelOnly ? 'Runs when new messages arrive or on demand' : 'Run manually';
 
-export function organizerDialog({ api, element: el, button, field, select, dialog, currentProfile, dateLong, refresh, loadMemory, focusId, health, settingsOnly = false, expanded = false }) {
+export function organizerDialog({ api, element: el, button, field, select, dialog, currentProfile, dateLong, refresh, loadMemory, focusId, health,
+  devices = () => [], manage, connect, access, title, settingsOnly = false, expanded = false }) {
   const { id, name } = currentProfile();
   const path = '/profiles/' + id + '/organizer';
   const status = el('div', { role: 'status', tabindex: '-1', class: 'organizer-status' });
-  const panel = el('fieldset', { class: 'organizer', 'aria-label': 'Memory organizer' });
+  const panel = el('fieldset', { class: 'organizer', 'aria-label': 'Automatic memory' });
   const active = () => currentProfile()?.id === id && panel.closest('dialog')?.open;
   const hint = text => el('p', { class: 'muted' }, text);
   const group = (...children) => el('div', { class: 'review-actions' }, ...children);
   const heading = text => el('strong', {}, text);
-  dialog({ title: settingsOnly ? 'Automatic memory' : 'Activity', description: name, controls: [status, panel], dismiss: false,
-    extra: health ? [button('Memory health', health, 'text-button')] : [] });
+  dialog({ title: settingsOnly ? 'Automatic memory' : 'Activity', description: name, controls: [status, panel], dismiss: false });
   let optional;
 
   async function request(input) {
@@ -48,10 +50,10 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
       if (input?.action === 'history' && !input.preview) return preview(data);
       if (data.available === false) {
         status.replaceChildren();
-        panel.replaceChildren(hint('The organizer is unavailable in this workspace. Your existing memories and sync settings are unchanged.'));
+        panel.replaceChildren(hint('Automatic memory is unavailable in this workspace. Your existing memories and sync settings are unchanged.'));
         return;
       }
-      const message = { settings: data.enabled ? 'Settings saved.' : 'Automatic capture off. Inbox and suggestions cleared.',
+      const message = { settings: data.enabled ? 'Settings saved.' : 'Automatic memory off. Inbox and suggestions cleared.',
         run: 'Run complete.', accept: 'Suggestion applied.', dismiss: 'Suggestion dismissed.', undo: 'Memory archived.', undoActivity: 'Change undone.',
         reflect: 'Overview updated.', history: added && count(added, 'message') + ' added to the inbox.' };
       status.replaceChildren(message[input?.action] ?? '');
@@ -74,7 +76,7 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
       hint('Only filtered user messages qualify. Assistant replies, tool output and attachments are excluded. No messages have been queued yet.'),
       ...(archive ? [hint('Only role-labeled transcripts and supported JSON exports up to 512 KiB qualify. Queuing copies filtered text into the temporary inbox.')] : []),
       ...(remaining ? [hint(count(remaining, 'message') + ' remaining. Preview again after this batch to queue more.')] : []),
-      ...(eligible ? [hint(model ? 'Amazon Bedrock receives eligible text and relevant memories when the organizer runs. Privacy filters can miss personal information.'
+      ...(eligible ? [hint(model ? 'Amazon Bedrock receives eligible text and relevant memories during processing. Privacy filters can miss personal information.'
         : 'The inbox currently uses rules. Enabling Bedrock extraction before the next run will also apply to these messages.'),
         hint('If profile analysis is on, Bedrock can receive filtered saved memories and suggestions from this batch.')] : []),
       group(...(eligible ? [queue] : []), back));
@@ -82,6 +84,7 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
   }
 
   function settings(data) {
+    title?.('Automatic memory');
     const profileAvailable = data.profileModelAvailable ?? data.modelAvailable;
     const profileName = data.profileModelName ?? 'Amazon Bedrock';
     const analysis = data.scheduled ? 'Runs nightly on new or changed evidence, or on demand.' : 'Runs on demand.';
@@ -114,9 +117,12 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
     change();
     const choice = (input, title, text) => el('label', { class: 'organizer-choice' }, input,
       el('span', {}, heading(title), el('span', { class: 'muted' }, text)));
-    const back = button('Back', () => overview(data));
+    const back = button('Activity', () => overview(data));
     status.replaceChildren();
-    const options = el('details', { class: 'organizer-options' }, el('summary', {}, 'More settings'),
+    const options = el('details', { class: 'organizer-options' }, el('summary', {}, 'Advanced'),
+      ...(!data.modelOnly ? [choice(model, 'Use Amazon Bedrock', data.modelAvailable
+        ? (data.modelName ?? 'Bedrock') + ' receives filtered inbox text and relevant memories. Charges may apply. Leave off for rules only.'
+        : 'No extraction model is configured.')] : []),
       field('Keep pending messages for', retention),
       ...(profileAvailable ? [
         choice(reflect, 'Connect topics across this profile', profileName + ' groups filtered saved memories and pending suggestions for Overview.' +
@@ -126,19 +132,20 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
       ...(data.modelAvailable ? [
         choice(autoPromote, 'Save corroborated facts', 'Automatically save matching first-person statements from two different saved conversations. Conflicts stay out of recall.'),
       ] : []),
+      ...(access ? [button('Manage agent access', access, 'text-button')] : []),
       el('details', { class: 'detail-help' }, el('summary', {}, 'Sync without saving transcripts'),
         hint('Use the --mode inbox option when running history sync.')));
-    options.open = !!(data.reflect || data.autoPromote);
+    options.open = false;
+    const sync = devices().map(device => button(device.label + (device.health?.state === 'paused' ? ' · Paused' : ' · Sync settings'),
+      () => manage(device.id), 'secondary', { 'aria-haspopup': 'dialog' }));
     panel.replaceChildren(
-      choice(enabled, 'Automatic capture for ' + name, data.captureDefault && !data.enabled
+      choice(enabled, 'Save memories automatically', data.captureDefault && !data.enabled
         ? 'On by default for new connections. Chat sync starts after you approve an agent.'
-        : schedule(data) + '. Saves lasting facts, skips duplicates and suggests links.'),
-      hint('Captured messages go to a temporary inbox. Clear corrections from editors can update untouched auto-saves. Exact duplicates and expired temporary notes can be archived. Undo changes in Recent activity.'),
-      data.modelOnly ? hint((data.modelName === 'Amazon Bedrock' ? data.modelName : data.modelName + ' on Amazon Bedrock')
-        + ' selects memories from filtered Inbox text using relevant saved memories. Model charges may apply.')
-        : choice(model, 'Use Amazon Bedrock', data.modelAvailable
-        ? (data.modelName ?? 'Bedrock') + ' looks for facts in filtered inbox text and relevant memories. Each batch can incur model charges. Leave off for rules only in the inbox.'
-        : 'The inbox uses rules only. No extraction model is configured.'),
+        : schedule(data) + '. Saves lasting facts and skips duplicates.'),
+      ...(data.modelOnly ? [hint((data.modelName === 'Amazon Bedrock' ? data.modelName : data.modelName + ' on Amazon Bedrock')
+        + ' receives filtered messages and relevant memories. Model charges may apply.')] : []),
+      hint('You can undo automatic saves, corrections and archives in Activity.'),
+      ...(sync.length ? [el('div', { class: 'settings-list' }, ...sync)] : []),
       options,
       warning, el('div', { class: 'review-actions settings-actions' }, ...((data.enabled || data.lastRun || data.recent.length) ? [back] : []), save));
     enabled.focus();
@@ -155,21 +162,24 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
   }
 
   function overview(data) {
+    title?.('Activity');
     const { enabled, lastRun, recent, suggestions } = data;
     const inbox = data.model ? data.modelName ?? 'Amazon Bedrock' : 'Rules only';
     const mode = data.reflect ? inbox + ' for inbox · ' + (data.profileModelName ?? 'Bedrock') + ' for Overview' : inbox;
-    const ready = !enabled && data.captureDefault;
+    const state = processingState(data);
     const setup = button('Settings', () => settings(data));
-    const automatic = enabled && (data.modelOnly || data.scheduled);
-    const summary = ready ? 'Automatic capture ready' : !enabled ? 'Automatic capture off' : data.modelIssue ? 'Could not process messages'
-      : automatic ? 'Automatic processing on' : 'Manual processing';
-    const description = ready ? 'On by default. Approve a supported connection to start capturing memories.'
-      : enabled ? schedule(data) + ' · ' + mode : 'Turn on automatic capture in Settings to process new messages.';
-    panel.replaceChildren(el('div', { class: 'health-heading' }, el('div', {}, heading(summary), hint(description)), setup));
+    const automatic = state === 'automatic';
+    const watchers = devices();
+    const paused = watchers.length > 0 && watchers.every(device => device.health?.state === 'paused');
+    const description = state === 'ready' ? 'Approve a connection to start saving memories.'
+      : !enabled ? 'Turn on automatic memory in Settings to process new messages.'
+      : paused ? 'Chat sync is paused. Queued messages can still be processed.' : schedule(data) + '.';
+    panel.replaceChildren(el('div', { class: 'health-heading' },
+      el('div', {}, heading(processingLabels[state]), hint(description)), setup));
+    if (state === 'ready' && connect) panel.append(button('Connect an agent', connect));
     if (enabled && data.modelIssue) panel.append(hint('Check Bedrock access or retry before the messages expire.'));
     if (enabled && data.pending) panel.append(hint(count(data.pending, 'message') +
       (automatic && !data.modelIssue ? ' queued for automatic processing.' : ' in the inbox.')));
-    if (lastRun) panel.append(hint('Last run · ' + dateLong.format(lastRun.at) + ' · ' + lastRun.added + ' saved'));
     if (data.activity?.length) {
       // A corrected value and its original save are one change for readers.
       const replaced = new Set(data.activity.filter(e => e.action === 'updated' && !e.undone).map(e => e.previousId).filter(Boolean));
@@ -192,6 +202,9 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
         hint('Open a memory to edit or forget it. Archive hides it from agents.'),
         ...rows.slice(0, 4), ...(rows.length > 4 ? [el('details', {}, el('summary', {}, 'Show more'), ...rows.slice(4))] : [])));
     }
+    if (enabled && !data.activity?.length && !recent.length && !data.pending) {
+      panel.append(hint('New saves, corrections and archives will appear here.'));
+    }
     if (suggestions.length) {
       const expanded = optional?.open;
       let selected;
@@ -211,7 +224,9 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
         selected.scrollIntoView?.({ block: 'center' });
       }
     } else optional = null;
-    const activity = el('details', { class: 'organizer-activity' }, el('summary', {}, 'Processing details'));
+    const activity = el('details', { class: 'organizer-activity' }, el('summary', {}, 'Advanced'));
+    if (enabled) activity.append(hint(mode));
+    if (health) activity.append(button('Memory health', health, 'text-button'));
     if (enabled) {
       const run = button('Run now', () => request({ action: 'run' }), 'secondary');
       const where = automatic && !data.modelIssue ? activity : panel;
@@ -238,7 +253,7 @@ export function organizerDialog({ api, element: el, button, field, select, dialo
       ].join(' · ')));
     }
     if (lastRun) activity.append(batch(lastRun), ...(data.previousRuns ?? []).map(batch));
-    if (enabled || lastRun) panel.append(activity);
+    if (enabled || lastRun || health) panel.append(activity);
   }
 
   return request();

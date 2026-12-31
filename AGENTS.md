@@ -24,6 +24,8 @@ For an isolated UI check, use a free loopback port. Open the one-time URL from t
 
 Run `node --test test/NAME.test.js` with a test name below. Use `npm test` for the full local suite. Optional cloud tests require dedicated fixtures.
 
+Run `./node_modules/.bin/playwright-core install --only-shell chromium` once, then `npm run test:browser` for the desktop and mobile dashboard checks. The browser suite uses a temporary loopback workspace and synthetic records.
+
 | Area | Start here | Focused tests |
 | --- | --- | --- |
 | Dashboard, forms, graph | `public/index.html`, `public/app.js`, `public/ui.js`, `public/memory-map.js`, `public/styles.css` | `graph-dashboard`, `map-layout`, `end-to-end` |

@@ -21,8 +21,8 @@
     <div id="signin" hidden><a class="button primary" id="login" href="/app">Sign in to memrize.ai</a></div>
     <form id="share" class="setup-instructions" hidden>
       <label class="dialog-field">Profile<select id="profile" required></select></label>
-      <label class="dialog-field">Access<select id="access"><option value="read">Look up memories</option><option value="draft">Look up and propose changes</option><option value="auto" selected>Look up and auto-save memories</option></select></label>
-      <p class="muted">This tab can look up all memories in the profile. Auto-save covers short facts and preferences. Sharing ends when you stop, reload or close the tab.</p>
+      <label class="dialog-field">Access<select id="access"><option value="read">Look up memories</option><option value="draft">Look up and propose changes</option><option value="auto" selected>Look up and save automatically</option></select></label>
+      <p class="muted">This tab can look up all memories in the profile. Automatic memory covers short facts and preferences. Sharing ends when you stop, reload or close the tab.</p>
       <p class="muted" id="model-disclosure" hidden></p>
       <button class="button primary">Share in this tab</button>
     </form>
@@ -31,7 +31,7 @@
       <div id="feedback" role="status"></div>
       <div id="capture-actions" class="setup-instructions" hidden>
         <p id="capture-status" role="status"></p>
-        <button class="button secondary" id="undo" type="button">Undo auto-save</button>
+        <button class="button secondary" id="undo" type="button">Undo save</button>
         <button class="button secondary" id="review-conflict" type="button">Review existing memory</button>
       </div>
       <form class="setup-instructions" id="draft" hidden>

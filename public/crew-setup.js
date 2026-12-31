@@ -63,7 +63,7 @@ export function crewSetup({ app, api, openConnections, startMemoryTest, notice }
     if (!crewAvailable(app)) return;
     const profile = select('profileId', app.profiles.map(p => [p.id, p.name]), app.profileId);
     dialog({ title: 'Connect Kiro Crew',
-      description: 'One private Crew member can look up notes in one profile. Saving, file access and automatic capture stay off.',
+      description: 'One private Crew member can look up notes in one profile. Saving, file access and automatic memory stay off.',
       controls: [
         element('a', { href: '/download/memrize-kiro-crew.zip', download: '', class: 'button secondary' }, 'Download provider ZIP'),
         note('Unzip the file and install the memrize folder in Crew’s Library on macOS or Linux. Leave it disabled while you set up.', guide()),

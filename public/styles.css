@@ -326,7 +326,7 @@ dialog::backdrop { background: var(--overlay); }
 .prompt-control [role=status]:empty { display: none; }
 .prompt-control summary, .setup-details summary { cursor: pointer; font-size: 13px; }
 .prompt-control textarea { display: block; width: 100%; height: 135px; margin-top: 10px; padding: 9px; border: 1px solid var(--edge); border-radius: 8px; background: var(--page); color: var(--ink); font: 12px/1.5 ui-monospace, monospace; resize: vertical; }
-.setup-details > div { display: grid; gap: 12px; padding-block: 12px 0; }
+.setup-alternatives, .setup-details > div { display: grid; gap: 12px; padding-block: 12px 0; }
 @media (max-width: 520px) {
   .page-content:has(#connections-page:not([hidden])) .page-heading { grid-template-columns: minmax(0, 1fr); justify-items: start; }
   .page-content:has(#connections-page:not([hidden])) #page-description { grid-row: 2; }
@@ -894,6 +894,7 @@ dialog::backdrop { background: var(--overlay); }
 .account-choice .text-button { color: var(--ink); margin-left: -6px; min-height: 30px; padding: 4px 6px; }
 .approval-code { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; }
 .approval-code .pairing-code { font-size: 21px; }
+.profile-draft { display: contents; }
 .capture-approval, .capture-options, .capture-status { display: grid; gap: 10px; min-width: 0; }
 .capture-approval .muted, .capture-status .muted { font-size: 13px; }
 .capture-access { display: flex; align-items: start; gap: 10px; padding: 12px 14px; border: 1px solid var(--edge); border-radius: 12px; cursor: pointer; }

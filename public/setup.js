@@ -16,21 +16,29 @@ export const validSessionMode = ({ client, session }) => client !== 'agent' || s
 
 export function modelDisclosure(model) {
   const service = model === 'Amazon Bedrock' ? model : model + ' on Amazon Bedrock';
-  return 'Auto-save enables the Organizer. ' + service +
-    ' receives filtered inbox text and relevant memories to summarize and save facts. Model charges may apply.';
+  return service + ' receives filtered messages and relevant memories to summarize and save facts. Model charges may apply.';
 }
 
-// Apply the selected profile's default before approval, including when
-// switching destinations. A newly created profile starts with capture on.
-export function bindCaptureDefault(profiles, picker, apply) {
-  const update = () => apply(profiles.find(p => p.id === picker.value)?.captureDefault !== false);
+// Drafts live only for this approval. Keep even incomplete project selections
+// separate, and apply the saved default only on the first visit to a profile.
+export function bindProfileDraft(profiles, picker, create, show) {
+  const drafts = new Map();
+  function update() {
+    const id = picker.value;
+    if (!drafts.has(id)) {
+      const enabled = profiles.find(p => p.id === id)?.captureDefault !== false;
+      drafts.set(id, create(enabled));
+    }
+    show(drafts.get(id));
+  }
   picker.addEventListener('change', update);
   update();
+  return () => drafts.get(picker.value);
 }
 
 export function agentPrompt(origin, { direct = true, start = origin + '/app' } = {}) {
   const install = direct
-    ? 'Run setup for this agent. In Codex or Claude Code, use the default setup with automatic capture unless I request less access. Let me choose the profile, chats and access at approval. For a private shell without install access, use a one-hour session. Show me a clickable link and matching code, wait for my approval and finish automatically.'
+    ? 'Run setup for this agent. In Codex or Claude Code, use the default setup with automatic memory unless I request less access. Let me choose the profile, chats and access at approval. For a private shell without install access, use a one-hour session. Show me a clickable link and matching code, wait for my approval and finish automatically.'
     : 'Use the connection options available in my workspace.';
   return `Connect this agent to ${origin}. Follow ${origin}/agents.md. ${install}
 

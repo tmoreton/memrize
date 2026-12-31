@@ -8,7 +8,7 @@ Open **Files** in the intended profile to upload a document, create a conversati
 | Read and add | Also upload files, start conversations and append messages |
 | Read, add and edit | Also create revisions of existing files |
 
-Refresh the client's tools after changing access. Turning access off prevents future requests. Copies already downloaded by an agent remain on its device. The **Auto-save useful memories** setting controls short memory notes separately.
+Refresh the client's tools after changing access. Turning access off prevents future requests. Copies already downloaded by an agent remain on its device. The **Automatic memory for facts and preferences** setting controls short memory notes separately.
 
 ## Capture a local project chat
 

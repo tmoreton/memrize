@@ -14,7 +14,7 @@ Only filtered user messages up to 8,000 characters go to the Inbox, along with t
 
 Some tools record background work as user messages. The helper skips Codex sessions marked as internal, delegated, guardian review or memory consolidation. In Claude Code it skips turns marked as synthetic, delegated or from a source other than a person, including scheduled tasks and peer messages. Older logs without origin labels still use the usual content checks. These checks cannot identify every automated message.
 
-You can leave the dashboard closed. To check sync status, recent saves or skipped items, open **Agent connections → Manage → Automatic capture** and expand **Sync details**. **Pause capture** stops new submissions. It leaves saved memories and queued messages in place. Resuming or changing scope starts with new messages unless you select **Include older messages in this scope**. To inspect a conflicting or uncertain claim, choose **Activity → Optional suggestions** in the profile. The Organizer must stay enabled. Earlier connections approved with file access still pause when it is revoked.
+You can leave the dashboard closed. Click the sync status under the profile name to open **Automatic memory**. If several devices sync this profile, choose a device. Expand **Advanced** for skipped items or choose **View activity** for recent saves. **Pause sync** stops new submissions from that device. It leaves saved memories and queued messages in place. Resuming or changing scope starts with new messages unless you select **Include older messages in this scope**. To inspect a conflicting or uncertain claim, choose **Activity → Optional suggestions** in the profile. The Organizer must stay enabled. Earlier connections approved with file access still pause when it is revoked.
 
 The private helper and checkpoint live under `~/.memrize/history-sync`. With **Resume capture at computer sign-in** selected, the installer adds a per-user LaunchAgent on macOS or a user service on Linux with systemd. The startup entry contains no credentials. A lock prevents a second watcher from running. Each pass checks the approval and scope before reading chats. Access lasts up to 30 days and ends on revocation.
 
@@ -45,11 +45,11 @@ For separate command-line sync, run the helper below on the computer where Claud
 | `conversations` | Notes plus user and assistant messages |
 | `files` | Notes, messages and selected file snapshots under the required `--files` folder |
 
-The helper uses the write access you explicitly grant. It operates independently of the **Auto-save useful memories** switch. Avoid running project chat capture and history sync for the same sessions, as they can produce separate copies of a conversation.
+The helper uses the write access you explicitly grant. It operates independently of the **Automatic memory for facts and preferences** switch. Avoid running project chat capture and history sync for the same sessions, as they can produce separate copies of a conversation.
 
 ## Memory organizer
 
-Approving native capture enables the Organizer. To enable it separately, select the destination profile, open **Tools → Settings → Automatic memory**, enable the organizer and choose **Save settings**. The helper processes approved captures in the background. Open **Activity** to see recent saves. **Processing details → Run now** processes one batch manually and checks earlier notes for clutter and missing project links. Manual profiles show **Run now** directly.
+Approving native capture enables the Organizer. To enable it separately, select the destination profile, open **Tools → Settings → Automatic memory**, select **Save memories automatically** and choose **Save settings**. The helper processes approved captures in the background. Open **Activity** to see recent saves. **Advanced → Run now** processes one batch manually and checks earlier notes for clutter and missing project links. Manual profiles show **Run now** directly.
 
 - **Collect** with `--mode inbox` in the command below. The watcher sends user messages up to 8,000 characters after local privacy checks. Assistant replies, tools, attachments, Markdown sources and larger turns are omitted. It sends a provider, timestamp and opaque identifiers with the text. Filters can miss sensitive information. Only select projects appropriate for this profile.
 - **Keep** explicit saves immediate. Eligible auto-saves from MCP and the ChatGPT tab enter the Inbox for processing. The existing sync modes stage automatic notes too, reported as `staged`. Conversation and file modes still store their selected originals. The organizer reads eligible user messages from newly synced or agent-saved conversations. Staged items are separate from notes, search results, graph data and backups.
@@ -62,7 +62,7 @@ Check **Graph → Runs** for the inbox count, the last seven batches and recentl
 
 ### Revisit saved history
 
-Open **Activity → Processing details → Revisit saved history** to check earlier Codex and Claude material already in this profile. Previewing reports counts without queuing messages or sending text to a model.
+Open **Activity → Advanced → Revisit saved history** to check earlier Codex and Claude material already in this profile. Previewing reports counts without queuing messages or sending text to a model.
 
 - **Preview conversations** checks saved history imports and synced conversations. The inbox stores references to their user messages.
 - **Preview history files** checks matching filenames such as `Codex history 2026-10.txt` and `Claude Code session.jsonl` up to 512 KiB each. Use supported JSON exports or text transcripts with a speaker on every line, such as `User: I maintain Orchard.` Queuing copies filtered text into the inbox. New memories from these files require owner approval.
@@ -73,9 +73,9 @@ The preview counts filtered user messages up to 8,000 characters each. It exclud
 
 Model extraction sends filtered Inbox text and up to 12 relevant, filtered notes from this profile to Amazon Bedrock. This includes messages already queued in the profile. Uncertain suggestions and proposed corrections need review. The model cannot edit or delete memories. Failed batches stay available for retry until expiry. Automatic capture never switches to rule-based extraction on failure.
 
-**Tools → Settings → Automatic memory → More settings** offers two additional choices. Both start off.
+**Tools → Settings → Automatic memory → Advanced** offers two additional choices. Both start off.
 
-- **Connect topics across this profile** sends filtered saved memories and pending suggestions to Bedrock to group subjects and suggest connections in Overview. Each pass covers up to 60 sources and 16,000 characters of note text. Nightly runs check for new evidence. Choose **Processing details → Update overview** for a manual pass, even with an empty inbox. You can leave inbox extraction on rules and still use analysis. The analysis model only sees eligible memories and suggestions, so it can miss facts that rules skipped. Amazon Ergo can process these records across US AWS Regions.
+- **Connect topics across this profile** sends filtered saved memories and pending suggestions to Bedrock to group subjects and suggest connections in Overview. Each pass covers up to 60 sources and 16,000 characters of note text. Nightly runs check for new evidence. Choose **Advanced → Update overview** for a manual pass, even with an empty inbox. You can leave inbox extraction on rules and still use analysis. The analysis model only sees eligible memories and suggestions, so it can miss facts that rules skipped. Amazon Ergo can process these records across US AWS Regions.
 - **Save corroborated facts** requires model-based inbox extraction. It can save a pending suggestion automatically when matching first-person statements appear in two distinct saved conversations. Repeated messages from one conversation, inbox-only captures and history files cannot corroborate a fact. Conflicts still need review.
 
 For local development, configure an AWS Region and credentials with permission to invoke `amazon.nova-lite-v1:0`. Set `MEMORY_CONSOLIDATION_MODEL` to override the default and `MEMORY_PROFILE_MODEL` for optional profile analysis. Existing Organizer settings remain in effect until the owner changes them or approves full capture. See [deployment settings](deployment.md#optional-hosted-memory-organizer) for permissions and model tests.

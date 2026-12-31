@@ -1,46 +1,50 @@
-import { historyDialog } from './history-ui.js';
+import { profileSearch } from './profile-search.js';
+import { profileTransfer } from './profile-transfer.js';
 import { automaticHistoryTitle, historyTitle } from './history-read.js';
 import { teamWorkspace } from './teams.js';
-import { backupDialog } from './backup.js';
+import { skillTools } from './skills.js';
 import { discovery } from './discovery.js';
 import { organizerDialog } from './organizer.js';
 import { profileTools } from './profiles.js';
 import { sourceDialog } from './sources.js';
-import { skillRows, skillFromText, skillFromFolder, encodeSkillText, decodeSkillFile } from './skill-bundle.js';
-import { isSyncedHistory, markdownPath, sameCaption, splitSources, titleFromBody } from './memory-text.js';
-import { statuses, memoryGraph, profileExport, planImport, importRelationships } from './memory-graph.js';
+import { skillRows } from './skill-bundle.js';
+import { isSyncedHistory, sameCaption, splitSources, titleFromBody } from './memory-text.js';
+import { statuses, memoryGraph } from './memory-graph.js';
 import { openProjects } from './projects.js';
 import { memoryMap } from './memory-map.js';
 import { mapOverview, mapSources } from './map-overview.js';
 import { profileOverview } from './profile-overview.js';
 import { fileWorkspace, fileNodes } from './files.js';
 import { agentRequest, projectRequest, pairingRequest, crewRequest, recallTestPrompt } from './setup.js';
-import { profileStatus } from './capture-ui.js';
+import { profileStatus } from './automatic-memory.js';
 import { agentConnections } from './connections.js';
-import { $, activeDialog, button, copyField, dateLong, dateShort, dialog, downloadFile, downloadJSON,
+import { $, activeDialog, button, copyField, dateLong, dateShort, dialog, downloadFile,
   element, empty, field, icon, input, options, select } from './ui.js';
 
 const kinds = ['Note', 'Preference', 'Fact', 'Workflow'];
 const app = { profiles: [], profileId: null, page: 'memories', view: 'list', items: [], skillPins: [], visibleCount: 16, nextOffset: null, hosted: false, desktop: false, remote: false };
 const tools = { api, element, button, dialog, field, input, select, copyField, notice, currentProfile, downloadFile };
+const { showJSON, importHistory, backupButton } = profileTransfer({ app, tools, kinds, refreshList, changeProfile, changeView });
 const profiles = profileTools({ ...tools, app, changeProfile, refreshList, setMenu });
 const files = fileWorkspace({ ...tools, panel: $('#files-panel'), loadMemory, open: openFile });
-const agents = agentConnections({ app, api, files, notice, openConnections, startMemoryTest, changeProfile, organize });
+const agents = agentConnections({ app, api, files, notice, openConnections, startMemoryTest, changeProfile, organize, refreshAccess: renderProfileAccess });
 const teams = teamWorkspace({ ...tools, panel: $('#teams-page'), filesEnabled: () => app.files });
 const discover = discovery({ ...tools, loadMemory, refreshList, dateLong: value => dateLong.format(value) });
+const search = profileSearch({ app, api, files, showJSON, memoriesPath, renderList, notice });
+const { hasFilters, showFilters, updateFilters, resetFilters } = search;
+const { skillEditor, loadSkill } = skillTools({ app, tools, refreshList, resetFilters });
 const map = memoryMap($('#map'), row => {
   if (row.resource) return openFile(row.resource);
   if (row.kind === 'Skill') return void loadSkill(row.versions, row.selected);
   void loadMemory(row.id);
 });
 let invitation = new URLSearchParams(location.hash.slice(1)).get('invite');
-let searchTimer;
-let listRequest = 0;
+function refreshList(options) { return search.refreshList(options); }
 let detailRequest = 0;
 let noticeTimer;
-async function api(path, method = 'GET', data) {
+async function api(path, method = 'GET', data, signal) {
   const response = await fetch(`/api${path}`, {
-    method, credentials: 'same-origin',
+    method, signal, credentials: 'same-origin',
     ...(data === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }),
   });
   const body = response.status === 204 ? null : await response.json();
@@ -162,7 +166,7 @@ function showPage() {
   const pages = {
     memories: [currentProfile()?.name ?? 'Profiles', 'Memories and skills shared with your agents.', 'New memory'],
     connections: ['Agent connections', helperOnly ? 'Share one profile with Codex or Claude Code.'
-      : 'Manage access and automatic capture.', helperOnly ? 'Manage access' : 'Connect an agent'],
+      : 'Manage access and automatic memory.', helperOnly ? 'Manage access' : 'Connect an agent'],
     teams: ['Teams', 'Share selected work and review activity.'],
   };
   const [title, description, action] = pages[app.page];
@@ -178,14 +182,14 @@ function showPage() {
   renderNavigation();
   if (memories) {
     app.connected = null;
+    app.connections = [];
     void renderProfileAccess();
   }
 }
 
 function resetView() {
-  listRequest++;
+  search.clear();
   detailRequest++;
-  clearTimeout(searchTimer);
   app.items = [];
   app.fileHits = [];
   $('#back-search').hidden = true;
@@ -266,12 +270,22 @@ async function renderProfileAccess() {
     if (app.page !== 'memories' || app.profileId !== profile.id) return;
     const changed = app.connected !== (connections.length > 0);
     app.connected = connections.length > 0;
+    app.connections = connections;
+    const devices = connections.filter(c => c.managedCapture);
     const { state, label } = profileStatus(connections);
+    const settings = () => {
+      if (!app.capture) return openConnections();
+      if (devices.length === 1 && !['off', 'organizer_off'].includes(state)) {
+        return agents.manageCapture(profile.id, devices[0].id);
+      }
+      return organize(undefined, true);
+    };
     const total = connections.length;
     const caption = total + (total === 1 ? ' connection' : ' connections');
     const access = total
-      ? button(label + ' · ' + caption, openConnections, 'text-button profile-sync', {
-        'data-state': state, title: 'Manage agent connections', 'aria-label': label + ' · ' + caption + ' for ' + profile.name })
+      ? button(label + ' · ' + caption, settings, 'text-button profile-sync', {
+        'data-state': state, title: 'Automatic memory settings', 'aria-haspopup': 'dialog',
+        'aria-label': label + ' · ' + caption + ' for ' + profile.name + ' · Open settings' })
       : button('Connect an agent', () => agents.create(), 'text-button connect-empty', { 'aria-haspopup': 'dialog' });
     const focus = [...heading.children].indexOf(document.activeElement);
     heading.replaceChildren(access);
@@ -335,7 +349,7 @@ function editStamp(memory) {
   const who = editorName(editor);
   const minutes = Math.max(0, Math.floor((Date.now() - memory.updatedAt) / 60000));
   const when = minutes < 1 ? 'just now' : minutes < 60 ? minutes + ' min ago' : dateShort.format(memory.updatedAt);
-  if (isSyncedHistory(memory)) return ['Auto-saved', automaticSource(memory), when].filter(Boolean).join(' · ');
+  if (isSyncedHistory(memory)) return ['Saved automatically', automaticSource(memory), when].filter(Boolean).join(' · ');
   return [who ? (memory.version === 1 ? 'Saved by ' : 'Updated by ') + who : 'Updated', when].join(' · ');
 }
 
@@ -418,15 +432,16 @@ function showOverview(panel, detail) {
 function emptyProfile() {
   const setup = app.directSetup && app.connected === false;
   const blank = empty(setup ? 'Connect your first agent' : 'No memories yet', setup
-    ? 'Copy the prompt into your agent, then approve its link. You can close this dashboard once setup is complete.'
+    ? 'Paste the prompt into your agent and approve its link. Your agent will verify the connection.'
     : 'Memories you and your agents save will appear here.');
   if (setup) blank.append(agents.prompt(), button('Other setup options', () => agents.create(true), 'text-button'));
   blank.append(button('Import history', () => importHistory.click(), 'text-button', { 'aria-haspopup': 'dialog' }));
   return blank;
 }
 
-function renderList(complete = true) {
+function renderList(complete = true, loading = false) {
   const list = $('#memory-list');
+  list.setAttribute('aria-busy', String(loading));
   const focusedRow = document.activeElement.closest('.memory-list button')?.id;
   const query = $('#search').value.trim();
   const filtered = hasFilters();
@@ -445,7 +460,7 @@ function renderList(complete = true) {
   if (graph) rows = graphRows(rows, query, filtered, detail);
   const visible = graph ? rows : rows.slice(0, app.visibleCount);
   const retiredOnly = !graph && !filtered && !hasItems && app.hasRetired;
-  $('#memories-page').classList.toggle('empty-profile', complete && !filtered && !hasItems && !retiredOnly);
+  $('#memories-page').classList.toggle('empty-profile', complete && !loading && !filtered && !hasItems && !retiredOnly);
   const more = rows.length > visible.length || app.nextOffset !== null;
   if (app.fileHits.length === 20) list.setAttribute('aria-label', 'Showing the top 20 matching files and messages');
   else list.removeAttribute('aria-label');
@@ -488,6 +503,11 @@ function renderList(complete = true) {
   }
   map.clear();
   if (!rows.length) {
+    if (loading) {
+      $('#list-label').textContent = query ? 'Searching…' : 'Loading…';
+      list.replaceChildren();
+      return;
+    }
     if (!complete) {
       $('#list-label').textContent = 'Unable to load memories';
       list.replaceChildren(button('Try again', () => void refreshList()));
@@ -534,7 +554,7 @@ function renderList(complete = true) {
 }
 
 function profileGraph() {
-  return memoryGraph({ profile: currentProfile(), api, element, field, select, button, dialog, showMemory,
+  return memoryGraph({ profile: currentProfile(), api, element, field, select, button, dialog, loadMemory, showMemory,
     refresh: () => refreshList({ preserveCount: true }) });
 }
 
@@ -589,7 +609,7 @@ function showMemory(memory, trail = []) {
     byline.append(element('div', { class: 'previous-value' },
       element('span', {}, 'Previously “' + correction.previousTitle + '”'), undo));
   } else if (memory.autoReceipt && memory.version === 1) {
-    byline.append(button('Undo auto-save', async event => {
+    byline.append(button('Undo save', async event => {
       const trigger = event.currentTarget;
       trigger.disabled = true;
       try {
@@ -597,7 +617,7 @@ function showMemory(memory, trail = []) {
         if (trigger.isConnected) $('#dialog').close();
         if (app.profileId !== profile.id) return;
         await refreshList();
-        notice('Auto-save undone.');
+        notice('Save undone.');
       } catch (err) { notice(err.message, true); }
       finally { trigger.disabled = false; }
     }, 'text-button'));
@@ -651,9 +671,10 @@ async function showHistory(id) {
         dialog({ title: `Restore version ${version.version}?`, description: 'Your current version will stay in history.',
           controls: [memoryBody(version.body)], action: 'Restore',
           submit: async () => {
-            const { memory } = await api(path, 'POST', { version: current.version, restore: version.version });
+            const source = activeDialog;
+            await api(path, 'POST', { version: current.version, restore: version.version });
             await refreshList();
-            showMemory({ ...memory, lastEditor: $('#account-email').textContent });
+            if (activeDialog === source && $('#dialog').open) await loadMemory(id);
             notice('Version restored.');
           } });
       }));
@@ -774,132 +795,6 @@ async function loadMemory(memoryId, open = showMemory) {
   }
 }
 
-async function refreshList({ append = false, preserveCount = false } = {}) {
-  const request = ++listRequest;
-  if (app.view === 'files') return files.refresh(preserveCount);
-  const graph = app.view === 'graph';
-  const target = Math.max(graph ? 50 : 16, preserveCount ? app.items.length : 0);
-  const params = new URLSearchParams();
-  const profileId = app.profileId;
-  if (app.view === 'json') return showJSON(() => request === listRequest && app.page === 'memories' && app.profileId === profileId);
-  const query = $('#search').value.trim();
-  const kind = $('#kind-filter').value;
-  const status = $('#status-filter').value;
-  const automatic = $('#auto-filter').checked;
-  const sparse = status || automatic;
-  const historical = status === 'archived' || status === 'superseded';
-  const memoriesOnly = !$('#memory-scope').hidden && $('#memories-only').checked;
-  const all = app.files && !graph && !kind && !status && !automatic && !memoriesOnly;
-  $('#search').placeholder = historical ? 'Find by title or preview' : all ? 'Search this profile' : 'Find memories';
-  updateFilters();
-  if (query && !historical) params.set('q', query);
-  if (kind) params.set('kind', kind);
-  if (graph) params.set('links', '1');
-  const listKey = JSON.stringify([profileId, query, kind, status, automatic, all, memoriesOnly]);
-  append = append && listKey === app.listKey;
-  const isCurrent = () => request === listRequest && app.page === 'memories' && app.profileId === profileId
-    && query === $('#search').value.trim() && kind === $('#kind-filter').value && status === $('#status-filter').value
-    && automatic === $('#auto-filter').checked;
-  const matches = row => (!kind || row.kind === kind) &&
-    (status ? (row.status ?? 'active') === status : graph || !['archived', 'superseded'].includes(row.status))
-    && (!automatic || row.synced || isSyncedHistory(row));
-  async function memoryPage() {
-    const items = [];
-    if (kind === 'Skill') return { items, offset: null };
-    let offset = append ? app.nextOffset : 0;
-    if (offset === null) return { items, offset };
-    if (graph && !query) {
-      // Browse metadata in bounded pages. Filter matches across the whole
-      // loaded range, including archived and superseded notes.
-      const stop = append ? 4 : app.graphPages;
-      let pages = 0;
-      do {
-        const page = await api(`/profiles/${profileId}/graph${offset ? '?after=' + offset : ''}`);
-        items.push(...page.items.filter(matches));
-        offset = page.next;
-        pages++;
-      } while (isCurrent() && offset && pages < stop);
-      // Metadata pages use ID order. Keep recent additions and edits in
-      // view even if their IDs fall beyond the last loaded page.
-      if (offset && isCurrent()) {
-        const recent = await api(memoriesPath(profileId) + '?limit=16&links=1');
-        items.push(...recent.items.filter(matches));
-      }
-      return { items, offset, graphPages: pages + (append ? app.graphPages : 0) };
-    }
-    // Sparse filters should never read an entire large profile in one interaction.
-    const stop = Math.max(offset + 250, preserveCount && listKey === app.listKey ? app.statusEnd ?? 0 : 0);
-    let hasRetired = append && app.hasRetired;
-    do {
-      params.set('limit', sparse || hasRetired ? 50 : Math.min(50, target - items.length));
-      params.set('offset', offset);
-      const page = await api(`${memoriesPath(profileId)}?${params}`);
-      for (const item of page.items) {
-        if (item.status === 'archived' || item.status === 'superseded') hasRetired = true;
-        if (!matches(item)) continue;
-        if (historical && query && !(item.title + ' ' + item.preview).toLowerCase().includes(query.toLowerCase())) continue;
-        items.push(item);
-      }
-      offset = page.nextOffset;
-    } while (isCurrent() && items.length < target && offset !== null && offset < stop);
-    return { items, offset, stop, hasRetired };
-  }
-  const wantSkills = app.skills && !memoriesOnly && !sparse && (!kind || kind === 'Skill');
-  // File metadata is supplemental. A slow or unavailable library cannot
-  // prevent the memory map from opening or block a memory save.
-  const includeFiles = graph && app.files && !kind && !sparse;
-  const resources = includeFiles && api(`/profiles/${profileId}/file-graph`)
-    .then(data => ({ data }), error => ({ error }));
-  const overview = graph && !hasFilters() && api(`/profiles/${profileId}/overview`)
-    .then(data => data.enabled ? data : null, () => null);
-  const [memories, pins, hits] = await Promise.allSettled([
-    memoryPage(),
-    wantSkills ? api(`/profiles/${profileId}/skills?details=1`) : Promise.resolve({ skills: [] }),
-    all && query ? append ? app.fileHits : discover.search(query) : [],
-  ]);
-  if (!isCurrent()) return;
-  app.fileHits = hits.status === 'fulfilled' ? hits.value : [];
-  const sameList = listKey === app.listKey;
-  app.listKey = listKey;
-  if (append) app.visibleCount += 16;
-  else if (!sameList || !preserveCount) app.visibleCount = 16;
-  if (memories.status === 'fulfilled') {
-    const { items, offset, hasRetired } = memories.value;
-    app.hasRetired = hasRetired;
-    const rows = append ? [...app.items, ...items] : items;
-    app.items = [...new Map(rows.map(row => [row.id, row])).values()];
-    app.nextOffset = offset;
-    if (memories.value.graphPages) app.graphPages = Math.max(app.graphPages, memories.value.graphPages);
-    app.statusEnd = memories.value.stop ?? 0;
-  } else if (!sameList) {
-    app.items = [];
-    app.nextOffset = null;
-  }
-  if (pins.status === 'fulfilled') app.skillPins = pins.value.skills;
-  else if (!sameList) app.skillPins = [];
-  if (!includeFiles || !sameList) app.fileGraph = null;
-  if (!overview || !sameList) app.overview = null;
-  const errors = [memories.status === 'rejected' && 'Memories: ' + memories.reason.message,
-    pins.status === 'rejected' && 'Skills: ' + pins.reason.message,
-    hits.status === 'rejected' && 'Files and messages could not be searched.'].filter(Boolean);
-  renderList(!errors.length && !includeFiles);
-  if (errors.length) notice(errors.join(' '), true);
-  if (overview) void overview.then(data => {
-    if (!isCurrent() || JSON.stringify(data) === JSON.stringify(app.overview)) return;
-    app.overview = data;
-    renderList(!errors.length);
-  });
-  if (resources) void resources.then(({ data, error }) => {
-    if (!isCurrent()) return;
-    if (error) {
-      notice([...errors, 'Files: ' + error.message].join(' '), true);
-      return;
-    }
-    app.fileGraph = data;
-    renderList(!errors.length);
-  });
-}
-
 let refreshTimer;
 let lastForegroundCheck = 0;
 function refreshOnReturn() {
@@ -941,35 +836,24 @@ function memoryEditor(memory, cancel) {
   function suggestTitle() { title.placeholder = generated(textArea.value) || 'Generated from your memory'; }
   suggestTitle();
   textArea.addEventListener('input', suggestTitle);
-  const mode = select('skillMode', [['write', 'Write instructions'], ['folder', 'Upload a folder']]);
-  const name = input('skillName', '', { maxlength: '64', pattern: '[a-z0-9]+(-[a-z0-9]+)*', placeholder: 'e.g. release-check' });
-  const description = input('skillDescription', '', { maxlength: '1024', placeholder: 'When should the agent use this skill?' });
-  const instructions = element('textarea', { name: 'instructions', required: '', placeholder: 'What steps should the agent follow?' });
-  const folder = element('input', { type: 'file', webkitdirectory: '', multiple: '', required: '' });
   const kindField = field('Type', kind);
-  const modeField = field('Create skill', mode);
-  const writeFields = [field('Skill name', name), field('Description', description), field('Instructions', instructions)];
-  const folderField = field('Skill folder containing SKILL.md', folder);
+  const skill = !memory && app.skills && skillEditor(profileId, update);
   const controls = () => kind.value === 'Skill'
-    ? [kindField, modeField, ...(mode.value === 'folder' ? [folderField] : writeFields)]
+    ? [kindField, ...skill.controls()]
     : [memoryField, element('div', { class: 'memory-fields' }, titleField, kindField)];
   function update() {
     $('#dialog-content').replaceChildren(...controls());
     $('#dialog-submit').textContent = kind.value === 'Skill' ? 'Publish skill' : 'Save memory';
-    (kind.value === 'Skill' ? (mode.value === 'folder' ? folder : name) : textArea).focus();
+    if (kind.value === 'Skill') skill.focus();
+    else textArea.focus();
   }
   kind.addEventListener('change', update);
-  mode.addEventListener('change', update);
   dialog({
     title: memory ? 'Edit memory' : 'New memory', description: `Profile · ${currentProfile().name}`,
     controls: controls(), cancel,
     action: kind.value === 'Skill' ? 'Publish skill' : 'Save memory',
     submit: async values => {
-      if (kind.value === 'Skill') {
-        const bundle = mode.value === 'folder' ? await skillFromFolder(folder.files)
-          : skillFromText(name.value, description.value, instructions.value);
-        return publishSkill(profileId, bundle);
-      }
+      if (kind.value === 'Skill') return skill.publish();
       if (!values.body.trim()) {
         textArea.focus();
         throw new Error('Enter a memory before saving.');
@@ -1050,263 +934,12 @@ document.addEventListener('keydown', event => {
     $('#menu-toggle').focus();
   }
 });
-const transferPicker = $('#transfer-picker'), importHistory = $('#import-history');
-const backupButton = $('#backup'), sourcesButton = $('#sync-sources');
-$('#transfer').addEventListener('click', () => {
-  dialog({ title: 'Import / Export', description: currentProfile().name, controls: [transferPicker] });
-});
+const sourcesButton = $('#sync-sources');
 $('#settings').addEventListener('click', () => {
   dialog({ title: 'Settings', description: currentProfile().name, controls: [element('div', { class: 'settings-list' },
     button('Automatic memory', () => organize(undefined, true)), button('Memory health', discover.health),
     ...(app.files ? [sourcesButton] : []), button('Manage profiles', profiles.manage))] });
 });
-let importDestination;
-$('#import').addEventListener('click', () => {
-  $('#dialog').close();
-  importDestination = currentProfile();
-  $('#import-file').value = '';
-  $('#import-file').click();
-});
-
-$('#import-history').addEventListener('click', () => {
-  const profile = currentProfile();
-  const cleanup = historyDialog({ ...tools, profile, profileRecords, hosted: app.hosted, filesEnabled: app.files,
-    refresh: () => { if (profile.id === app.profileId) return refreshList(); } });
-  activeDialog.cleanup = cleanup;
-});
-$('#import-markdown').addEventListener('click', () => {
-  const profile = currentProfile();
-  const folder = element('input', { type: 'file', webkitdirectory: '', multiple: '', required: '' });
-  const source = input('source', '', { maxlength: '120', placeholder: 'e.g. work-laptop' });
-  let notes = [];
-  const status = element('p', { role: 'status' });
-  folder.addEventListener('change', () => {
-    const files = Array.from(folder.files);
-    const root = files[0]?.webkitRelativePath.split('/')[0];
-    // Keep old directory imports scoped to their notes and preserve their relative paths.
-    const prefix = files.some(file => file.webkitRelativePath.startsWith(root + '/local/memories/'))
-      ? root + '/local/memories/' : root + '/';
-    notes = files.filter(file => file.webkitRelativePath.startsWith(prefix))
-      .map(file => ({ file, path: file.webkitRelativePath.slice(prefix.length) }))
-      .filter(note => markdownPath(note.path));
-    source.value = root ?? '';
-    status.textContent = notes.length ? notes.length + ' Markdown files in ' + prefix : 'Choose a folder containing .md files.';
-  });
-  dialog({ title: 'Import Markdown folder', description: 'Import .md files and subfolders into ' + profile.name +
-      '. Reuse the source name to pick up later changes. Your edits and deletions here are preserved.',
-    controls: [field('Notes folder', folder), field('Source name', source), status], action: 'Import',
-    submit: async () => {
-      if (!notes.length || !source.value.trim()) throw new Error('Choose a folder containing notes and give it a source name.');
-      const counts = { added: 0, updated: 0, unchanged: 0, preserved: 0 };
-      const failures = [];
-      for (const { file, path } of notes) {
-        if (file.size > 16000) { failures.push(path); continue; }
-        const body = await file.text();
-        if (!body.trim() || body.trim().length > 4000) { failures.push(path); continue; }
-        const result = await api('/profiles/' + profile.id + '/import-markdown', 'POST', { source: source.value.trim(), path, body });
-        counts[result.status]++;
-      }
-      if (app.profileId === profile.id) await refreshList();
-      const message = counts.added + ' added · ' + counts.updated + ' updated · ' + counts.unchanged + ' unchanged · ' + counts.preserved + ' workspace edits or deletions kept.';
-      if (failures.length) throw new Error(message + ' Empty or over 4,000 characters: ' + failures.join(', '));
-      notice(message);
-    } });
-});
-
-$('#import-file').addEventListener('change', async event => {
-  const profile = importDestination;
-  const file = event.target.files[0];
-  if (!file || !profile) return;
-  try {
-    const data = JSON.parse(await file.text());
-    const plan = planImport(data, kinds);
-    const { items, links, flags } = plan;
-    const hasGraph = Boolean(links.length || flags.size || plan.skipped);
-    const path = `/profiles/${profile.id}/import`;
-    async function run(preview, progress, ids) {
-      let added = 0;
-      for (let start = 0; start < items.length; start += 25) {
-        const result = await api(path, 'POST', { preview, memories: items.slice(start, start + 25), ...(ids && { mapping: true }) });
-        if (ids) ids.push(...result.ids);
-        added += result.added;
-        if (progress && !progress(added, Math.min(start + 25, items.length))) break;
-      }
-      return added;
-    }
-    notice('Checking import…');
-    const expected = await run(true);
-    if (app.profileId !== profile.id || app.page !== 'memories') return;
-    notice('');
-    const progress = element('p', { class: 'muted', role: 'status' },
-      `${expected} to add · ${data.memories.length - expected} duplicates to skip`);
-    const controls = [progress];
-    if (plan.skipped) controls.push(element('p', { class: 'muted' },
-      `Skipping ${plan.skipped} replacement link(s) to keep current copies of duplicate memories searchable.`));
-    const withLinks = element('input', { type: 'checkbox', checked: '' });
-    if (hasGraph) controls.push(element('label', { class: 'capture-choice' }, withLinks,
-      `Restore links (${links.length}) and pinned or archived statuses (${flags.size}), including on matching existing memories.`));
-    dialog({ title: 'Import memories', description: `Destination · ${profile.name}`, controls,
-      action: 'Import', submit: expected || hasGraph ? async () => {
-        let completed = 0;
-        const report = (added, processed) => {
-          completed = processed;
-          progress.textContent = `Checked ${processed} of ${items.length} · ${added} added`;
-          return progress.isConnected;
-        };
-        try {
-          const ids = hasGraph && withLinks.checked ? [] : null;
-          withLinks.disabled = true;
-          const added = await run(false, report, ids);
-          let summary = '';
-          if (ids && completed === items.length && progress.isConnected) {
-            progress.textContent = 'Restoring links and statuses…';
-            const result = await importRelationships(plan, ids,
-              batch => api(`/profiles/${profile.id}/relationships/import`, 'POST', batch), () => progress.isConnected);
-            if (result) summary = ` Links and statuses · ${result.applied} applied · ${result.skipped} skipped.`;
-          }
-          if (app.profileId === profile.id) await refreshList();
-          notice(completed === items.length && progress.isConnected ? `Imported ${added} into ${profile.name}. Skipped ${data.memories.length - added} duplicates.` + summary
-            : `Import stopped. ${added} added. Reopen the file to finish.`);
-        } catch (error) {
-          withLinks.disabled = false;
-          if (app.profileId === profile.id) await refreshList();
-          throw new Error(`${error.message} Retry the import to continue. Saved copies will be skipped.`);
-        }
-      } : undefined });
-  } catch (error) {
-    notice(error instanceof SyntaxError ? 'The file could not be read as JSON.' : error.message, true);
-  }
-});
-async function profileRecords(profile, current = () => true) {
-  const memories = [];
-  let after = null;
-  do {
-    const page = await api(`/profiles/${profile.id}/export${after ? '?after=' + after : ''}`);
-    if (!current()) return null;
-    memories.push(...page.items);
-    after = page.next;
-  } while (after);
-  return memories;
-}
-
-const exportName = profile => 'memrize-' + profile.name.replace(/[^\p{L}\p{N}_-]/gu, '-');
-
-async function showJSON(current) {
-  const profile = currentProfile();
-  try {
-    const memories = await profileRecords(profile, current);
-    if (!memories || !current()) return;
-    const data = JSON.stringify(profileExport(profile, memories), null, 2);
-    if ($('#json-data').textContent !== data) $('#json-data').textContent = data;
-    $('#list-label').textContent = `Full profile · ${memories.length} ${memories.length === 1 ? 'memory' : 'memories'}`;
-    $('#copy-json').disabled = $('#download-json').disabled = false;
-  } catch (error) {
-    if (!current()) return;
-    $('#list-label').textContent = 'Could not load profile JSON';
-    $('#json-data').textContent = '';
-    $('#copy-json').disabled = $('#download-json').disabled = true;
-    notice(error.message, true);
-  }
-}
-
-$('#copy-json').addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText($('#json-data').textContent);
-    notice('Profile JSON copied.');
-  } catch {
-    $('#json-data').focus();
-    getSelection().selectAllChildren($('#json-data'));
-    notice('JSON selected. Use your browser’s Copy command.');
-  }
-});
-$('#download-json').addEventListener('click', () => {
-  downloadFile(exportName(currentProfile()) + '.json', $('#json-data').textContent, 'application/json;charset=utf-8');
-});
-
-async function exportProfile(format) {
-  $('#dialog').close();
-  const profile = currentProfile();
-  if (app.exporting) return;
-  app.exporting = true;
-  try {
-    const memories = await profileRecords(profile);
-    const filename = exportName(profile);
-    if (format === 'markdown') {
-      const heading = value => value.replace(/\s+/gu, ' ').trim().replace(/[\\`*_#[\]<>]/gu, '\\$&');
-      const sections = memories.map(m => `## ${heading(m.title)}\n\n${m.body}`);
-      downloadFile(filename + '.md', ['# ' + heading(profile.name), ...sections].join('\n\n') + '\n', 'text/markdown;charset=utf-8');
-    } else downloadJSON(filename + '.json', profileExport(profile, memories));
-    notice(`Downloaded ${memories.length} ${memories.length === 1 ? 'memory' : 'memories'} from ${profile.name}.`);
-  } catch (error) { notice(error.message, true); }
-  finally { app.exporting = false; }
-}
-async function publishSkill(profileId, bundle) {
-  const saved = await api(`/profiles/${profileId}/skills`, 'POST', bundle);
-  if (app.page === 'memories' && app.profileId === profileId) {
-    resetFilters('Skill');
-    await refreshList();
-    notice(`Published ${saved.name} · ${saved.version.slice(0, 8)}.`);
-  }
-}
-
-async function loadSkill(versions, pin) {
-  const profile = currentProfile();
-  const request = ++detailRequest;
-  dialog({ title: pin.name, description: 'Loading skill…' });
-  const current = activeDialog;
-  try {
-    const bundle = await api(`/profiles/${profile.id}/skills/${pin.name}/${pin.version}`);
-    if (request !== detailRequest || activeDialog !== current || !$('#dialog').open) return;
-    const sortedFiles = bundle.files.toSorted((a, b) => a.path === 'SKILL.md' ? -1 : b.path === 'SKILL.md' ? 1 : a.path.localeCompare(b.path));
-    const filePicker = select('file', sortedFiles.map(f => [f.path, f.path]));
-    const preview = element('div', { class: 'skill-files' });
-    const showFile = () => {
-      const file = sortedFiles.find(f => f.path === filePicker.value);
-      const { bytes, text } = decodeSkillFile(file);
-      preview.replaceChildren(text === null ? element('p', { class: 'muted' }, `Binary file · ${bytes.length.toLocaleString()} bytes`)
-        : element('pre', { class: 'skill-preview' }, text || '(empty file)'),
-        button('Download file', () => downloadFile(file.path.split('/').at(-1), bytes, 'application/octet-stream')));
-    };
-    filePicker.addEventListener('change', showFile);
-    showFile();
-    const version = select('version', versions.map(v => [v.version, dateLong.format(v.updatedAt) + ' · ' + v.version.slice(0, 8)]), pin.version);
-    version.addEventListener('change', () => void loadSkill(versions, versions.find(v => v.version === version.value)));
-    dialog({ title: pin.name, description: profile.name + ' · Skill',
-      controls: [field('Version', version), field('File', filePicker), preview],
-      extra: [button('Edit instructions', () => {
-        const md = sortedFiles.find(f => f.path === 'SKILL.md');
-        const content = element('textarea', { required: '', name: 'markdown', spellcheck: 'false' });
-        content.value = decodeSkillFile(md).text ?? '';
-        dialog({ title: 'Edit ' + pin.name, description: 'Publish a version with updated SKILL.md instructions and the same supporting files.',
-          controls: [field('SKILL.md', content)], action: 'Publish version', submit: async () => {
-            const files = bundle.files.map(f => f.path === md.path ? { path: md.path, data: encodeSkillText(content.value) } : f);
-            await publishSkill(profile.id, { name: pin.name, files });
-          } });
-      }), button('Install', () => showSkillInstall(profile, pin)),
-      button('Download JSON', () => downloadJSON(pin.name + '-' + pin.version.slice(0, 8) + '.json', bundle))] });
-  } catch (error) {
-    if (request === detailRequest && activeDialog === current && $('#dialog').open) {
-      dialog({ title: pin.name, description: error.message, extra: [button('Try again', () => loadSkill(versions, pin))] });
-    }
-  }
-}
-
-function showSkillInstall(profile, { name, version }) {
-  const target = select('client', [['all', 'Installed coding agents'], ['codex', 'Codex'], ['claude', 'Claude Code'], ['strands', 'Strands']]);
-  const command = element('div', {});
-  const showCommand = () => {
-    const args = target.value === 'strands' ? 'strands ./skills' : target.value;
-    const line = `curl -fsS '${location.origin}/skill.py' | python3 -I - pull ${name} ${version} ${profile.id} ${args}`;
-    command.replaceChildren(copyField('Run on the connected device', line, true, 'Copy install command'));
-  };
-  target.addEventListener('change', showCommand);
-  showCommand();
-  dialog({ title: 'Install ' + name, description: profile.name + ' · ' + version.slice(0, 8),
-    controls: [field('Install for', target), command] });
-}
-$('#export-json').addEventListener('click', () => exportProfile('json'));
-$('#export-markdown').addEventListener('click', () => exportProfile('markdown'));
-$('#json-view').addEventListener('click', () => { $('#dialog').close(); changeView('json'); });
 for (const tab of document.querySelectorAll('#view-menu [data-view]')) {
   tab.addEventListener('click', () => changeView(tab.dataset.view));
 }
@@ -1361,14 +994,7 @@ $('#teams-nav').addEventListener('click', () => {
   $('#page-title').focus();
   void teams.show();
 });
-$('#backup').addEventListener('click', () => {
-  backupDialog({ ...tools, profile: currentProfile(), restored(profile) {
-    if (!app.profiles.some(row => row.id === profile.id)) app.profiles.push(profile);
-    $('#dialog').close();
-    changeProfile(profile.id);
-  } });
-});
-$('#sync-sources').addEventListener('click', () => {
+sourcesButton.addEventListener('click', () => {
   const cleanup = sourceDialog({ ...tools, openFile, refreshList });
   activeDialog.cleanup = cleanup;
 });
@@ -1376,12 +1002,17 @@ $('#back-search').addEventListener('click', () => { changeView('list'); $('#sear
 $('#search-shortcut').textContent = /Mac|iPhone|iPad/u.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
 function refreshOrganizer() {
   if (app.page !== 'memories') return;
+  void renderProfileAccess();
   void refreshList({ preserveCount: true });
 }
 function organize(focusId, settingsOnly = false) {
   const profileId = app.profileId;
   const view = (expanded = false) => organizerDialog({ ...tools, dateLong, refresh: refreshOrganizer,
-    focusId, settingsOnly, expanded, health: discover.health, loadMemory: id => {
+    focusId, settingsOnly, expanded, health: discover.health,
+    title: text => { $('#dialog-title').textContent = text; },
+    devices: () => app.connections.filter(c => c.managedCapture), manage: id => agents.manageCapture(profileId, id),
+    access: () => { $('#dialog').close(); openConnections(); },
+    connect: app.connected === false ? () => agents.create() : null, loadMemory: id => {
       const scroll = $('#dialog').scrollTop;
       const earlier = !!$('.organizer-recent details[open]');
       void loadMemory(id, memory => {
@@ -1411,71 +1042,6 @@ document.addEventListener('keydown', event => {
     $('#search').focus();
     $('#search').select();
   }
-});
-function showFilters(open) {
-  $('#filter-toggle').setAttribute('aria-expanded', String(open));
-  $('#memory-filters').hidden = !open;
-}
-
-function hasFilters() {
-  return Boolean((!$('#memory-scope').hidden && $('#memories-only').checked) || $('#search').value.trim() || $('#kind-filter').value || $('#status-filter').value || $('#auto-filter').checked);
-}
-
-function updateFilters() {
-  const count = [$('#kind-filter'), $('#status-filter')].filter(field => field.value).length + Number($('#auto-filter').checked) + Number(!$('#memory-scope').hidden && $('#memories-only').checked);
-  $('#filter-toggle span').textContent = count ? 'Filters (' + count + ')' : 'Filters';
-  $('#clear-filters').hidden = !hasFilters();
-}
-
-function resetFilters(kind = '') {
-  clearTimeout(searchTimer);
-  $('#search').value = $('#status-filter').value = '';
-  $('#auto-filter').checked = $('#memories-only').checked = false;
-  $('#kind-filter').value = kind;
-  updateFilters();
-}
-
-$('#memories-only').addEventListener('change', () => {
-  if ($('#kind-filter').value === 'Skill') $('#kind-filter').value = '';
-  void refreshList();
-});
-$('#filter-toggle').addEventListener('click', () => showFilters($('#memory-filters').hidden));
-$('#memory-filters').addEventListener('keydown', event => {
-  if (event.key === 'Escape') {
-    showFilters(false);
-    $('#filter-toggle').focus();
-  }
-});
-$('#search').addEventListener('input', () => {
-  clearTimeout(searchTimer);
-  updateFilters();
-  searchTimer = setTimeout(() => void refreshList(), 170);
-});
-$('#kind-filter').addEventListener('change', () => {
-  if ($('#kind-filter').value === 'Skill') {
-    $('#status-filter').value = '';
-    $('#auto-filter').checked = $('#memories-only').checked = false;
-  }
-  void refreshList();
-});
-for (const name of ['#status-filter', '#auto-filter']) $(name).addEventListener('change', () => {
-  if ($('#kind-filter').value === 'Skill') $('#kind-filter').value = '';
-  void refreshList();
-});
-$('#clear-filters').addEventListener('click', () => {
-  resetFilters();
-  $('#search').focus();
-  void refreshList();
-});
-$('#more').addEventListener('click', async () => {
-  if (app.view === 'list' && (app.nextOffset === null || app.items.length >= app.visibleCount + 16)) {
-    app.visibleCount += 16;
-    renderList();
-    return;
-  }
-  $('#more').disabled = true;
-  await refreshList({ append: true });
-  $('#more').disabled = false;
 });
 async function initialize() {
   if (location.pathname === '/connect') {
